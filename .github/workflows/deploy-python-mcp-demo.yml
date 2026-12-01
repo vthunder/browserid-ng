@@ -13,13 +13,11 @@
 
 name: deploy-python-mcp-demo
 
+# Runs from release.yml after every release-candidate check passed on the
+# pushed commit, when this app's files changed. workflow_dispatch deploys
+# by hand without the checks (escape hatch).
 on:
-  push:
-    branches: [main]
-    paths:
-      - "python-mcp-demo/**"
-      - "sdk/python-mcp-auth/**"
-      - ".github/workflows/deploy-python-mcp-demo.yml"
+  workflow_call: {}
   workflow_dispatch: {}
 
 permissions:
@@ -31,8 +29,7 @@ env:
 
 jobs:
   build-and-deploy:
-    # Only the canonical repo deploys/publishes; the public staging mirror
-    # runs this file too and must never touch production (ip-approval PLAN).
+    # Only the canonical repo deploys/publishes (forks run this file too).
     if: github.repository == 'vthunder/browserid-ng'
     runs-on: ubuntu-latest
     steps:

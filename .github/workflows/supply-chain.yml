@@ -13,8 +13,7 @@
 name: supply-chain
 
 on:
-  push:
-    branches: [main]
+  # Every push to main runs the same audit as rc / audit (release.yml).
   schedule:
     # Weekly, so a new advisory against an unchanged tree still surfaces.
     - cron: "17 6 * * 1"

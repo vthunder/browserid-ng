@@ -20,7 +20,7 @@ version — bump before anything else), `BEHIND` (registry is newer than the
 repo).
 
 **The convention: a PR that changes a package's shipped content must bump its
-version.** CI enforces this — the drift gate in `sdk-tests.yml` fails on
+version.** CI enforces this — the drift gate in `release-candidate.yml` (rc / sdk) fails on
 `NEEDS BUMP`. Once merged to main, `publish.yml` publishes anything whose
 version is ahead of the registry via OIDC trusted publishing (npm
 `--provenance`; PyPI via `pypa/gh-action-pypi-publish`). So releasing is just:

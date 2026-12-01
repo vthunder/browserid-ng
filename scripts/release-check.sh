@@ -44,7 +44,7 @@ rust_workspace() { cargo test --workspace; }
 rust_pinned() {
   local v; v="$(sed -nE 's/^FROM rust:([0-9.]+)-.*/\1/p' Dockerfile | head -1)"
   [ -n "$v" ] || { echo "no FROM rust:<version> in Dockerfile"; return 1; }
-  grep -q "rust-toolchain@.* # $v" .github/workflows/test.yml || { echo "CI pins a different toolchain than Dockerfile ($v)"; return 1; }
+  grep -q "rust-toolchain@.* # $v" .github/workflows/release-candidate.yml || { echo "CI pins a different toolchain than Dockerfile ($v)"; return 1; }
   rustup toolchain install "$v" --profile minimal >/dev/null 2>&1 || rustup toolchain install "$v.0" --profile minimal
   local tc; tc="$(rustup toolchain list | grep -oE "^$v(\.[0-9]+)?-" | head -1 | sed 's/-$//')"
   [ -n "$tc" ] || { echo "toolchain $v not installed"; return 1; }

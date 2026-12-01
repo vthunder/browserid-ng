@@ -1,6 +1,6 @@
 # Auto-publish SDK packages whose local version is ahead of the registry
 # (bean 1bqx). Publishing == merging a version bump to main: the drift gate in
-# sdk-tests.yml forces content changes to carry a bump, and this workflow
+# release-candidate.yml (rc / sdk) forces content changes to carry a bump, and this workflow
 # turns that bump into a release via OIDC trusted publishing — no long-lived
 # tokens, no local npm auth, no for-loops that swallow errors.
 #
@@ -12,19 +12,16 @@
 #         environment pypi
 name: publish
 
+# Runs from release.yml after every release-candidate check passed on the
+# pushed commit, when this app's files changed. workflow_dispatch deploys
+# by hand without the checks (escape hatch).
 on:
-  push:
-    branches: [main]
-    paths:
-      - "sdk/**"
-      - "scripts/publish-status.mjs"
-      - ".github/workflows/publish.yml"
+  workflow_call: {}
   workflow_dispatch: {}
 
 jobs:
   npm:
-    # Only the canonical repo deploys/publishes; the public staging mirror
-    # runs this file too and must never touch production (ip-approval PLAN).
+    # Only the canonical repo deploys/publishes (forks run this file too).
     if: github.repository == 'vthunder/browserid-ng'
     runs-on: ubuntu-latest
     permissions:
@@ -45,8 +42,7 @@ jobs:
         run: node scripts/publish-status.mjs --publish
 
   pypi:
-    # Only the canonical repo deploys/publishes; the public staging mirror
-    # runs this file too and must never touch production (ip-approval PLAN).
+    # Only the canonical repo deploys/publishes (forks run this file too).
     if: github.repository == 'vthunder/browserid-ng'
     runs-on: ubuntu-latest
     environment: pypi

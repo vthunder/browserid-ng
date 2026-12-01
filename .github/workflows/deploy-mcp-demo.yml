@@ -17,13 +17,11 @@
 
 name: deploy-mcp-demo
 
+# Runs from release.yml after every release-candidate check passed on the
+# pushed commit, when this app's files changed. workflow_dispatch deploys
+# by hand without the checks (escape hatch).
 on:
-  push:
-    branches: [main]
-    paths:
-      - "mcp-demo/**"
-      - "sdk/mcp-auth/**"
-      - ".github/workflows/deploy-mcp-demo.yml"
+  workflow_call: {}
   workflow_dispatch: {}
 
 permissions:
@@ -35,15 +33,14 @@ env:
 
 jobs:
   build-and-deploy:
-    # Only the canonical repo deploys/publishes; the public staging mirror
-    # runs this file too and must never touch production (ip-approval PLAN).
+    # Only the canonical repo deploys/publishes (forks run this file too).
     if: github.repository == 'vthunder/browserid-ng'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Node tests aren't covered by test.yml (Rust only) — gate the deploy on
-      # the mcp-auth package's unit suite here.
+      # The mcp-auth unit suite also runs in rc / sdk; re-run here so a
+      # manual workflow_dispatch deploy is still gated on it.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
