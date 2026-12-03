@@ -192,9 +192,15 @@ test.describe('request(kind, args)', () => {
     expect(a.ok.return_url).toContain('/authorize/return');
     // The page never saw the record; the resource's poll delivers it.
     expect(Object.keys(a.ok)).not.toContain('warrants');
-    await new Promise(r => setTimeout(r, 5500)); // the lane's poll interval
-    const poll = await (await request.get(`${BROKER}/api/v1/requests/${filed.code}`)).json();
-    expect(poll.status, JSON.stringify(poll)).toBe('approved');
+    // An approved request delivers on the next poll (the interval throttle
+    // only applies while pending — a too-fast pending poll is a 429
+    // slow_down, so retry at the lane's 5s interval). Single delivery: keep
+    // the body of the poll that saw it.
+    let poll: any;
+    await expect.poll(async () => {
+      poll = await (await request.get(`${BROKER}/api/v1/requests/${filed.code}`)).json();
+      return poll.status;
+    }, { timeout: 20000, intervals: [250, 5500] }).toBe('approved');
     const c = claimsOf(poll.grants[0].warrant.split('~')[0]);
     expect(c.typ).toBe('browserid-warrant-v2');
     expect(c.grantor).toBe(email);

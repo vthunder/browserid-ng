@@ -7,7 +7,6 @@
 // Proves persistence across a simulated restart via a temp GATE_HOME.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
 import { mkdtempSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -15,12 +14,14 @@ import { fileURLToPath } from "node:url";
 import { KeyPair } from "@browserid-ng/agent";
 import { createGateway } from "../src/gateway.mjs";
 import { configPath } from "../src/config.mjs";
+import { listenEphemeral, localOrigin } from "./fixtures/ports.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const BROKER_PORT = 43380;
-const PORT = 43381;
+// Port 0 throughout: OS-assigned free ports (bean wj5t).
+const broker = await listenEphemeral();
+const BROKER_PORT = broker.address().port;
 const BROKER = `http://localhost:${BROKER_PORT}`;
-const ORIGIN = `http://127.0.0.1:${PORT}`;
+let ORIGIN; // the gateway's bound port, set at start (port 0)
 const ALLOWED = "dan@example.com";
 const GATEWAY = "gate@example.com";
 const GRANTEE = "claude@agents.example.com";
@@ -42,7 +43,7 @@ const credential = {
   idp: BROKER, identity: GATEWAY,
 };
 
-const broker = createServer(async (req, res) => {
+broker.on("request", async (req, res) => {
   const reply = (c, o) => { res.writeHead(c, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
   let raw = ""; for await (const c of req) raw += c;
   const body = raw ? JSON.parse(raw) : {};
@@ -54,15 +55,14 @@ const broker = createServer(async (req, res) => {
   reply(404, {});
 });
 
-before(() => new Promise((r) => broker.listen(BROKER_PORT, r)));
 after(() => broker.close());
 
 const child = [process.execPath, join(HERE, "fixtures", "fs-child.mjs"), notesDir];
-const newGateway = () => createGateway({ credential, adminEmail: ADMIN, broker: BROKER, origin: ORIGIN, statusCacheS: 0, log: () => {} });
+const newGateway = () => createGateway({ credential, adminEmail: ADMIN, broker: BROKER, ensureFunnel: localOrigin(), statusCacheS: 0, log: () => {} });
 
 async function reachable(slug) {
   // `connection: close` avoids undici reusing a keep-alive socket to a prior
-  // gateway instance bound to the same port across our simulated restarts.
+  // gateway instance across our simulated restarts.
   const H = { connection: "close" };
   try {
     const tok = await fetch(`${ORIGIN}/${slug}/token`, {
@@ -85,7 +85,7 @@ async function reachable(slug) {
 
 test("add is STAGED: persisted + pending, but NOT live until restart", async () => {
   const gw = newGateway();
-  await gw.start({ port: PORT });
+  ORIGIN = (await gw.start({ port: 0 })).origin;
   try {
     const row = gw.addMount({ name: "Notes", mount: "notes", command: child });
     // Access comes from roles: put the grantor in the built-in Full access
@@ -110,7 +110,7 @@ test("add is STAGED: persisted + pending, but NOT live until restart", async () 
 
 test("restart applies the persisted config: the mount spawns and is gated+reachable", async () => {
   const gw = newGateway(); // fresh instance, same GATE_HOME → loads config.json
-  await gw.start({ port: PORT });
+  ORIGIN = (await gw.start({ port: 0 })).origin;
   try {
     assert.ok(gw.mounts.has("notes"), "mount spawned at startup from persisted config");
     assert.equal(await reachable("notes"), true, "reachable after restart (Full-access membership enforced)");
@@ -127,7 +127,7 @@ test("restart applies the persisted config: the mount spawns and is gated+reacha
 
 test("remove is STAGED: dropped from config + pending 'removed', child keeps running until restart", async () => {
   const gw = newGateway();
-  await gw.start({ port: PORT });
+  ORIGIN = (await gw.start({ port: 0 })).origin;
   try {
     const id = gw.listMounts().mounts.find((m) => m.mount === "notes").id;
     gw.removeMount(id);
@@ -145,7 +145,7 @@ test("remove is STAGED: dropped from config + pending 'removed', child keeps run
 
 test("a further restart drops the removed mount entirely", async () => {
   const gw = newGateway();
-  await gw.start({ port: PORT });
+  ORIGIN = (await gw.start({ port: 0 })).origin;
   try {
     assert.ok(!gw.mounts.has("notes"), "removed mount not spawned");
     assert.equal(await reachable("notes"), false, "404 after the applying restart");

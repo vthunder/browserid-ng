@@ -4,13 +4,17 @@
 // audience proof, the delivered record validated at /validate-record,
 // bearers + rotating refresh tokens bound to (binding.id, record), and the
 // freshness-backed mint (a revoked/unvalidatable record stops refresh cold).
-import { test, before, after } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { createMcpAuth, createAuthCodeLane, McpAuthError } from "../index.mjs";
 
-const BROKER_PORT = 43332;
+// The mock broker binds port 0 (OS-assigned): fixed ports in the ephemeral
+// range collided in CI (bean wj5t). Its handler is attached below.
+const broker = createServer();
+await new Promise((r) => broker.listen(0, r));
+const BROKER_PORT = broker.address().port;
 const BROKER = `http://localhost:${BROKER_PORT}`;
 const RESOURCE = "https://notes.gate.example";
 const HUMAN = "dan@example.com";
@@ -43,7 +47,7 @@ let validateMode = "ok"; // "ok" | "revoked" | "down"
 let validateClientHost = "claude.ai";
 let validateCalls = 0;
 
-const broker = createServer(async (req, res) => {
+broker.on("request", async (req, res) => {
   const reply = (code, obj) => {
     res.writeHead(code, { "content-type": "application/json" });
     res.end(JSON.stringify(obj));
@@ -114,7 +118,6 @@ const broker = createServer(async (req, res) => {
   reply(404, { error: "not found" });
 });
 
-before(() => new Promise((r) => broker.listen(BROKER_PORT, r)));
 after(() => new Promise((r) => broker.close(r)));
 
 function makeLane(overrides = {}) {

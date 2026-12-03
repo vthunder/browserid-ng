@@ -4,8 +4,14 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
+import { createServer } from "node:http";
 
-const PORT = 43117;
+// Bind a free port first (port 0, OS-assigned: fixed ports in the ephemeral
+// range collided in CI, bean wj5t): config reads PORT at import, and the
+// service's handler is served through this listener once it exists.
+const front = createServer();
+await new Promise((r) => front.listen(0, r));
+const PORT = front.address().port;
 process.env.PORT = String(PORT);
 process.env.WALLET_DATABASE_PATH = ":memory:";
 process.env.WALLET_KEK = randomBytes(32).toString("base64url");
@@ -20,9 +26,10 @@ const EMAIL = "dan@example.com";
 let service;
 before(() => new Promise((r) => {
   service = createWalletService({ verifyLogin: async (p) => (p === "good" ? { ok: true, email: EMAIL, grantee: EMAIL, scopes: ["login"], statusRefs: [] } : { ok: false, reason: "bad presentation" }) });
-  service.server.listen(PORT, r);
+  for (const l of service.server.listeners("request")) front.on("request", l);
+  r();
 }));
-after(() => service.server.close());
+after(() => front.close());
 
 const post = (path, body, headers = {}) =>
   fetch(`${ORIGIN}${path}`, {

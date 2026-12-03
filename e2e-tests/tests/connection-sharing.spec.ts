@@ -14,16 +14,16 @@ import { test, expect } from '@playwright/test';
 import { DialogPage } from '../pages/dialog';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 
 const baseUrl = process.env.BROKER_URL || 'http://localhost:3000';
-const GATE_PORT = 43510;
-const ADMIN_PORT = GATE_PORT + 1;
-const CATCHER_PORT = 43513;
-const GATE = `http://127.0.0.1:${GATE_PORT}`;
-const ADMIN = `http://127.0.0.1:${ADMIN_PORT}`;
-const REDIRECT = `http://127.0.0.1:${CATCHER_PORT}/cb`;
+// All three listeners bind port 0 (OS-assigned); fixed ports in the
+// ephemeral range collided in CI (EADDRINUSE, bean wj5t).
+let GATE = '';
+let ADMIN = '';
+let REDIRECT = '';
 
 async function createAccount(request: any) {
   const email = `share-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.test`;
@@ -70,7 +70,7 @@ let caughtCode: ((code: string) => void) | null = null;
 test.beforeAll(async () => {
   // The simulated OAuth host's redirect catcher.
   catcher = createServer((rq, res) => {
-    const u = new URL(rq.url || '/', REDIRECT);
+    const u = new URL(rq.url || '/', 'http://127.0.0.1');
     res.writeHead(200, { 'content-type': 'text/html' });
     res.end('<title>host callback</title>ok — you can close this tab');
     if (u.pathname === '/cb' && caughtCode) {
@@ -79,7 +79,8 @@ test.beforeAll(async () => {
       caughtCode = null;
     }
   });
-  await new Promise<void>((r) => catcher.listen(CATCHER_PORT, r));
+  await new Promise<void>((r) => catcher.listen(0, '127.0.0.1', r));
+  REDIRECT = `http://127.0.0.1:${(catcher.address() as AddressInfo).port}/cb`;
 });
 
 test.afterAll(async () => {
@@ -184,9 +185,17 @@ test('owner shares to a member email; member connects, works under S ∩ S′, b
   const member = await createAccount(request);
 
   // Boot the credential-less gate with the owner pinned as policy authority.
-  gate = spawn(process.execPath, [join(__dirname, '..', 'fixtures', 'gate-server.mjs'), String(GATE_PORT), baseUrl, owner.email], { stdio: ['ignore', 'pipe', 'inherit'] });
+  gate = spawn(process.execPath, [join(__dirname, '..', 'fixtures', 'gate-server.mjs'), baseUrl, owner.email], { stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise<void>((resolve, reject) => {
-    gate.stdout!.on('data', (d) => { if (String(d).includes('READY')) resolve(); });
+    let out = '';
+    gate.stdout!.on('data', (d) => {
+      out += String(d);
+      const m = /READY (\d+) (\d+)/.exec(out);
+      if (!m) return;
+      GATE = `http://127.0.0.1:${m[1]}`;
+      ADMIN = `http://127.0.0.1:${m[2]}`;
+      resolve();
+    });
     gate.on('exit', (c) => reject(new Error(`gate exited ${c}`)));
     setTimeout(() => reject(new Error('gate boot timeout')), 30000);
   });

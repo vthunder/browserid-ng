@@ -4,6 +4,7 @@ mod account;
 mod auth;
 pub use auth::{set_trusted_proxies, DEFAULT_TRUSTED_PROXIES};
 pub use rate_limit::LIMIT as RATE_LIMIT;
+pub use rate_limit::{enable_relaxed_for_tests, RELAXED_FACTOR, RELAXED_RATE_LIMITS_ENV};
 mod code_guard;
 mod device;
 mod email;
@@ -104,7 +105,14 @@ where
             proof_fetcher: Some(Arc::new(crate::proof_fetch::BrokerProofFetcher {
                 allow_private: !session::cookie_secure(&state.domain),
             })),
-            record_request_limiter: Default::default(),
+            // Raised only under the e2e's test-only switch (rate_limit docs).
+            record_request_limiter: if rate_limit::relaxed_for_tests() {
+                browserid_registrar::consent::RecordRequestLimiter::with_max(
+                    browserid_registrar::consent::RecordRequestLimiter::MAX_PER_WINDOW * RELAXED_FACTOR as usize,
+                )
+            } else {
+                Default::default()
+            },
             // Registry API token lane (registry-api-v1 §3): full core §6
             // verification + fail-closed status checks, via the same stack
             // as the cookie sibling auth_with_presentation.

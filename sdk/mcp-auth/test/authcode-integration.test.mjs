@@ -8,7 +8,7 @@
 // discover → register → authorize → [browser bounce] → return → token →
 // authenticate, asserting a working attributed bearer and the fail-closed
 // revoke on the lane-minted bearer.
-import { test, before, after } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
@@ -19,7 +19,11 @@ import {
 } from "../index.mjs";
 import { KeyPair } from "@browserid-ng/agent";
 
-const BROKER_PORT = 43331;
+// The mock broker binds port 0 (OS-assigned): fixed ports in the ephemeral
+// range collided in CI (bean wj5t). Its handler is attached below.
+const broker = createServer();
+await new Promise((r) => broker.listen(0, r));
+const BROKER_PORT = broker.address().port;
 const BROKER = process.env.BROWSERID_BROKER || `http://localhost:${BROKER_PORT}`;
 const RESOURCE = "https://notes.gate.example";
 const GATEWAY = "gate@example.com";
@@ -73,7 +77,7 @@ const consentRequests = new Map();
 let statusMode = "ok"; // "ok" | "revoked"
 let nextWcode = 1;
 
-const broker = createServer(async (req, res) => {
+broker.on("request", async (req, res) => {
   const reply = (code, obj, headers = {}) => {
     res.writeHead(code, { "content-type": "application/json", ...headers });
     res.end(JSON.stringify(obj));
@@ -170,7 +174,6 @@ const broker = createServer(async (req, res) => {
   reply(404, { error: "not_found" });
 });
 
-before(() => new Promise((resolve) => broker.listen(BROKER_PORT, resolve)));
 after(() => broker.close());
 
 // --- the gateway under test ----------------------------------------------------

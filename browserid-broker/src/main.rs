@@ -47,6 +47,11 @@ async fn main() -> Result<()> {
     tracing::info!(?config, "Loaded configuration");
     browserid_broker::email::check_offline_dns(&config.domain, browserid_dnssec::offline_for_tests())
         .map_err(|e| anyhow::anyhow!(e))?;
+    // Test-only: raise every rate limit for the e2e harness (one source IP,
+    // one long-lived broker). Refused on a non-loopback domain.
+    if std::env::var(browserid_broker::routes::RELAXED_RATE_LIMITS_ENV).is_ok_and(|v| v == "1") {
+        browserid_broker::routes::enable_relaxed_for_tests(&config.domain).map_err(|e| anyhow::anyhow!(e))?;
+    }
 
     // How many fronting proxies append to X-Forwarded-For (default 1: dokku's
     // nginx). Every per-IP throttle keys on the hop they appended; `0` means

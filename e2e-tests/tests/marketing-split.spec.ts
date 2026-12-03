@@ -15,6 +15,7 @@
 import { test, expect } from '@playwright/test';
 import { createServer, IncomingMessage, ServerResponse } from 'http';
 import { spawn, ChildProcess } from 'child_process';
+import { createServer as createNetServer, type AddressInfo } from 'net';
 import { readFile, mkdtemp } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -36,6 +37,18 @@ const brokerBinCandidates = [
   join(__dirname, '..', '..', 'target', 'debug', 'browserid-broker'),
 ].filter((p): p is string => !!p);
 const brokerBin = brokerBinCandidates.find(existsSync) ?? brokerBinCandidates[0];
+
+/** A port the OS just handed out (bind 0, read it back, release it). */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = createNetServer();
+    srv.once('error', reject);
+    srv.listen(0, '0.0.0.0', () => {
+      const { port } = srv.address() as AddressInfo;
+      srv.close(() => resolve(port));
+    });
+  });
+}
 
 /** Serves the real marketing/ dir, injecting authOrigin=<broker> into config.js. */
 class MarketingServer {
@@ -176,29 +189,51 @@ test.describe('Origin split — broker redirects when MARKETING_URL is set', () 
 
   test.beforeAll(async () => {
     // Boot a second broker instance with MARKETING_URL set, on its own port/db.
-    port = 3100 + Math.floor(Math.random() * 800);
+    // The port comes from an OS probe (bind 0, read it back, release it): a
+    // random pick in 3100-3899 could land on the wallet (3100), guestbook
+    // (3200) or mcp-demo (3300) dev servers, and the readiness poll would then
+    // talk to the wrong server. The broker derives its domain from
+    // BROKER_PORT, so it can't take port 0 itself; if the probed port is
+    // taken in the gap, the child exits and we retry on a fresh one.
     const dir = await mkdtemp(join(tmpdir(), 'broker-split-'));
-    proc = spawn(brokerBin, [], {
-      env: {
-        ...process.env,
-        BROKER_PORT: String(port),
-        DATABASE_PATH: join(dir, 'b.db'),
-        BROKER_KEY_FILE: join(dir, 'k.json'),
-        MARKETING_URL: marketing + '/', // trailing slash trimmed by the broker
-        DISABLE_SMTP: '1',
-      },
-      stdio: 'ignore',
-    });
-    // Wait for it to accept connections.
-    const deadline = Date.now() + 30000;
-    for (;;) {
-      try {
-        const r = await fetch(`http://127.0.0.1:${port}/.well-known/browserid`);
-        if (r.ok) break;
-      } catch {}
-      if (Date.now() > deadline) throw new Error('second broker did not start');
-      await new Promise((r) => setTimeout(r, 200));
+    let lastErr = '';
+    for (let attempt = 0; attempt < 3 && !proc; attempt++) {
+      port = await freePort();
+      const child = spawn(brokerBin, [], {
+        env: {
+          ...process.env,
+          BROKER_PORT: String(port),
+          DATABASE_PATH: join(dir, `b${attempt}.db`),
+          BROKER_KEY_FILE: join(dir, 'k.json'),
+          MARKETING_URL: marketing + '/', // trailing slash trimmed by the broker
+          DISABLE_SMTP: '1',
+        },
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      let stderr = '';
+      let exited: number | string | null = null;
+      child.stderr!.on('data', (d) => { stderr = (stderr + String(d)).slice(-4000); });
+      child.on('exit', (code, sig) => { exited = code ?? sig ?? 'exit'; });
+      // Ready = THIS child is alive and answering as a MARKETING_URL broker
+      // (GET / redirects to the marketing origin), not merely "something
+      // answers on the port".
+      const deadline = Date.now() + 30000;
+      while (exited === null && Date.now() < deadline) {
+        try {
+          const r = await fetch(`http://127.0.0.1:${port}/`, { redirect: 'manual' });
+          if (r.status === 308 && r.headers.get('location') === marketing) {
+            proc = child;
+            break;
+          }
+        } catch {}
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      if (!proc) {
+        child.kill('SIGKILL');
+        lastErr = `second broker on :${port} ${exited !== null ? `exited (${exited})` : 'did not become ready'}:\n${stderr}`;
+      }
     }
+    if (!proc) throw new Error(lastErr);
   });
   test.afterAll(() => {
     if (proc) proc.kill('SIGKILL');

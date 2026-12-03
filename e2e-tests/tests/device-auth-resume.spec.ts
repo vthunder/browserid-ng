@@ -20,6 +20,17 @@ const CHANNEL = 'browserid:device_auth_resume';
 const RESUME = '/dialog/dialog.html?resume=device_auth';
 const FRAG = '#device_cert=dev.cert.sig&config_cert=cfg.cert.sig';
 
+/** The resumed page reached closeSelf(): closed, or (if the browser refused
+ *  window.close) showing its "Signed in — you can close this window." line. */
+async function released(p: any): Promise<boolean> {
+  if (p.isClosed()) return true;
+  try {
+    return ((await p.locator('#loading-text').textContent({ timeout: 1000 })) || '').includes('Signed in');
+  } catch {
+    return p.isClosed();
+  }
+}
+
 test.describe('device-auth resume handback', () => {
   test('reports lost state when no dialog window is waiting', async ({ page }) => {
     await page.goto(RESUME + FRAG);
@@ -60,7 +71,9 @@ test.describe('device-auth resume handback', () => {
     // Acknowledged: the resumed page stops, and never claims lost state.
     // (A page opened by Playwright rather than by script may refuse
     // window.close(), so assert on the absence of the error, not on closure.)
-    await resumed.waitForTimeout(4000);
+    // Anchor: the page reached closeSelf (closed, or says so) — the ack was
+    // taken, so the lost-state give-up can no longer fire.
+    await expect.poll(() => released(resumed), { timeout: 10000 }).toBe(true);
     if (!resumed.isClosed()) {
       await expect(resumed.locator('#error-screen.active')).toHaveCount(0);
     }
@@ -352,8 +365,9 @@ test.describe('device-auth resume handback: holder repair', () => {
 
     // It must not hop anywhere, and must not strand itself claiming lost state.
     // (The resumed page scrubs its own URL, so identity is "still on the
-    // dialog, not at the provider".)
-    await a.page.waitForTimeout(5000);
+    // dialog, not at the provider".) Anchor: the dialog said done and the
+    // resumed page reached closeSelf, rather than just "nothing yet".
+    await expect.poll(() => released(resumed), { timeout: 15000 }).toBe(true);
     if (!resumed.isClosed()) {
       expect(resumed.url()).not.toContain('e2e-stub-idp');
       await expect(resumed.locator('#error-screen.active')).toHaveCount(0);

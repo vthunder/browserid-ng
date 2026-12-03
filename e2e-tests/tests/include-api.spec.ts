@@ -110,34 +110,44 @@ test.describe('include.js API', () => {
       console.warn = (...args: any[]) => { warnings.push(args.join(' ')); origWarn.apply(console, args); };
       let threw = false;
       let matched = false;
+      let ready = false;
       try {
         (navigator as any).id.watch({
           onlogin: function() {},
           onlogout: function() {},
-          onmatch: function() { matched = true; }
+          onmatch: function() { matched = true; },
+          onready: function() { ready = true; }
         });
       } catch (e) {
         threw = true;
       }
       console.warn = origWarn;
+      // Positive anchor: the automatic phase settled (onready), then a beat
+      // for a stray onmatch.
+      const t0 = Date.now();
+      while (!ready && !threw && Date.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 50));
       await new Promise((r) => setTimeout(r, 500));
-      return { threw, matched, warned: warnings.some((w) => w.includes('onmatch')) };
+      return { threw, ready, matched, warned: warnings.some((w) => w.includes('onmatch')) };
     });
 
     expect((result as any).threw).toBe(false);
+    expect((result as any).ready).toBe(true);
     expect((result as any).matched).toBe(false);
     expect((result as any).warned).toBe(true);
   });
 
   test('watch() creates no hidden iframes (communication_iframe is gone)', async ({ page }) => {
-    await page.evaluate(() => {
+    // Anchor on onready: watch()'s automatic phase has run, so any iframe it
+    // was going to create exists by now.
+    const ready = await page.evaluate(() => new Promise((resolve) => {
+      const t = setTimeout(() => resolve(false), 10000);
       (navigator as any).id.watch({
         onlogin: function() {},
-        onlogout: function() {}
+        onlogout: function() {},
+        onready: function() { clearTimeout(t); resolve(true); }
       });
-    });
-
-    await page.waitForTimeout(1000);
+    }));
+    expect(ready).toBe(true);
     const iframeCount = await page.evaluate(() => document.querySelectorAll('iframe').length);
     expect(iframeCount).toBe(0);
   });
@@ -175,10 +185,13 @@ test.describe('include.js API', () => {
           loggedInUser: 'nonexistent@example.com',
           onlogin: function() { events.push('login'); },
           onlogout: function() { events.push('logout'); },
-          onready: function() { events.push('ready'); }
+          onready: function() {
+            events.push('ready');
+            // A window for any spurious callback after the phase settled.
+            setTimeout(() => resolve({ events }), 1000);
+          }
         });
-        // Leave a generous window for any spurious callback, then report.
-        setTimeout(() => resolve({ events }), 3000);
+        setTimeout(() => resolve({ events }), 10000); // onready never came
       });
     });
 

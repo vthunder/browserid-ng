@@ -6,15 +6,16 @@
 // saved config as a pending mount.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
 import { createHmac, randomBytes } from "node:crypto";
 import { KeyPair } from "@browserid-ng/agent";
 import { createGateway } from "../src/gateway.mjs";
+import { listenEphemeral, localOrigin } from "./fixtures/ports.mjs";
 
-const BROKER_PORT = 43370;
-const PORT = 43371;
+// Port 0 throughout: OS-assigned free ports (bean wj5t).
+const broker = await listenEphemeral();
+const BROKER_PORT = broker.address().port;
 const BROKER = `http://localhost:${BROKER_PORT}`;
-const ORIGIN = `http://127.0.0.1:${PORT}`;
+let ORIGIN; // the gateway's bound port, set at start (port 0)
 const ADMIN = "admin@example.com";
 const OTHER = "someone@example.com";
 const GATEWAY = "gate@example.com";
@@ -30,7 +31,7 @@ const credential = {
 };
 
 // Mock verifier: presentation → email; audience MUST equal the console origin.
-const broker = createServer(async (req, res) => {
+broker.on("request", async (req, res) => {
   const reply = (c, o) => { res.writeHead(c, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
   let raw = ""; for await (const c of req) raw += c;
   const body = raw ? JSON.parse(raw) : {};
@@ -46,12 +47,11 @@ const broker = createServer(async (req, res) => {
 const SECRET = randomBytes(32);
 let gw;
 before(async () => {
-  await new Promise((r) => broker.listen(BROKER_PORT, r));
   gw = createGateway({
-    credential, adminEmail: ADMIN, broker: BROKER, origin: ORIGIN,
+    credential, adminEmail: ADMIN, broker: BROKER, ensureFunnel: localOrigin(),
     persist: false, config: { mounts: [] }, sessionSecret: SECRET, log: () => {},
   });
-  await gw.start({ port: PORT });
+  ORIGIN = (await gw.start({ port: 0 })).origin;
 });
 after(async () => { await gw.close(); broker.close(); });
 

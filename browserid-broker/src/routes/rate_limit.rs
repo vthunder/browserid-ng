@@ -15,9 +15,21 @@
 //! runs, so before any DNSSEC or status fetch. Generous defaults (Q5 (a)).
 //!
 //! The counters are in-memory and single-instance, matching the app's other
-//! throttles (code_guard, login failures).
+//! throttles (code_guard, login failures). The buckets are process-global
+//! statics, so integration tests in one binary share them: a test that
+//! trips (or comes near) a limit sends its own `X-Forwarded-For` source.
+//!
+//! Test-only relaxation ([`RELAXED_RATE_LIMITS_ENV`]): the Playwright e2e
+//! drives every browser from one source IP against one long-lived broker,
+//! so a full run legitimately exceeds the per-source caps (approval opens,
+//! 30/min) and the registrar's per-origin record-request cap (10 / 10 min).
+//! With the switch set to `1` every cap here — and that record-request cap
+//! — is multiplied by [`RELAXED_FACTOR`]. Off by default; `main` refuses to
+//! start with it on a non-loopback `BROKER_DOMAIN` (same rule as the
+//! offline-DNS switch), and only the e2e harness sets it.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -33,6 +45,44 @@ pub const LIMIT: u32 = 300;
 
 /// Window length.
 pub const WINDOW: Duration = Duration::from_secs(60);
+
+/// The test-only switch (see the module docs). Read once, in `main`.
+pub const RELAXED_RATE_LIMITS_ENV: &str = "BROWSERID_INSECURE_RELAXED_RATE_LIMITS_FOR_TESTS";
+
+/// How much the switch raises every cap.
+pub const RELAXED_FACTOR: u32 = 100;
+
+static RELAXED: AtomicBool = AtomicBool::new(false);
+
+/// Is the test-only relaxation on?
+pub fn relaxed_for_tests() -> bool {
+    RELAXED.load(Ordering::Relaxed)
+}
+
+/// Turn the test-only relaxation on, or refuse: allowed only on a loopback
+/// broker domain. Call once at startup, before the router is built.
+pub fn enable_relaxed_for_tests(domain: &str) -> Result<(), String> {
+    check_relaxed_for_tests(domain, true)?;
+    RELAXED.store(true, Ordering::Relaxed);
+    tracing::warn!("{RELAXED_RATE_LIMITS_ENV}=1: every rate limit is raised {RELAXED_FACTOR}x (tests only)");
+    Ok(())
+}
+
+/// The startup rule, without touching the global: `on` with a production
+/// (non-loopback) domain is refused.
+pub fn check_relaxed_for_tests(domain: &str, on: bool) -> Result<(), String> {
+    if on && crate::email::is_production_domain(domain) {
+        return Err(format!(
+            "refusing to start: {RELAXED_RATE_LIMITS_ENV}=1 raises every rate limit and is for tests only, but BROKER_DOMAIN={domain} is not a loopback domain"
+        ));
+    }
+    Ok(())
+}
+
+/// A cap as enforced: `limit`, or `limit × RELAXED_FACTOR` when relaxed.
+pub fn effective_limit(limit: u32, relaxed: bool) -> u32 {
+    if relaxed { limit.saturating_mul(RELAXED_FACTOR) } else { limit }
+}
 
 struct Window {
     started: Instant,
@@ -51,8 +101,14 @@ impl Limiter {
         Self { windows: LazyLock::new(|| Mutex::new(HashMap::new())), limit, window }
     }
 
+    /// The cap in force (raised under the test-only switch).
+    fn cap(&self) -> u32 {
+        effective_limit(self.limit, relaxed_for_tests())
+    }
+
     /// Count a hit for `key`; returns (allowed, remaining, seconds-to-reset).
     pub fn take(&self, key: &str) -> (bool, u32, u64) {
+        let limit = self.cap();
         let mut map = self.windows.lock().unwrap();
         let now = Instant::now();
         // Opportunistic GC so key churn can't grow the map without bound.
@@ -65,11 +121,11 @@ impl Limiter {
             w.count = 0;
         }
         let reset = self.window.as_secs().saturating_sub(now.duration_since(w.started).as_secs()).max(1);
-        if w.count >= self.limit {
+        if w.count >= limit {
             (false, 0, reset)
         } else {
             w.count += 1;
-            (true, self.limit - w.count, reset)
+            (true, limit - w.count, reset)
         }
     }
 
@@ -78,7 +134,7 @@ impl Limiter {
         let map = self.windows.lock().unwrap();
         let w = map.get(key)?;
         let age = Instant::now().duration_since(w.started);
-        if age < self.window && w.count >= self.limit {
+        if age < self.window && w.count >= self.cap() {
             Some(self.window.as_secs().saturating_sub(age.as_secs()).max(1))
         } else {
             None
@@ -212,4 +268,25 @@ pub async fn verification_api(req: Request, next: Next) -> Response {
     headers.insert("ratelimit-remaining", HeaderValue::from(remaining));
     headers.insert("ratelimit-reset", HeaderValue::from(reset));
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn production_caps_are_unchanged_unless_relaxed() {
+        assert_eq!(effective_limit(30, false), 30);
+        assert_eq!(effective_limit(30, true), 30 * RELAXED_FACTOR);
+        assert_eq!(effective_limit(u32::MAX, true), u32::MAX);
+    }
+
+    #[test]
+    fn relaxed_switch_is_refused_on_a_production_domain() {
+        assert!(check_relaxed_for_tests("browserid.me", true).is_err());
+        assert!(check_relaxed_for_tests("id.example.com:443", true).is_err());
+        assert!(check_relaxed_for_tests("browserid.me", false).is_ok());
+        assert!(check_relaxed_for_tests("localhost:3000", true).is_ok());
+        assert!(check_relaxed_for_tests("127.0.0.1:3000", true).is_ok());
+    }
 }

@@ -69,8 +69,10 @@ test.describe('acceptedFallbacks gate (8t8h)', () => {
     await page.click('#email-form button[type="submit"]');
 
     // It must NOT hit the fallback-declined error. (It proceeds to sign-in;
-    // whatever screen it lands on, it isn't this gate's error.)
-    await page.waitForTimeout(1500);
+    // whatever screen it lands on, it isn't this gate's error.) Anchor on
+    // the flow having LEFT the email screen, so the check below can't pass
+    // just because nothing has happened yet.
+    await expect(page.locator('.screen.active:not(#email-screen):not(#loading)')).toHaveCount(1, { timeout: 10000 });
     const onError = await page.locator('#error-screen').evaluate(
       (el) => el.classList.contains('active')).catch(() => false);
     if (onError) {

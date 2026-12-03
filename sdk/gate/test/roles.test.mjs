@@ -13,7 +13,6 @@
 //    covers the migrated end-to-end path).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -22,12 +21,14 @@ import { KeyPair } from "@browserid-ng/agent";
 import { createGateway } from "../src/gateway.mjs";
 import { createRecordBroker } from "./fixtures/record-broker.mjs";
 import { normalizeConfig } from "../src/config.mjs";
+import { listenEphemeral, localOrigin } from "./fixtures/ports.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const BROKER_PORT = 43390;
-const PORT = 43391;
+// Port 0 throughout: OS-assigned free ports (bean wj5t).
+const broker = await listenEphemeral();
+const BROKER_PORT = broker.address().port;
 const BROKER = `http://localhost:${BROKER_PORT}`;
-const ORIGIN = `http://127.0.0.1:${PORT}`;
+let ORIGIN; // the gateway's bound port, set at start (port 0)
 
 const ADMIN = "admin@example.com";
 const ALICE = "alice@example.com"; // Readers role: list_directory only
@@ -50,7 +51,7 @@ const credential = {
 // tool scopes, so what differentiates access below is the ROLE, not the scope.
 const EMAILS = { "pres-admin": ADMIN, "pres-alice": ALICE, "pres-sam": SAM, "pres-bob": BOB };
 const records = createRecordBroker({ brokerOrigin: BROKER, adminEmail: ADMIN });
-const broker = createServer(async (req, res) => {
+broker.on("request", async (req, res) => {
   const reply = (c, o) => { res.writeHead(c, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
   let raw = ""; for await (const c of req) raw += c;
   const body = raw ? JSON.parse(raw) : {};
@@ -73,9 +74,8 @@ writeFileSync(join(notesDir, "note.txt"), "a private note\n");
 
 let gw;
 before(async () => {
-  await new Promise((r) => broker.listen(BROKER_PORT, r));
   gw = createGateway({
-    credential, adminEmail: ADMIN, broker: BROKER, origin: ORIGIN, statusCacheS: 0, persist: false,
+    credential, adminEmail: ADMIN, broker: BROKER, ensureFunnel: localOrigin(), statusCacheS: 0, persist: false,
     signedGrants: true,
     grantsLivenessS: 0, // deterministic revocation tests
     policyStore: memoryPolicyStore(),
@@ -89,7 +89,7 @@ before(async () => {
       ],
     },
   });
-  await gw.start({ port: PORT });
+  ORIGIN = (await gw.start({ port: 0 })).origin;
   // Records are the enforcement source (§6.5): compile the configured roles
   // and sign them (the record broker auto-approves the authoring card).
   const s = await adminLogin();

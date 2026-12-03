@@ -1648,14 +1648,27 @@ pub(crate) async fn warrant_request_core(
 
 /// Per-origin sliding-window limiter for record requests (§7.5 SHOULD:
 /// rate-limit connection requests per audience origin).
-#[derive(Default)]
 pub struct RecordRequestLimiter {
     inner: std::sync::Mutex<std::collections::HashMap<String, Vec<DateTime<Utc>>>>,
+    max_per_window: usize,
+}
+
+impl Default for RecordRequestLimiter {
+    fn default() -> Self {
+        Self::with_max(Self::MAX_PER_WINDOW)
+    }
 }
 
 impl RecordRequestLimiter {
     const WINDOW_MINUTES: i64 = 10;
-    const MAX_PER_WINDOW: usize = 10;
+    /// The production cap per origin per window.
+    pub const MAX_PER_WINDOW: usize = 10;
+
+    /// A limiter with a different cap. Production uses [`Default`]; the
+    /// broker raises it only under its test-only relaxed-limits switch.
+    pub fn with_max(max_per_window: usize) -> Self {
+        Self { inner: Default::default(), max_per_window }
+    }
 
     /// Record an attempt for `origin`; `false` = over the limit, refuse.
     pub fn allow(&self, origin: &str) -> bool {
@@ -1667,7 +1680,7 @@ impl RecordRequestLimiter {
             !v.is_empty()
         });
         let v = map.entry(origin.to_string()).or_default();
-        if v.len() >= Self::MAX_PER_WINDOW {
+        if v.len() >= self.max_per_window {
             return false;
         }
         v.push(now);

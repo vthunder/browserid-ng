@@ -7,7 +7,6 @@
 // pass today and pin what the skeptic re-verified. No production code changed.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,15 +15,19 @@ import { fileURLToPath } from "node:url";
 import { createGateService } from "../src/gate.mjs";
 import { createGateway } from "../src/gateway.mjs";
 import { createSessionManager } from "../src/session.mjs";
+import { listenEphemeral, serveThrough, localOrigin } from "./fixtures/ports.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const BROKER_PORT = 43510;
-const SINGLE_PORT = 43511;
-const GW_PORT = 43512;
+// Port 0 throughout: OS-assigned free ports (bean wj5t).
+const broker = await listenEphemeral();
+const BROKER_PORT = broker.address().port;
+// The single gate's resource URL names its port: bind first, attach later.
+const front = await listenEphemeral();
+const SINGLE_PORT = front.address().port;
 const BROKER = `http://localhost:${BROKER_PORT}`;
 const SINGLE = `http://localhost:${SINGLE_PORT}`;
-const GW = `http://127.0.0.1:${GW_PORT}`;
-const NOTES = `${GW}/notes`;
+// The gateway's origin is its bound port (start({ port: 0 })); set in before().
+let GW, NOTES;
 
 const ADMIN = "admin@example.com";
 const OWNER = "gwen@example.com";
@@ -41,7 +44,8 @@ const record = (claims) =>
 // Policy records the "owner"/"admin" signed. Validation echoes the payload.
 const SINGLE_POLICY = record({ grantor: OWNER, grantee: MEMBER, audience: SINGLE, scopes: ["tool:read_text_file"], binding: { kind: "holder", matcher: "*" }, status: { uri: `${BROKER}/status`, idx: 1 } });
 const SINGLE_NARROW = record({ grantor: OWNER, grantee: MEMBER, audience: SINGLE, scopes: ["tool:read_text_file"], binding: { kind: "holder", matcher: "agents.someone-else" }, status: { uri: `${BROKER}/status`, idx: 2 } });
-const GW_POLICY = record({ grantor: ADMIN, grantee: MEMBER, audience: NOTES, scopes: ["tool:read_text_file"], binding: { kind: "holder", matcher: "*" }, status: { uri: `${BROKER}/status`, idx: 3 } });
+let GW_POLICY; // audience NOTES: minted once the gateway's origin is known
+const gwPolicy = () => record({ grantor: ADMIN, grantee: MEMBER, audience: NOTES, scopes: ["tool:read_text_file"], binding: { kind: "holder", matcher: "*" }, status: { uri: `${BROKER}/status`, idx: 3 } });
 
 // Per-record validator mode: "ok" | "revoked" | "http503" | "reset" (socket destroyed → fetch throws)
 const validateMode = new Map();
@@ -54,7 +58,7 @@ const PRES = {
   "pres-owner": { email: OWNER, holder: "br.gwen" },
 };
 
-const broker = createServer(async (req, res) => {
+broker.on("request", async (req, res) => {
   const reply = (c, o) => { res.writeHead(c, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
   let raw = ""; for await (const c of req) raw += c;
   const body = raw ? JSON.parse(raw) : {};
@@ -100,25 +104,28 @@ const secret = randomBytes(32);
 
 let single, singleStore, gw, gwStore;
 before(async () => {
-  await new Promise((r) => broker.listen(BROKER_PORT, r));
   singleStore = memoryPolicyStore([rowFor(SINGLE_POLICY)]);
   single = await createGateService({
     owners: [OWNER], policyStore: singleStore, sessionSecret: secret, name: "Single", child,
     resource: SINGLE, broker: BROKER, statusCacheS: 0, log: () => {},
   });
-  await new Promise((r) => single.server.listen(SINGLE_PORT, r));
+  serveThrough(front, single.server);
 
-  gwStore = memoryPolicyStore([rowFor(GW_POLICY)]);
+  gwStore = memoryPolicyStore();
   gw = createGateway({
-    adminEmail: ADMIN, broker: BROKER, origin: GW, statusCacheS: 0, persist: false,
+    adminEmail: ADMIN, broker: BROKER, ensureFunnel: localOrigin(), statusCacheS: 0, persist: false,
     signedGrants: true, grantsLivenessS: 0, policyStore: gwStore, sessionSecret: secret, log: () => {},
     config: { mounts: [{ id: "n1", name: "Notes", mount: "notes", command: [child.command, ...child.args], enabled: true }], people: [], roles: [] },
   });
-  await gw.start({ port: GW_PORT });
+  GW = (await gw.start({ port: 0 })).origin;
+  NOTES = `${GW}/notes`;
+  GW_POLICY = gwPolicy();
+  await gwStore.put(rowFor(GW_POLICY));
 });
 after(async () => {
   await gw.close();
   await single.close();
+  front.close();
   broker.close();
 });
 

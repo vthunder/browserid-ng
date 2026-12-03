@@ -24,8 +24,11 @@ export default defineConfig({
 
   // Run broker before tests
   webServer: {
-    // DISABLE_SMTP=1 prevents .env from enabling SMTP (checked before .env loads)
-    command: 'DISABLE_SMTP=1 AGENT_PROVISIONING=1 cargo run -p browserid-broker',
+    // DISABLE_SMTP=1 prevents .env from enabling SMTP (checked before .env loads).
+    // BROWSERID_INSECURE_RELAXED_RATE_LIMITS_FOR_TESTS=1: the whole suite runs
+    // from one source IP against one broker, so the per-IP / per-origin caps
+    // are raised 100x (test-only; the broker refuses it off loopback).
+    command: 'DISABLE_SMTP=1 AGENT_PROVISIONING=1 BROWSERID_INSECURE_RELAXED_RATE_LIMITS_FOR_TESTS=1 cargo run -p browserid-broker',
     url: 'http://localhost:3000/.well-known/browserid',
     cwd: '..',
     // E2E_EXTERNAL_BROKER=1: a broker (the release-candidate job's image) is

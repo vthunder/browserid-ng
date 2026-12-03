@@ -61,6 +61,7 @@ test.describe('device-authorize return_url validation', () => {
       evilHit = true;
       return route.fulfill({ contentType: 'text/html', body: '<html></html>' });
     });
+    const issued = page.waitForResponse('**/idp/device_cert', { timeout: 10000 });
 
     await page.goto(PAGE + frag({
       email: 'user@tenant.example',
@@ -70,10 +71,11 @@ test.describe('device-authorize return_url validation', () => {
       return_url: 'https://evil.example/collect',
     }));
 
-    // Give the page time to run whoami → device_cert → deliver. With the
-    // cross-origin return_url rejected and no window.opener, delivery is a
-    // no-op and the page stays put.
-    await page.waitForTimeout(3000);
+    // Anchor: the page ran whoami → device_cert, i.e. it reached delivery.
+    // With the cross-origin return_url rejected and no window.opener,
+    // delivery is a no-op and the page stays put — give a navigation a beat.
+    await issued;
+    await page.waitForTimeout(1000);
     expect(evilHit).toBe(false);
     expect(new URL(page.url()).pathname).toBe(PAGE);
   });
@@ -119,8 +121,10 @@ test.describe('device-authorize return_url validation', () => {
     expect(new URL(page.url()).hash).toContain('device_cert=dev.cert.sig');
 
     // Custom scheme: the page must not refuse it. The browser cannot
-    // navigate to the scheme here, so assert only that the sign-in path
-    // is offered (no refusal shown) rather than delivery.
+    // navigate to the scheme here, so assert only that the origin was
+    // accepted (the page went on to issue — device_cert is only requested
+    // past the origin check) and no refusal is shown, rather than delivery.
+    const issued = page.waitForResponse('**/idp/device_cert', { timeout: 10000 });
     await page.goto(PAGE + frag({
       email: 'user@tenant.example',
       device_pubkey: 'devpub',
@@ -128,7 +132,7 @@ test.describe('device-authorize return_url validation', () => {
       return_origin: 'mingo://wallet',
       return_url: 'mingo://wallet/return',
     }));
-    await page.waitForTimeout(1000);
+    await issued;
     await expect(page.locator('#login-err')).not.toHaveText('return_origin_not_allowed');
   });
 
@@ -151,7 +155,10 @@ test.describe('device-authorize return_url validation', () => {
       return_url: 'https://evil.example/collect',
     }));
 
-    await page.waitForTimeout(3000);
+    // Anchor: the page decided (a foreign web return_origin not on the
+    // issuer's list is refused in-page), then a beat for any navigation.
+    await expect(page.locator('#login-err')).toHaveText('return_origin_not_allowed');
+    await page.waitForTimeout(1000);
     expect(evilHit).toBe(false);
     expect(new URL(page.url()).pathname).toBe(PAGE);
   });

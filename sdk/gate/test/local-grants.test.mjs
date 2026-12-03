@@ -5,19 +5,20 @@
 // --signed-grants opt-in, covered by roles.test/policy.test.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { KeyPair } from "@browserid-ng/agent";
 import { createGateway } from "../src/gateway.mjs";
+import { listenEphemeral, localOrigin } from "./fixtures/ports.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const BROKER_PORT = 43420;
-const PORT = 43421;
+// Port 0 throughout: OS-assigned free ports (bean wj5t).
+const broker = await listenEphemeral();
+const BROKER_PORT = broker.address().port;
 const BROKER = `http://localhost:${BROKER_PORT}`;
-const ORIGIN = `http://localhost:${PORT}`;
+let ORIGIN; // the gateway's bound port, set at start (port 0)
 
 const ADMIN = "admin@example.com";
 const ALICE = "alice@example.com"; // Readers: list_directory only
@@ -34,7 +35,7 @@ const credential = {
 };
 
 const EMAILS = { "pres-admin": ADMIN, "pres-alice": ALICE, "pres-bob": BOB };
-const broker = createServer(async (req, res) => {
+broker.on("request", async (req, res) => {
   const reply = (c, o) => { res.writeHead(c, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
   let raw = ""; for await (const c of req) raw += c;
   const body = raw ? JSON.parse(raw) : {};
@@ -54,9 +55,8 @@ writeFileSync(join(dir, "note.txt"), "a private note\n");
 
 let gw;
 before(async () => {
-  await new Promise((r) => broker.listen(BROKER_PORT, r));
   gw = createGateway({
-    credential, adminEmail: ADMIN, broker: BROKER, origin: ORIGIN, statusCacheS: 0, persist: false,
+    credential, adminEmail: ADMIN, broker: BROKER, ensureFunnel: localOrigin("localhost"), statusCacheS: 0, persist: false,
     log: () => {},
     // No signedGrants: LOCAL mode is the default.
     config: {
@@ -68,7 +68,7 @@ before(async () => {
       ],
     },
   });
-  await gw.start({ port: PORT });
+  ORIGIN = (await gw.start({ port: 0 })).origin;
 });
 after(async () => { await gw.close(); broker.close(); });
 

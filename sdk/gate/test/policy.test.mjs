@@ -8,17 +8,21 @@
 // refresh; an unshared stranger never mints at all.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createGateService } from "../src/gate.mjs";
+import { listenEphemeral, serveThrough } from "./fixtures/ports.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const BROKER_PORT = 43400;
-const PORT = 43401;
+// Port 0 throughout: OS-assigned free ports (bean wj5t).
+const broker = await listenEphemeral();
+const BROKER_PORT = broker.address().port;
+// The gate's resource URL names its port: bind first, attach the service later.
+const front = await listenEphemeral();
+const PORT = front.address().port;
 const BROKER = `http://localhost:${BROKER_PORT}`;
 const RESOURCE = `http://localhost:${PORT}`;
 
@@ -59,7 +63,7 @@ const pending = new Map(); // request_id -> { challenge, type, returnUrl, delive
 let nextId = 1;
 let policyRevoked = false;
 
-const broker = createServer(async (req, res) => {
+broker.on("request", async (req, res) => {
   const reply = (code, obj) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
   let raw = ""; for await (const c of req) raw += c;
   const body = raw ? JSON.parse(raw) : {};
@@ -126,7 +130,6 @@ const logLines = [];
 let svc;
 
 before(async () => {
-  await new Promise((r) => broker.listen(BROKER_PORT, r));
   // NO credential, NO allowlist: owners + policy records are the gate.
   svc = await createGateService({
     owners: [OWNER],
@@ -138,11 +141,12 @@ before(async () => {
     statusCacheS: 0,
     log: (l) => logLines.push(l),
   });
-  await new Promise((r) => svc.server.listen(PORT, r));
+  serveThrough(front, svc.server);
 });
 
 after(async () => {
   await svc.close();
+  await new Promise((r) => front.close(r));
   await new Promise((r) => broker.close(r));
 });
 

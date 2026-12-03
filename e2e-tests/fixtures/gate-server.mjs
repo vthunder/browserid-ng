@@ -3,9 +3,11 @@
 // fs-child, plus a TEST-ONLY admin surface on PORT+1 that triggers the
 // share (authoring) ceremony — the piece a product console would own.
 //
-//   node gate-server.mjs <port> <broker> <ownerEmail>
+//   node gate-server.mjs <broker> <ownerEmail>
 //
-// Prints "READY" on stdout once both listeners are up.
+// Both listeners bind port 0 (an OS-assigned free port: fixed ports in the
+// ephemeral range collided in CI, bean wj5t); prints
+// "READY <gatePort> <adminPort>" on stdout once both are up.
 import { createServer } from "node:http";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,13 +15,18 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createGateService } from "../../sdk/gate/src/gate.mjs";
 
-const PORT = Number(process.argv[2]);
-const BROKER = process.argv[3];
-const OWNER = process.argv[4];
+const BROKER = process.argv[2];
+const OWNER = process.argv[3];
 const HERE = dirname(fileURLToPath(import.meta.url));
 
 const dataDir = mkdtempSync(join(tmpdir(), "gate-e2e-"));
 writeFileSync(join(dataDir, "hello.txt"), "shared notes from the vault\n");
+
+// The gate's resource URL names its port, so bind first and hand the bound
+// port to the service; the listening server forwards to the service's handler.
+const listen = (srv) => new Promise((r) => srv.listen(0, "127.0.0.1", () => r(srv.address().port)));
+const front = createServer();
+const PORT = await listen(front);
 
 const svc = await createGateService({
   owners: [OWNER],
@@ -69,6 +76,6 @@ const admin = createServer(async (rq, res) => {
   }
 });
 
-await new Promise((r) => svc.server.listen(PORT, r));
-await new Promise((r) => admin.listen(PORT + 1, r));
-console.log("READY");
+for (const l of svc.server.listeners("request")) front.on("request", l);
+const ADMIN_PORT = await listen(admin);
+console.log(`READY ${PORT} ${ADMIN_PORT}`);

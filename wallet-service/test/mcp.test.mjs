@@ -3,8 +3,14 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
+import { createServer } from "node:http";
 
-const PORT = 43118;
+// Bind a free port first (port 0, OS-assigned: fixed ports in the ephemeral
+// range collided in CI, bean wj5t): config reads PORT at import, and the
+// service's handler is served through this listener once it exists.
+const front = createServer();
+await new Promise((r) => front.listen(0, r));
+const PORT = front.address().port;
 process.env.PORT = String(PORT);
 process.env.WALLET_DATABASE_PATH = ":memory:";
 process.env.WALLET_KEK = randomBytes(32).toString("base64url");
@@ -17,15 +23,6 @@ const REDIRECT = "http://localhost:9/cb";
 const EMAIL = "dan@example.com";
 
 let service, accessToken;
-
-before(() => new Promise((resolve) => {
-  service = createWalletService({ verifyLogin: async () => ({ ok: true, email: EMAIL, grantee: EMAIL, scopes: ["login"], statusRefs: [] }) });
-  service.server.listen(PORT, async () => {
-    accessToken = await obtainToken();
-    resolve();
-  });
-}));
-after(() => service.server.close());
 
 const post = (path, body, headers = {}) =>
   fetch(`${ORIGIN}${path}`, {
@@ -54,6 +51,13 @@ async function obtainToken() {
 }
 
 let nextId = 1;
+before(async () => {
+  service = createWalletService({ verifyLogin: async () => ({ ok: true, email: EMAIL, grantee: EMAIL, scopes: ["login"], statusRefs: [] }) });
+  for (const l of service.server.listeners("request")) front.on("request", l);
+  accessToken = await obtainToken();
+});
+after(() => front.close());
+
 async function rpc(method, params = {}) {
   const res = await post("/mcp", { jsonrpc: "2.0", id: nextId++, method, params }, {
     authorization: `Bearer ${accessToken}`,
