@@ -61,7 +61,7 @@ jobs:
             if [ "$files" = ALL ] || grep -qE "$2" <<<"$files"; then v=true; else v=false; fi
             echo "$1=$v" | tee -a "$GITHUB_OUTPUT"
           }
-          app broker          '^(browserid-(core|registrar|broker|agent|rp)/|Cargo\.toml$|Cargo\.lock$|Dockerfile$)'
+          app broker          '^(browserid-(core|registrar|broker|agent|rp)/|Cargo\.toml$|Cargo\.lock$|Dockerfile$|\.github/workflows/deploy-broker\.yml$)'
           app guestbook       '^(guestbook-mcp/|\.github/workflows/deploy-guestbook\.yml$)'
           app mcp-demo        '^(mcp-demo/|sdk/mcp-auth/|\.github/workflows/deploy-mcp-demo\.yml$)'
           app python-mcp-demo '^(python-mcp-demo/|sdk/python-mcp-auth/|\.github/workflows/deploy-python-mcp-demo\.yml$)'
