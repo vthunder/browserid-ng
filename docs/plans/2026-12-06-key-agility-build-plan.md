@@ -56,6 +56,15 @@ Code and numbers: `prototypes/v2-spikes/README.md`.
 
 ## Stage 1. Attester (new service, in parallel with stage 2)
 
+Lives in its own repo, `vthunder/browserid-attester` (`~/src/browserid-attester`):
+a separate trust role with its own CI, deploy key and release cadence. The
+zone signer for positive answers is in place.
+
+The patched DNSSEC prover is `vthunder/dnssec-prover` (`~/src/dnssec-prover`),
+a public fork consumed by revision. The attester uses it now;
+`browserid-dnssec` (stage 2) and sbo (stage 3, replacing `vendor/dnssec-prover`)
+switch to it on their `v2` branches.
+
 - Signer: zone at the root name, algorithm 18, 7-day RRSIGs, NSEC denials.
 - Checker: reads the record over TCP from several network locations.
 - Change handling: key statements, the 72-hour denial, the 30-day memory,
