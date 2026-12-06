@@ -1,0 +1,120 @@
+--- Cargo.toml	2026-12-01 15:15:34
++++ Cargo.toml	2026-12-06 22:51:03
+@@ -37,6 +37,8 @@
+ bitcoin_hashes = { version = "0.14", default-features = false, optional = true }
+ tokio_crate = { package = "tokio", version = "1.0", default-features = false, optional = true }
+ 
++ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc"] }
++
+ [target.'cfg(fuzzing)'.dependencies]
+ ibig = { version = "0.3", optional = true }
+ 
+--- src/crypto/hash.rs	2026-12-01 15:15:34
++++ src/crypto/hash.rs	2026-12-06 22:51:03
+@@ -15,6 +15,8 @@
+ 		Sha256(<Sha256 as Hash>::Engine),
+ 		Sha384(<Sha384 as Hash>::Engine),
+ 		Sha512(<Sha512 as Hash>::Engine),
++		/// No hashing: collects the message for schemes that sign it whole (ML-DSA).
++		Raw(alloc::vec::Vec<u8>),
+ 	}
+ 
+ 	pub(crate) enum HashResult {
+@@ -22,6 +24,7 @@
+ 		Sha256(Sha256),
+ 		Sha384(Sha384),
+ 		Sha512(Sha512),
++		Raw(alloc::vec::Vec<u8>),
+ 	}
+ 
+ 	impl AsRef<[u8]> for HashResult {
+@@ -31,6 +34,7 @@
+ 				HashResult::Sha256(hash) => hash.as_ref(),
+ 				HashResult::Sha384(hash) => hash.as_ref(),
+ 				HashResult::Sha512(hash) => hash.as_ref(),
++				HashResult::Raw(msg) => msg.as_ref(),
+ 			}
+ 		}
+ 	}
+@@ -40,6 +44,7 @@
+ 		pub(crate) fn sha256() -> Hasher { Hasher::Sha256(Sha256::engine()) }
+ 		pub(crate) fn sha384() -> Hasher { Hasher::Sha384(Sha384::engine()) }
+ 		pub(crate) fn sha512() -> Hasher { Hasher::Sha512(Sha512::engine()) }
++		pub(crate) fn raw() -> Hasher { Hasher::Raw(alloc::vec::Vec::new()) }
+ 
+ 		pub(crate) fn update(&mut self, buf: &[u8]) {
+ 			match self {
+@@ -47,6 +52,7 @@
+ 				Hasher::Sha256(hasher) => hasher.input(buf),
+ 				Hasher::Sha384(hasher) => hasher.input(buf),
+ 				Hasher::Sha512(hasher) => hasher.input(buf),
++				Hasher::Raw(msg) => msg.extend_from_slice(buf),
+ 			}
+ 		}
+ 
+@@ -56,6 +62,7 @@
+ 				Hasher::Sha256(hasher) => HashResult::Sha256(Sha256::from_engine(hasher)),
+ 				Hasher::Sha384(hasher) => HashResult::Sha384(Sha384::from_engine(hasher)),
+ 				Hasher::Sha512(hasher) => HashResult::Sha512(Sha512::from_engine(hasher)),
++				Hasher::Raw(msg) => HashResult::Raw(msg),
+ 			}
+ 		}
+ 	}
+--- src/crypto/mldsa.rs	1970-01-01 01:00:00
++++ src/crypto/mldsa.rs	2026-12-06 22:51:03
+@@ -0,0 +1,13 @@
++//! ML-DSA-44 verification for DNSSEC algorithm 18
++//! (draft-westerbaan-dnssec-mldsa-04): raw 1312-byte key, raw 2420-byte
++//! signature, pure ML-DSA with an empty context over the RFC 4034 signed data.
++
++use ml_dsa::{MlDsa44, Signature, VerifyingKey, EncodedVerifyingKey};
++
++/// Validates an ML-DSA-44 signature over `msg` (the whole message, not a hash).
++pub fn validate_mldsa44(pk: &[u8], sig: &[u8], msg: &[u8]) -> Result<(), ()> {
++	let enc: &EncodedVerifyingKey<MlDsa44> = pk.try_into().map_err(|_| ())?;
++	let vk = VerifyingKey::<MlDsa44>::decode(enc);
++	let sig = Signature::<MlDsa44>::try_from(sig).map_err(|_| ())?;
++	if vk.verify_with_context(msg, &[], &sig) { Ok(()) } else { Err(()) }
++}
+--- src/crypto/mod.rs	2026-12-01 15:15:34
++++ src/crypto/mod.rs	2026-12-06 22:51:03
+@@ -22,6 +22,7 @@
+ pub mod bigint;
+ mod ec;
+ pub mod hash;
++pub mod mldsa;
+ pub mod rsa;
+ pub mod secp256r1;
+ pub mod secp384r1;
+--- src/validation.rs	2026-12-01 15:15:34
++++ src/validation.rs	2026-12-06 22:51:03
+@@ -78,6 +78,7 @@
+ 				13 => crypto::hash::Hasher::sha256(),
+ 				14 => crypto::hash::Hasher::sha384(),
+ 				15 => crypto::hash::Hasher::sha512(),
++				18 => crypto::hash::Hasher::raw(),
+ 				_ => return Err(ValidationError::UnsupportedAlgorithm),
+ 			};
+ 
+@@ -129,6 +130,8 @@
+ 					.map_err(|_| ValidationError::Invalid),
+ 				14 => crypto::secp384r1::validate_ecdsa(&dnskey.pubkey, &sig.signature, hash.as_ref())
+ 					.map_err(|_| ValidationError::Invalid),
++				18 => crypto::mldsa::validate_mldsa44(&dnskey.pubkey, &sig.signature, hash.as_ref())
++					.map_err(|_| ValidationError::Invalid),
+ 				// TODO: 15 => ED25519
+ 				_ => return Err(ValidationError::UnsupportedAlgorithm),
+ 			};
+@@ -356,7 +359,11 @@
+ 	let mut earliest_expiry = u64::MAX;
+ 	let mut min_ttl = u32::MAX;
+ 	let mut rrsig_sets_validated = 0;
+-	'next_zone: while zone == "." || !pending_ds_sets.is_empty() {
++	// A proof that ends in the root zone (no child DS, as an attester zone does)
++	// must validate the root exactly once; upstream looped until the step limit.
++	let mut root_done = false;
++	'next_zone: while !root_done || !pending_ds_sets.is_empty() {
++		root_done = true;
+ 		let next_ds_set;
+ 		if let Some((next_zone, ds_set)) = pending_ds_sets.pop() {
+ 			next_ds_set = Some(ds_set);

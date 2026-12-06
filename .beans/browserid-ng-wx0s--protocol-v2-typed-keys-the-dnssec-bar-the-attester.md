@@ -1,10 +1,11 @@
 ---
 # browserid-ng-wx0s
 title: 'Protocol v2: typed keys, the DNSSEC bar, the attester'
-status: draft
+status: in-progress
 type: epic
+priority: normal
 created_at: 2026-12-06T21:30:24Z
-updated_at: 2026-12-06T21:30:24Z
+updated_at: 2026-12-06T21:46:45Z
 ---
 
 Build plan: docs/plans/2026-12-06-key-agility-build-plan.md. Design: docs/plans/2026-12-06-key-agility-and-attester-design-sketch.md. Specs: docs/specs/browserid-ng-protocol-v2-patch.md, sbo specs/proposals/typed-keys-and-attester.md (sbo-npn3). Supersedes the reminders hd63 and 1k25.

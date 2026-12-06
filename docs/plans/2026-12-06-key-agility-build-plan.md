@@ -33,6 +33,27 @@ Each answers one question that could change the design.
    measure them against the 32 KiB bundle guidance and the 128 KiB header
    block.
 
+### Stage 0 results (2026-12-06)
+
+Code and numbers: `prototypes/v2-spikes/README.md`.
+
+- **ML-DSA-44 works end to end.** RustCrypto `ml-dsa` and `fips204` agree
+  with each other and with Node in both directions, and reproduce the DNSSEC
+  draft's test vector. Proposed: `ml-dsa` in the product, `fips204` as a
+  cross-check in tests. Neither crate's audit status has been checked.
+- **RSA-PSS works.** A WebCrypto signature verifies in `ring`, which is
+  already a dependency. Done with Node's WebCrypto; a real-browser run is
+  still owed.
+- **DNSSEC algorithm 18 works.** A 120-line patch to the vendored prover
+  validates Cloudflare's live ML-DSA test zone and a self-made attester
+  zone. It also fixes a prover loop on proofs that end in the root zone.
+- **Denials are not covered.** The prover cannot return a proven
+  non-existence. That is new code for stages 1 and 2.
+- **Sizes match the estimates.** Presentation: 10,252 chars with RSA device
+  keys, 18,966 with ML-DSA ones (1,836 today). Attester proof: 6,372 bytes.
+  Worst-case sbo header block: about 47 KiB.
+- **Still open:** the minimum Node version with ML-DSA for the SDKs.
+
 ## Stage 1. Attester (new service, in parallel with stage 2)
 
 - Signer: zone at the root name, algorithm 18, 7-day RRSIGs, NSEC denials.
