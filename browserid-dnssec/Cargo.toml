@@ -15,5 +15,12 @@ futures-util = "0.3"
 tokio.workspace = true
 rand.workspace = true
 tracing.workspace = true
+sha2.workspace = true
+# Fork with DNSSEC algorithm 18 (ML-DSA-44) and caller-supplied trust anchors.
+dnssec-prover = { git = "https://github.com/vthunder/dnssec-prover", rev = "ebe086ba2727c5e193ec3f09b3d77deecacbf632", features = ["validation", "tokio"] }
+
+[features]
+# Exposes `testing`: an in-process attester for other crates' tests.
+test-util = []
 
 [dev-dependencies]

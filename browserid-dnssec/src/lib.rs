@@ -1,61 +1,56 @@
-//! DNSSEC-authenticated BrowserID discovery.
+//! Issuer discovery for BrowserID (protocol v2 §3).
 //!
-//! The authenticated `_browserid.<domain>` DNSSEC record is the **sole root
-//! of trust** for an IdP's identity key (spec §3). A conformant verifier
-//! resolves the key here and NEVER from `.well-known` — a `.well-known`
-//! document carries endpoints, never a key, and a hosted primary
-//! (`host=<provider>`) serves no key at its own origin at all.
+//! An issuer is a domain that publishes a `_browserid` record. The record
+//! holds key hashes; it is authenticated by the real DNSSEC chain when every
+//! link meets the bar, and by the attester otherwise. The issuer's keys are
+//! served in its support document and count only when their hash is in the
+//! authenticated record.
 //!
 //! This crate is the shared resolver so every verifier — the broker, the RP
 //! library, downstream consumers — roots trust the same way.
 
 pub mod dns;
+pub mod proof;
+pub mod resolver;
+#[cfg(any(test, feature = "test-util"))]
+pub mod testing;
 
-pub use dns::{offline_for_tests, DnsFetcher, OFFLINE_DNS_ENV};
+pub use dns::{offline_for_tests, DnsFetcher, ATTESTER_ADDR_ENV, ATTESTER_KEYS_ENV, OFFLINE_DNS_ENV};
+pub use proof::{issuer_keys, verify_proof, Anchor, ProofError, Proven, TrustConfig};
+pub use resolver::{ProofSource, Resolved, Resolver, TcpProofSource};
 
-use browserid_core::{DnssecStatus, PublicKey};
+use browserid_core::{DnsRecord, DnssecStatus};
 
-/// Why an issuer key could not be DNSSEC-resolved.
+/// Why an issuer's record could not be resolved.
 #[derive(Debug, Clone)]
 pub enum ResolveError {
-    /// No DNSSEC-validated `_browserid` record — the domain is not a primary
-    /// IdP (AD-unset / NXDOMAIN). A verifier MUST NOT trust it as an issuer.
+    /// An authenticated denial: the domain has no `_browserid` record. A
+    /// verifier MUST NOT trust it as an issuer.
     NotPrimary,
-    /// The DNSSEC chain is broken (SERVFAIL / Bogus), or no authenticated
-    /// answer could be obtained at all (DoT transport failure after one
-    /// retry, unexpected rcode) — an attack signal either way: hard reject
-    /// rather than fall through (spec §3, audit 2026-11 D14).
+    /// No authenticated answer: nothing was obtained, or what was obtained
+    /// did not validate. An attack signal either way: hard reject rather
+    /// than fall through (spec §3.2 step 4, audit 2026-11 D14).
     Bogus,
 }
 
 impl std::fmt::Display for ResolveError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ResolveError::NotPrimary => {
-                write!(f, "no DNSSEC-validated _browserid record (not a primary IdP)")
-            }
-            ResolveError::Bogus => write!(f, "DNSSEC validation failed (bogus chain or no authenticated answer)"),
+            ResolveError::NotPrimary => write!(f, "no _browserid record (not an issuer)"),
+            ResolveError::Bogus => write!(f, "no authenticated answer about the _browserid record"),
         }
     }
 }
 
 impl std::error::Error for ResolveError {}
 
-/// Resolve an issuer's identity key from its authenticated `_browserid`
-/// DNSSEC record — the only value a verifier needs to check a signature.
-///
-/// The key comes from the DNS record itself; `.well-known` is never consulted
-/// (so a hosted primary's `host=` is honored implicitly — the verifier never
-/// tries to fetch a key from the tenant domain, which serves none). Endpoint
-/// discovery (the `host=` target's support document) is a separate concern
-/// that only issuance/mediation needs, not verification.
-pub async fn resolve_idp_key(
-    fetcher: &DnsFetcher,
-    domain: &str,
-) -> Result<PublicKey, ResolveError> {
+/// Resolve an issuer's authenticated record. The caller then fetches the
+/// support document from [`DnsRecord::well_known_host`] and keeps the keys
+/// the record vouches for ([`issuer_keys`]).
+pub async fn resolve_issuer_record(fetcher: &DnsFetcher, domain: &str) -> Result<DnsRecord, ResolveError> {
     let result = fetcher.lookup(domain).await;
     match result.dnssec_status {
-        DnssecStatus::Secure => result.record.map(|r| r.public_key).ok_or(ResolveError::NotPrimary),
+        DnssecStatus::Secure => result.record.ok_or(ResolveError::NotPrimary),
         DnssecStatus::Insecure => Err(ResolveError::NotPrimary),
         DnssecStatus::Bogus => Err(ResolveError::Bogus),
     }

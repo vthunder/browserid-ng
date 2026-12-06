@@ -1,29 +1,28 @@
-//! DNS-based BrowserID discovery with DNSSEC validation
+//! Issuer discovery (protocol v2 §3.2) and the MX lookup.
 //!
-//! Queries `_browserid.<domain>` TXT records and validates DNSSEC.
+//! [`DnsFetcher::lookup`] answers "is this domain an issuer, and with which
+//! key hashes?". The answer comes from a DNSSEC chain validated locally:
+//! the real chain when every link meets the bar, the attester's otherwise.
+//! A resolver's AD flag is never relied on for it.
 //!
-//! Security model: queries are sent over DNS-over-TLS (RFC 7858) to a trusted
-//! validating resolver, with the EDNS DO bit set. Because the channel is
-//! authenticated (TLS with WebPKI certificate validation), the resolver's AD
-//! (Authenticated Data) flag can be trusted — an on-path attacker cannot forge
-//! responses or the AD bit. DNSSEC validation failures surface as SERVFAIL
-//! from the validating resolver (RFC 4035 §5.5) and are treated as Bogus,
-//! which hard-rejects discovery rather than falling back to the broker.
+//! - A validated record → `Secure` with the record.
+//! - A validated denial → `Secure` with no record: the domain has no issuer
+//!   and the fallback path applies.
+//! - Anything else — no answer, an answer that does not validate, an
+//!   expired one — → `Bogus`: a hard reject. An attacker who can block the
+//!   attester must not be able to demote a domain to the fallback path
+//!   (audit 2026-11 D14).
 //!
-//! Residual trust: the configured resolver itself (default: Google Public
-//! DNS). A **transport failure** — the resolver unreachable, a TLS or
-//! connect error, a timeout, no response, an unexpected rcode — carries no
-//! DNSSEC signal and is indistinguishable from an attack, so it is a hard
-//! reject (`Bogus`), never `Insecure` (spec §3, audit 2026-11 D14): an
-//! attacker who can block port 853 must not be able to demote a primary
-//! domain to the fallback path. One retry is made within a short budget
-//! ([`TRANSPORT_RETRY_BUDGET`]) before giving up.
+//! [`DnsFetcher::lookup_mx`] is separate and unchanged: it asks a validating
+//! resolver over DNS-over-TLS and decides nothing about trust.
 
-use browserid_core::{DnsLookupResult, DnsRecord, DnssecStatus};
+use browserid_core::DnsLookupResult;
+use crate::proof::TrustConfig;
+use crate::resolver::{ProofSource, Resolver, TcpProofSource};
 use futures_util::StreamExt;
 use hickory_client::client::Client;
 use hickory_client::proto::runtime::TokioRuntimeProvider;
-use hickory_client::proto::op::{Edns, Message, MessageType, OpCode, Query, ResponseCode};
+use hickory_client::proto::op::{Message, MessageType, OpCode, Query, ResponseCode};
 use hickory_client::proto::rr::{DNSClass, Name, RData, RecordType};
 use hickory_client::proto::rustls::tls_client_connect;
 use hickory_client::proto::xfer::DnsHandle;
@@ -85,13 +84,20 @@ fn tls_client_config() -> Arc<rustls::ClientConfig> {
         .clone()
 }
 
-/// DNS fetcher with DNSSEC validation over an authenticated channel
-///
-/// Sends queries with the EDNS DO bit over DNS-over-TLS to a validating
-/// resolver and trusts the AD flag only because the transport is
-/// authenticated.
+/// Environment variable: the attester's DNS address, `host:port`.
+pub const ATTESTER_ADDR_ENV: &str = "BROWSERID_ATTESTER_ADDR";
+/// Environment variable: the pinned attester keys, comma-separated typed keys.
+pub const ATTESTER_KEYS_ENV: &str = "BROWSERID_ATTESTER_KEYS";
+/// Environment variable: the recursive resolver real DNSSEC chains are
+/// fetched from, `ip:port` over TCP.
+pub const RECURSIVE_ADDR_ENV: &str = "BROWSERID_DNS_RECURSIVE";
+/// Default recursive resolver for real chains (Google Public DNS, TCP).
+const DEFAULT_RECURSIVE: &str = "8.8.8.8:53";
+
+/// Issuer discovery, and the MX lookup over DNS-over-TLS.
 #[derive(Clone)]
 pub struct DnsFetcher {
+    resolver: Arc<Resolver>,
     resolver_addr: SocketAddr,
     tls_name: String,
     /// Only the default resolver ([`DnsFetcher::new`]) honours the offline
@@ -102,13 +108,47 @@ pub struct DnsFetcher {
 
 impl DnsFetcher {
     /// Create a new DNS fetcher using Google Public DNS over TLS
+    ///
+    /// The attester comes from [`ATTESTER_ADDR_ENV`] and [`ATTESTER_KEYS_ENV`].
+    /// With neither set, every issuer lookup is a hard reject: there is no
+    /// built-in attester yet (spec Appendix B).
     pub fn new() -> Result<Self, String> {
         let mut f = Self::with_resolver(DEFAULT_RESOLVER, DEFAULT_TLS_NAME)?;
         f.honor_offline_switch = true;
+        if offline_for_tests() {
+            return Ok(f);
+        }
+        let trust = match std::env::var(ATTESTER_KEYS_ENV) {
+            Ok(list) => TrustConfig::from_key_list(&list).map_err(|e| e.to_string())?,
+            Err(_) => TrustConfig::default(),
+        };
+        let attester: Option<Arc<dyn ProofSource>> = match std::env::var(ATTESTER_ADDR_ENV) {
+            Ok(addr) => Some(Arc::new(TcpProofSource::from_host(&addr)?)),
+            Err(_) => {
+                tracing::warn!("{ATTESTER_ADDR_ENV} is not set: every issuer lookup will be rejected");
+                None
+            }
+        };
+        let recursive = std::env::var(RECURSIVE_ADDR_ENV).unwrap_or_else(|_| DEFAULT_RECURSIVE.to_string());
+        let real: Arc<dyn ProofSource> = Arc::new(TcpProofSource::from_host(&recursive)?);
+        f.resolver = Arc::new(Resolver::new(trust, attester, Some(real)));
         Ok(f)
     }
 
-    /// Create a DNS fetcher with a custom DNS-over-TLS resolver
+    /// Replace how issuers are resolved (tests, or explicit configuration).
+    pub fn with_issuer_resolver(mut self, resolver: Resolver) -> Self {
+        self.resolver = Arc::new(resolver);
+        self
+    }
+
+    /// The issuer resolver, for callers that need the proof itself.
+    pub fn issuer_resolver(&self) -> &Resolver {
+        &self.resolver
+    }
+
+    /// Create a DNS fetcher with a custom DNS-over-TLS resolver for MX
+    /// lookups. It has no attester: issuer lookups are rejected until
+    /// [`Self::with_issuer_resolver`] is called.
     ///
     /// `addr` is either an IP (port defaults to 853) or IP:port.
     /// `tls_name` is the hostname the resolver's TLS certificate must match
@@ -127,6 +167,7 @@ impl DnsFetcher {
         }
 
         Ok(Self {
+            resolver: Arc::new(Resolver::new(TrustConfig::default(), None, None)),
             resolver_addr,
             tls_name: tls_name.to_string(),
             honor_offline_switch: false,
@@ -153,92 +194,25 @@ impl DnsFetcher {
         Ok(client)
     }
 
-    /// Query the BrowserID DNS record for a domain
+    /// Look up a domain's `_browserid` record (protocol v2 §3.2).
     ///
-    /// Returns the lookup result with DNSSEC status based on the AD flag,
-    /// received over the authenticated DoT channel.
-    ///
-    /// - AD flag set (Secure) -> Domain operates as primary IdP
-    /// - AD flag not set (Insecure) -> Fall back to broker
-    /// - SERVFAIL (Bogus, DNSSEC validation failure at the resolver) -> Reject
-    /// - Transport failure (no answer at all, after one retry within
-    ///   [`TRANSPORT_RETRY_BUDGET`]) -> Reject (Bogus). An unanswered query
-    ///   is not an "insecure" answer (spec §3, audit 2026-11 D14).
+    /// - validated record -> `Secure` with the record: the domain is an issuer
+    /// - validated denial -> `Secure` with no record: fall back to the broker
+    /// - anything else -> `Bogus`: reject
     pub async fn lookup(&self, domain: &str) -> DnsLookupResult {
         if self.honor_offline_switch && offline_for_tests() {
-            tracing::debug!("offline DNS (tests): _browserid.{} answers as an authenticated NXDOMAIN", domain);
+            tracing::debug!("offline DNS (tests): _browserid.{} answers as an authenticated denial", domain);
             return DnsLookupResult::secure_nxdomain();
         }
-        let name_str = format!("_browserid.{}.", domain);
-
-        // Parse the domain name. Not a transport failure, but not an answer
-        // either: nothing was asked, so nothing may be read as "not a primary".
-        let name = match Name::from_str(&name_str) {
-            Ok(n) => n,
+        match self.resolver.resolve(domain).await {
+            Ok(resolved) => match resolved.proven.record {
+                Some(record) => DnsLookupResult::secure(record),
+                None => DnsLookupResult::secure_nxdomain(),
+            },
             Err(e) => {
-                tracing::warn!("Invalid domain name {}: {}", domain, e);
-                return DnsLookupResult::bogus();
+                tracing::warn!("issuer lookup for {} failed: {} - rejecting", domain, e);
+                DnsLookupResult::bogus()
             }
-        };
-
-        let started = std::time::Instant::now();
-        let mut attempt = 0;
-        loop {
-            attempt += 1;
-            match self.exchange(&name, &name_str).await {
-                Ok(response) => return classify_response(&response, domain),
-                Err(e) if attempt == 1 && started.elapsed() < TRANSPORT_RETRY_BUDGET => {
-                    tracing::debug!("DoT lookup for {} failed ({}); retrying once", domain, e);
-                }
-                Err(e) => {
-                    // Transport-level failure (connect, TLS, timeout, reset, no
-                    // response). The channel carries no DNSSEC signal, and an
-                    // attacker who can block it must not be able to demote the
-                    // domain to the fallback path: hard reject.
-                    tracing::warn!(
-                        "DoT lookup for {} failed after {} attempt(s): {} - treating as Bogus (transport failure is a hard reject)",
-                        domain, attempt, e
-                    );
-                    return DnsLookupResult::bogus();
-                }
-            }
-        }
-    }
-
-    /// One DoT exchange for the `_browserid` TXT record: fresh connection,
-    /// EDNS DO query, first response. `Err` is a transport failure.
-    async fn exchange(&self, name: &Name, name_str: &str) -> Result<Message, String> {
-        // Create fresh client connection for this query
-        let client = self.connect().await?;
-
-        // Build query with EDNS and DO bit for DNSSEC
-        let mut query = Query::new();
-        query.set_name(name.clone());
-        query.set_query_type(RecordType::TXT);
-        query.set_query_class(DNSClass::IN);
-
-        // Build message with EDNS options
-        let mut message = Message::new();
-        message.set_id(rand::random());
-        message.set_message_type(MessageType::Query);
-        message.set_op_code(OpCode::Query);
-        message.set_recursion_desired(true);
-        message.add_query(query);
-
-        // Add EDNS with DO bit set - this requests DNSSEC validation
-        let mut edns = Edns::new();
-        edns.set_dnssec_ok(true); // Set DO bit
-        edns.set_max_payload(4096);
-        message.set_edns(edns);
-
-        tracing::debug!("Querying {} via DoT with EDNS DO=true", name_str);
-
-        // Send the message over the authenticated channel
-        let mut response_stream = client.send(message);
-        match response_stream.next().await {
-            Some(Ok(r)) => Ok(r.into()),
-            Some(Err(e)) => Err(format!("DNS lookup failed: {e}")),
-            None => Err("no DNS response".to_string()),
         }
     }
 
@@ -309,130 +283,6 @@ fn classify_mx_response(response: &Message) -> Result<Option<String>, String> {
         }))
 }
 
-/// Classify a DNS response into a BrowserID lookup result
-///
-/// Separated from transport so the security-critical decision logic is unit
-/// testable with constructed messages.
-fn classify_response(response: &Message, domain: &str) -> DnsLookupResult {
-    match response.response_code() {
-        ResponseCode::NoError | ResponseCode::NXDomain => {}
-        ResponseCode::ServFail => {
-            // A validating resolver signals DNSSEC validation failure as
-            // SERVFAIL (RFC 4035 §5.5). Hard-reject: this is either an attack
-            // or a misconfigured zone, and both must not fall back silently.
-            tracing::warn!(
-                "SERVFAIL from validating resolver for {} - treating as DNSSEC Bogus",
-                domain
-            );
-            return DnsLookupResult::bogus();
-        }
-        other => {
-            // REFUSED, NOTIMP, FORMERR, …: the resolver did not answer the
-            // question. No DNSSEC signal → not "insecure"; hard reject, like a
-            // transport failure (audit 2026-11 D14).
-            tracing::warn!("Unexpected response code {} for {} - treating as Bogus", other, domain);
-            return DnsLookupResult::bogus();
-        }
-    }
-
-    // Check the AD (Authenticated Data) flag. The resolver validated the
-    // DNSSEC chain, and we trust the flag because the channel is TLS.
-    let is_secure = response.authentic_data();
-
-    tracing::debug!(
-        "DNS response for {}: rcode={}, AD={}, answers={}",
-        domain,
-        response.response_code(),
-        is_secure,
-        response.answers().len()
-    );
-
-    // Collect the BrowserID candidate TXT records at `_browserid.<domain>`.
-    // Filter by the `v=browserid1` version tag rather than taking the first TXT
-    // (audit M5): a zone may legitimately carry other TXT records at this name,
-    // and blindly picking the first one would either miss a valid record or, if
-    // it happened to be ours, ignore a second conflicting one.
-    let candidates: Vec<String> = response
-        .answers()
-        .iter()
-        .filter_map(|record| match record.data() {
-            RData::TXT(txt) => {
-                let combined: String = txt
-                    .txt_data()
-                    .iter()
-                    .map(|bytes| String::from_utf8_lossy(bytes))
-                    .collect::<Vec<_>>()
-                    .join("");
-                combined
-                    .trim_start()
-                    .starts_with("v=browserid")
-                    .then_some(combined)
-            }
-            _ => None,
-        })
-        .collect();
-
-    // More than one BrowserID record is an ambiguous/misconfigured (or tampered)
-    // zone. On a DNSSEC-secure answer this is Bogus — hard-reject rather than
-    // non-deterministically pick one and silently demote the domain.
-    if candidates.len() > 1 {
-        tracing::warn!(
-            "Multiple BrowserID records for {} ({} found)",
-            domain,
-            candidates.len()
-        );
-        return if is_secure {
-            DnsLookupResult::bogus()
-        } else {
-            DnsLookupResult::insecure()
-        };
-    }
-
-    match candidates.into_iter().next() {
-        Some(txt) => match DnsRecord::parse(&txt) {
-            Ok(record) => {
-                // Record found and parsed successfully
-                let dnssec_status = if is_secure {
-                    DnssecStatus::Secure
-                } else {
-                    DnssecStatus::Insecure
-                };
-
-                tracing::info!(
-                    "Found BrowserID record for {} (DNSSEC: {:?})",
-                    domain,
-                    dnssec_status
-                );
-
-                DnsLookupResult {
-                    record: Some(record),
-                    dnssec_status,
-                }
-            }
-            Err(e) => {
-                // A BrowserID record is PRESENT but malformed. If it is
-                // DNSSEC-signed this is Bogus (audit M5): treating it as
-                // NXDOMAIN would demote a primary domain to the broker fallback,
-                // rejecting the domain's own legitimately-issued presentations.
-                tracing::warn!("Malformed BrowserID record for {}: {}", domain, e);
-                if is_secure {
-                    DnsLookupResult::bogus()
-                } else {
-                    DnsLookupResult::insecure()
-                }
-            }
-        },
-        None => {
-            // No BrowserID record present — a genuine "not a primary" signal.
-            if is_secure {
-                DnsLookupResult::secure_nxdomain()
-            } else {
-                DnsLookupResult::insecure()
-            }
-        }
-    }
-}
-
 impl Default for DnsFetcher {
     fn default() -> Self {
         Self::new().expect("Failed to create DNS fetcher")
@@ -442,7 +292,6 @@ impl Default for DnsFetcher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hickory_client::proto::rr::rdata::TXT;
     use hickory_client::proto::rr::Record;
 
     #[test]
@@ -474,47 +323,6 @@ mod tests {
         let fetcher = DnsFetcher::with_resolver("1.1.1.1", "");
         assert!(fetcher.is_err());
     }
-
-    // --- classify_response: the security-critical decision logic ---
-
-    fn valid_txt() -> String {
-        let key = browserid_core::KeyPair::generate();
-        format!(
-            "v=browserid1; public-key-algorithm=Ed25519; public-key={}",
-            key.public_key().to_base64()
-        )
-    }
-
-    fn response(code: ResponseCode, ad: bool, txt: Option<&str>) -> Message {
-        let mut message = Message::new();
-        message.set_message_type(MessageType::Response);
-        message.set_response_code(code);
-        message.set_authentic_data(ad);
-
-        if let Some(txt) = txt {
-            let name = Name::from_str("_browserid.example.com.").unwrap();
-            let rdata = RData::TXT(TXT::new(vec![txt.to_string()]));
-            message.add_answer(Record::from_rdata(name, 300, rdata));
-        }
-
-        message
-    }
-
-    /// Response carrying several TXT records at `_browserid.example.com`.
-    fn response_multi(code: ResponseCode, ad: bool, txts: &[&str]) -> Message {
-        let mut message = Message::new();
-        message.set_message_type(MessageType::Response);
-        message.set_response_code(code);
-        message.set_authentic_data(ad);
-        let name = Name::from_str("_browserid.example.com.").unwrap();
-        for txt in txts {
-            let rdata = RData::TXT(TXT::new(vec![txt.to_string()]));
-            message.add_answer(Record::from_rdata(name.clone(), 300, rdata));
-        }
-        message
-    }
-
-    // --- classify_mx_response: step 3 of the authority hierarchy ---
 
     fn mx_response(code: ResponseCode, exchanges: &[&str]) -> Message {
         use hickory_client::proto::rr::rdata::MX;
@@ -573,98 +381,6 @@ mod tests {
         assert!(classify_mx_response(&mx_response(ResponseCode::Refused, &[])).is_err());
     }
 
-    #[test]
-    fn test_servfail_is_bogus_not_fallback() {
-        // A validating resolver returns SERVFAIL on DNSSEC validation failure.
-        // This must hard-reject (Bogus), never fall back to the broker.
-        let result = classify_response(&response(ResponseCode::ServFail, false, None), "example.com");
-        assert_eq!(result.dnssec_status, DnssecStatus::Bogus);
-        assert!(result.record.is_none());
-    }
-
-    #[test]
-    fn test_malformed_signed_record_is_bogus_not_nxdomain() {
-        // A BrowserID record is present (v=browserid1 tag) but malformed, and the
-        // answer is DNSSEC-secure. This must hard-reject (Bogus), NOT demote to
-        // the broker fallback via secure_nxdomain (audit M5).
-        let result = classify_response(
-            &response(ResponseCode::NoError, true, Some("v=browserid1; public-key=not-valid")),
-            "example.com",
-        );
-        assert_eq!(result.dnssec_status, DnssecStatus::Bogus);
-        assert!(result.record.is_none());
-    }
-
-    #[test]
-    fn test_multiple_browserid_records_signed_is_bogus() {
-        // Two BrowserID records at _browserid is ambiguous/tampered; on a secure
-        // answer, reject rather than non-deterministically pick one (audit M5).
-        let result = classify_response(
-            &response_multi(ResponseCode::NoError, true, &[&valid_txt(), &valid_txt()]),
-            "example.com",
-        );
-        assert_eq!(result.dnssec_status, DnssecStatus::Bogus);
-    }
-
-    #[test]
-    fn test_non_browserid_txt_alongside_record_is_ignored() {
-        // An unrelated TXT record at the same name must not shadow the real
-        // BrowserID record (previously the first-TXT-wins scan could miss it).
-        let result = classify_response(
-            &response_multi(
-                ResponseCode::NoError,
-                true,
-                &["some-other-txt=hello", &valid_txt()],
-            ),
-            "example.com",
-        );
-        assert_eq!(result.dnssec_status, DnssecStatus::Secure);
-        assert!(result.record.is_some());
-    }
-
-    #[test]
-    fn test_ad_flag_with_record_is_secure() {
-        let result = classify_response(
-            &response(ResponseCode::NoError, true, Some(&valid_txt())),
-            "example.com",
-        );
-        assert_eq!(result.dnssec_status, DnssecStatus::Secure);
-        assert!(result.record.is_some());
-    }
-
-    #[test]
-    fn test_no_ad_flag_with_record_is_insecure() {
-        let result = classify_response(
-            &response(ResponseCode::NoError, false, Some(&valid_txt())),
-            "example.com",
-        );
-        assert_eq!(result.dnssec_status, DnssecStatus::Insecure);
-    }
-
-    #[test]
-    fn test_nxdomain_with_ad_is_secure_nxdomain() {
-        let result = classify_response(&response(ResponseCode::NXDomain, true, None), "example.com");
-        assert_eq!(result.dnssec_status, DnssecStatus::Secure);
-        assert!(result.record.is_none());
-    }
-
-    #[test]
-    fn test_nxdomain_without_ad_is_insecure() {
-        let result = classify_response(&response(ResponseCode::NXDomain, false, None), "example.com");
-        assert_eq!(result.dnssec_status, DnssecStatus::Insecure);
-    }
-
-    /// REFUSED (and any other non-answer rcode) is not an answer: it must
-    /// hard-reject, never demote the domain to the fallback path (audit
-    /// 2026-11 D14; this flips the pre-audit expectation).
-    #[test]
-    fn test_refused_is_bogus_not_insecure() {
-        for code in [ResponseCode::Refused, ResponseCode::NotImp, ResponseCode::FormErr] {
-            let result = classify_response(&response(code, true, None), "example.com");
-            assert_eq!(result.dnssec_status, DnssecStatus::Bogus, "{code}");
-            assert!(result.record.is_none());
-        }
-    }
 }
 
 #[cfg(test)]
@@ -674,14 +390,12 @@ mod live_tests {
     /// Live DoT lookup against the default resolver — run with
     /// `cargo test -p browserid-dnssec -- --ignored` to validate the
     /// transport stack after dependency upgrades (audit L11: hickory 0.25 /
-    /// rustls 0.23). sandmill.org publishes a signed _browserid record, so a
-    /// working stack returns Secure with a record.
+    /// rustls 0.23). The MX lookup is what still uses DNS-over-TLS.
     #[tokio::test]
     #[ignore]
-    async fn live_dot_lookup_secure_primary() {
+    async fn live_dot_mx_lookup() {
         let fetcher = DnsFetcher::new().unwrap();
-        let result = fetcher.lookup("sandmill.org").await;
-        assert_eq!(result.dnssec_status, DnssecStatus::Secure, "{result:?}");
-        assert!(result.record.is_some(), "{result:?}");
+        let mx = fetcher.lookup_mx("gmail.com").await.expect("an answer");
+        assert!(mx.is_some(), "gmail.com has mail");
     }
 }
