@@ -74,7 +74,7 @@ fn record_config_cert(store: &InMemoryUserStore, email: &str, cert: &DeviceCert)
             identities: c.identities.clone(),
             purpose: "authorization".into(),
             holder: c.holder.as_str().to_string(),
-            pubkey: c.public_key.to_base64(),
+            pubkey: c.public_key.to_typed(),
             iss: c.iss.clone(),
             issued_at: ts(c.iat),
             expires_at: ts(c.exp),

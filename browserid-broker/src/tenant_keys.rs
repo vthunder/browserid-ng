@@ -43,7 +43,7 @@ impl KeystoreKey {
     /// Generate + seal a fresh tenant keypair. Returns (public b64url, sealed).
     pub fn generate_sealed(&self, domain: &str) -> Result<(String, String), String> {
         let keypair = KeyPair::generate();
-        let public = keypair.public_key().to_base64();
+        let public = keypair.public_key().to_typed();
         let sealed = self.seal(domain, keypair.secret_bytes())?;
         Ok((public, sealed))
     }
@@ -118,7 +118,7 @@ mod tests {
         let ks = test_key();
         let (public, sealed) = ks.generate_sealed("example.com").unwrap();
         let keypair = ks.unseal("example.com", &sealed).unwrap();
-        assert_eq!(keypair.public_key().to_base64(), public);
+        assert_eq!(keypair.public_key().to_typed(), public);
     }
 
     #[test]

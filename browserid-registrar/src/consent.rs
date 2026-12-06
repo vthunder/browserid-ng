@@ -731,13 +731,13 @@ pub(crate) async fn recorded_config_cert(
             .await
             .map_err(|e| vfail("config_cert_invalid", format!("config cert issuer: {e}")))?;
         config_cert
-            .verify(&key)
+            .verify_issuer(&key)
             .map_err(|_| vfail("config_cert_invalid", "config cert is not signed by its domain's IdP"))?;
     }
     let not_recorded = || vfail("config_cert_not_recorded", "the config cert is not an unretired cert of this account");
     let recorded = state
         .store
-        .get_device_cert_by_pubkey(&config_cert.public_key().to_base64())?
+        .get_device_cert_by_pubkey(&config_cert.public_key().to_typed())?
         .ok_or_else(not_recorded)?;
     if recorded.user_id != user_id || !recorded.is_active() || !recorded.iss.eq_ignore_ascii_case(&iss) {
         return Err(not_recorded());
@@ -1466,7 +1466,7 @@ pub(crate) async fn warrant_request_core(
         if hp.kid != kid {
             return Err(bad("request proof: the Proof header is not signed by the device cert's key"));
         }
-        hp.verify(&device_cert.public_key().to_base64()).map_err(proof_err)?;
+        hp.verify(&device_cert.public_key().to_typed()).map_err(proof_err)?;
         let bh = crate::session::b64url_sha256(body);
         hp.check_claims(state, "POST", path, Some(&bh)).map_err(proof_err)?;
         crate::session::replay_check(state, &kid, &hp.jti).map_err(proof_err)?;
@@ -1494,7 +1494,7 @@ pub(crate) async fn warrant_request_core(
         })?;
         let idp_key = resolver.resolve_issuer_key(device_cert.iss()).await?;
         device_cert
-            .verify(&idp_key)
+            .verify_issuer(&idp_key)
             .map_err(|_| bad("device cert is not signed by its domain's IdP"))?;
     }
     if device_cert.is_expired() {

@@ -88,6 +88,9 @@ struct ProofClaims {
 /// A parsed, not-yet-verified proof.
 pub struct Proof {
     pub kid: String,
+    /// The header's `alg`. Checked against the key's algorithm in
+    /// [`Proof::verify`], once the key is known (protocol v2 §2).
+    alg: String,
     pub htm: String,
     pub htu: String,
     pub iat: i64,
@@ -108,9 +111,11 @@ impl Proof {
             &URL_SAFE_NO_PAD.decode(parts[0]).map_err(|_| bad("bad proof header encoding"))?,
         )
         .map_err(|_| bad("bad proof header"))?;
-        if header.get("alg").and_then(|v| v.as_str()) != Some("EdDSA") {
-            return Err(bad("proof alg must be EdDSA"));
-        }
+        let alg = header
+            .get("alg")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| bad("proof header carries no alg"))?
+            .to_string();
         if header.get("typ").and_then(|v| v.as_str()) != Some(PROOF_TYP) {
             return Err(bad("wrong proof typ"));
         }
@@ -131,6 +136,7 @@ impl Proof {
             URL_SAFE_NO_PAD.decode(parts[2]).map_err(|_| bad("bad proof signature encoding"))?;
         Ok(Proof {
             kid,
+            alg,
             htm: claims.htm,
             htu: claims.htu,
             iat: claims.iat,
@@ -142,8 +148,11 @@ impl Proof {
     }
 
     pub fn verify(&self, pubkey_b64: &str) -> Result<(), ApiError> {
-        let key = browserid_core::PublicKey::from_base64(pubkey_b64)
+        let key = browserid_core::PublicKey::parse(pubkey_b64)
             .map_err(|e| ApiError::Internal(format!("stored key unparseable: {e}")))?;
+        if self.alg != key.algorithm().jws_alg() {
+            return Err(ApiError::InvalidProof("proof alg does not match the key's algorithm".into()));
+        }
         key.verify(self.message.as_bytes(), &self.signature)
             .map_err(|_| ApiError::InvalidProof("proof signature does not verify".into()))
     }
@@ -198,7 +207,7 @@ pub(crate) fn replay_check(state: &RegistrarState, kid: &str, jti: &str) -> Resu
 }
 
 pub(crate) fn kid_of(pubkey_b64: &str) -> Option<String> {
-    browserid_core::PublicKey::from_base64(pubkey_b64).ok().map(|k| k.kid())
+    browserid_core::PublicKey::parse(pubkey_b64).ok().map(|k| k.kid())
 }
 
 // ---------------------------------------------------------------------------
@@ -330,13 +339,15 @@ pub fn build_proof(
     method: &str,
     htu: &str,
     body: Option<&[u8]>,
-    key: &browserid_core::KeyPair,
+    key: &dyn browserid_core::Signer,
     iat: i64,
     jti: &str,
 ) -> String {
-    let kid = key.public_key().kid();
+    let public = key.public_key();
+    let kid = public.kid();
+    let alg = public.algorithm().jws_alg();
     let header = URL_SAFE_NO_PAD.encode(format!(
-        r#"{{"alg":"EdDSA","typ":"{PROOF_TYP}","kid":"{kid}"}}"#
+        r#"{{"alg":"{alg}","typ":"{PROOF_TYP}","kid":"{kid}"}}"#
     ));
     let mut claims = serde_json::json!({ "htm": method, "htu": htu, "iat": iat, "jti": jti });
     if let Some(b) = body {

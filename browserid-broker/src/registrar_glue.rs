@@ -989,7 +989,7 @@ impl browserid_registrar::IssuerKeyResolver for BrokerIssuerResolver {
         domain: &'a str,
     ) -> std::pin::Pin<
         Box<
-            dyn std::future::Future<Output = Result<browserid_core::PublicKey, RegistrarError>>
+            dyn std::future::Future<Output = Result<browserid_core::IssuerKeys, RegistrarError>>
                 + Send
                 + 'a,
         >,
@@ -1000,7 +1000,7 @@ impl browserid_registrar::IssuerKeyResolver for BrokerIssuerResolver {
                     "issuer discovery failed for '{domain}': {e}"
                 ))
             })?;
-            result.document.public_key.ok_or_else(|| {
+            result.document.issuer_keys.ok_or_else(|| {
                 RegistrarError::ValidationError(format!(
                     "no identity key published for '{domain}'"
                 ))
@@ -1025,13 +1025,13 @@ impl browserid_registrar::IssuerKeyResolver for BrokerIssuerResolver {
                     "issuer discovery failed for '{domain}': {e}"
                 ))
             })?;
-            let key = result.document.public_key.clone().ok_or_else(|| {
+            let keys = result.document.issuer_keys.clone().ok_or_else(|| {
                 RegistrarError::ValidationError(format!(
                     "no identity key published for '{domain}'"
                 ))
             })?;
             Ok(browserid_registrar::ResolvedIssuer {
-                key,
+                keys,
                 // The `host=` of the domain's validated `_browserid` record
                 // (hosted primaries, g5qt) — same trust root as the key.
                 serving_host: result.serving_host.clone(),
@@ -1163,7 +1163,7 @@ where
             )
             .await
             .map_err(Refusal::IssuerNotAccepted)?;
-            if cert.verify(&key).is_err() {
+            if cert.verify_issuer(&key).is_err() {
                 return Err(Refusal::SignatureInvalid);
             }
             if let Some(r) = &cc.status {
@@ -1181,7 +1181,7 @@ where
                 identities: cc.identities.clone(),
                 purpose: purpose.to_string(),
                 holder: cc.holder.as_str().to_string(),
-                pubkey: cc.public_key.to_base64(),
+                pubkey: cc.public_key.to_typed(),
                 iss: cc.iss.clone(),
                 iat: cc.iat,
                 exp: cc.exp,

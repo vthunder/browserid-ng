@@ -509,8 +509,8 @@ async fn password_confirmed_claim_upgrades_the_record_to_e2_and_mints() {
         .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
         .json(&json!({
             "csrf": csrf0, "email": "dan@gmail.com",
-            "device_pubkey": old_device_kp.public_key().to_base64(),
-            "config_pubkey": browserid_core::KeyPair::generate().public_key().to_base64(),
+            "device_pubkey": old_device_kp.public_key().to_typed(),
+            "config_pubkey": browserid_core::KeyPair::generate().public_key().to_typed(),
         }))
         .await;
     assert_eq!(resp.status_code(), 200, "{}", resp.text());
@@ -565,8 +565,8 @@ async fn password_confirmed_claim_upgrades_the_record_to_e2_and_mints() {
         .add_cookie(cookie::Cookie::new("browserid_session", session))
         .json(&json!({
             "csrf": csrf, "email": "dan@gmail.com",
-            "device_pubkey": browserid_core::KeyPair::generate().public_key().to_base64(),
-            "config_pubkey": browserid_core::KeyPair::generate().public_key().to_base64(),
+            "device_pubkey": browserid_core::KeyPair::generate().public_key().to_typed(),
+            "config_pubkey": browserid_core::KeyPair::generate().public_key().to_typed(),
         }))
         .await;
     assert_eq!(resp.status_code(), 200, "{}", resp.text());

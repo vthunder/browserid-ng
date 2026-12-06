@@ -49,8 +49,8 @@ async fn device_issue(ctx: &TestContext, session: &str, email: &str) -> (u16, Va
         "/device/issue",
         json!({
             "email": email,
-            "device_pubkey": KeyPair::generate().public_key().to_base64(),
-            "config_pubkey": KeyPair::generate().public_key().to_base64(),
+            "device_pubkey": KeyPair::generate().public_key().to_typed(),
+            "config_pubkey": KeyPair::generate().public_key().to_typed(),
         }),
     )
     .await

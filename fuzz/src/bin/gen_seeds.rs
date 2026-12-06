@@ -63,7 +63,7 @@ fn main() {
     let managed = serde_json::json!({
         "typ": "browserid-device-cert-v1", "iss": "example.com", "iat": fx::IAT, "exp": fx::IAT + 86400 * 90,
         "purpose": "authorization", "holder": "br.main", "identities": [fx::USER, "danmills+*@example.com"],
-        "public-key": fx::keys().config.public_key().to_base64(), "status": {"uri": fx::STATUS, "idx": 2}, "managed": true,
+        "public-key": fx::keys().config.public_key().to_typed(), "status": {"uri": fx::STATUS, "idx": 2}, "managed": true,
         "constraints": {"aud": {"salt": "AAAA", "hashes": []}, "scopes": ["read"], "max-ttl": 3600}
     });
     put(&d, "device_constraints", &[&[0u8, 0, 0, 0][..], managed.to_string().as_bytes()].concat());
@@ -81,7 +81,7 @@ fn main() {
     put(&d, "idn", "a@bücher.example\0a@xn--bcher-kva.example\0h\0h".as_bytes());
 
     let d = root.join("dns_txt");
-    let pk = fx::keys().idp.public_key().to_base64();
+    let pk = fx::keys().idp.public_key().to_typed();
     put(&d, "good", format!("v=browserid1; public-key-algorithm=Ed25519; public-key={pk}").as_bytes());
     put(&d, "host", format!("v=browserid1; public-key-algorithm=Ed25519; public-key={pk}; host=idp.browserid.me").as_bytes());
     put(&d, "dup", format!("v=browserid1; public-key-algorithm=Ed25519; public-key=AAAA; public-key={pk}").as_bytes());

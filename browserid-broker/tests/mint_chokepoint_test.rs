@@ -18,8 +18,8 @@ fn issue_body(csrf: &str, email: &str) -> Value {
     json!({
         "csrf": csrf,
         "email": email,
-        "device_pubkey": KeyPair::generate().public_key().to_base64(),
-        "config_pubkey": KeyPair::generate().public_key().to_base64(),
+        "device_pubkey": KeyPair::generate().public_key().to_typed(),
+        "config_pubkey": KeyPair::generate().public_key().to_typed(),
     })
 }
 
@@ -418,8 +418,8 @@ async fn stale_class_cert_is_refused_and_revoked_at_next_mint() {
         .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
         .json(&json!({
             "csrf": csrf, "email": email,
-            "device_pubkey": device_kp.public_key().to_base64(),
-            "config_pubkey": KeyPair::generate().public_key().to_base64(),
+            "device_pubkey": device_kp.public_key().to_typed(),
+            "config_pubkey": KeyPair::generate().public_key().to_typed(),
         }))
         .await;
     assert_eq!(resp.status_code(), 200, "{}", resp.text());
@@ -485,7 +485,7 @@ async fn stale_class_presentation_revokes_the_whole_stale_set() {
         let server = &ctx.server;
         let session = session.clone();
         let csrf = csrf.clone();
-        let device_pub = kp.public_key().to_base64();
+        let device_pub = kp.public_key().to_typed();
         async move {
             let resp = server
                 .post("/device/issue")
@@ -493,7 +493,7 @@ async fn stale_class_presentation_revokes_the_whole_stale_set() {
                 .json(&json!({
                     "csrf": csrf, "email": email,
                     "device_pubkey": device_pub,
-                    "config_pubkey": KeyPair::generate().public_key().to_base64(),
+                    "config_pubkey": KeyPair::generate().public_key().to_typed(),
                 }))
                 .await;
             assert_eq!(resp.status_code(), 200, "{}", resp.text());

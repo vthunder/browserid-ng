@@ -179,10 +179,7 @@ pub async fn request_provision(
     let http = no_proxy_client();
     let device_key = KeyPair::generate();
     let mut body = serde_json::json!({
-        "provisioning_pubkey": {
-            "algorithm": "Ed25519",
-            "publicKey": device_key.public_key().to_base64(),
-        },
+        "provisioning_pubkey": device_key.public_key().to_typed(),
         "grants": grants,
     });
     if let Some(h) = handle {

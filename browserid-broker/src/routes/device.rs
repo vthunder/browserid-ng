@@ -56,7 +56,7 @@ fn ce(e: browserid_core::Error) -> BrokerError {
     BrokerError::InvalidProvisioningRequest(e.to_string())
 }
 fn parse_pub(s: &str) -> Result<PublicKey, BrokerError> {
-    PublicKey::from_base64(s).map_err(|e| BrokerError::ValidationError(format!("bad pubkey: {e}")))
+    PublicKey::parse(s).map_err(|e| BrokerError::ValidationError(format!("bad pubkey: {e}")))
 }
 
 /// Broker-signed cert TTL for broker-vouched (E3/agent) identities. E2 TTLs
@@ -147,7 +147,7 @@ fn device_status<U: UserStore, S: SessionStore, E: EmailSender>(
 ) -> Result<StatusRef, BrokerError> {
     let idx = state
         .user_store
-        .get_or_allocate_status("device", &device_pub.to_base64())?;
+        .get_or_allocate_status("device", &device_pub.to_typed())?;
     Ok(StatusRef {
         uri: browserid_registrar::consent::status_list_uri(&state.domain),
         idx,

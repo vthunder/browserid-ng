@@ -620,7 +620,7 @@ pub async fn register_warrant(
     })?;
     let recorded = state
         .store
-        .get_device_cert_by_pubkey(&cc.claims().public_key.to_base64())
+        .get_device_cert_by_pubkey(&cc.claims().public_key.to_typed())
         .map_err(|e| ApiError::Internal(format!("cert lookup: {e}")))?;
     if !recorded.map_or(false, |r| r.user_id == user.user_id && r.is_active()) {
         return Err(ApiError::InvalidWarrant {

@@ -109,6 +109,12 @@ impl HandleAttestation {
         Ok(Self { encoded: encoded.to_string(), claims })
     }
 
+    /// [`Self::verify`] under whichever of the issuer's keys the
+    /// attestation's `kid` names.
+    pub fn verify_issuer(&self, keys: &crate::IssuerKeys, expected_audience: &str) -> Result<()> {
+        self.verify(keys.select(&self.encoded)?, expected_audience)
+    }
+
     /// Full check: signature under the issuer's key, addressed to
     /// `expected_audience`, and not expired. The caller still owns the
     /// trust decision about *which issuer* — resolve `claims().iss` to a

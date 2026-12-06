@@ -125,8 +125,8 @@ async fn d3_tenant_device_cert_does_not_take_a_caller_chosen_holder() {
         &cookie,
         json!({
             "email": email,
-            "device_pubkey": KeyPair::generate().public_key().to_base64(),
-            "config_pubkey": KeyPair::generate().public_key().to_base64(),
+            "device_pubkey": KeyPair::generate().public_key().to_typed(),
+            "config_pubkey": KeyPair::generate().public_key().to_typed(),
             "holder": foreign_holder,
         }),
     )
@@ -159,8 +159,8 @@ async fn d3_pin_tenant_device_cert_self_assigns_a_fresh_holder_when_absent() {
             &cookie,
             json!({
                 "email": email,
-                "device_pubkey": KeyPair::generate().public_key().to_base64(),
-                "config_pubkey": KeyPair::generate().public_key().to_base64(),
+                "device_pubkey": KeyPair::generate().public_key().to_typed(),
+                "config_pubkey": KeyPair::generate().public_key().to_typed(),
             }),
         )
         .await;
@@ -193,8 +193,8 @@ async fn pin_tenant_cookie_cannot_issue_for_another_tenant() {
         &cookie,
         json!({
             "email": format!("alice@{TENANT_B}"),
-            "device_pubkey": KeyPair::generate().public_key().to_base64(),
-            "config_pubkey": KeyPair::generate().public_key().to_base64(),
+            "device_pubkey": KeyPair::generate().public_key().to_typed(),
+            "config_pubkey": KeyPair::generate().public_key().to_typed(),
         }),
     )
     .await;
@@ -220,8 +220,8 @@ async fn pin_access_cert_mint_refuses_cross_tenant_certs() {
         &cookie,
         json!({
             "email": email_a,
-            "device_pubkey": device_kp.public_key().to_base64(),
-            "config_pubkey": KeyPair::generate().public_key().to_base64(),
+            "device_pubkey": device_kp.public_key().to_typed(),
+            "config_pubkey": KeyPair::generate().public_key().to_typed(),
         }),
     )
     .await;
@@ -370,8 +370,8 @@ async fn w4_31_admin_password_reset_stops_an_open_idp_session_from_issuing() {
         &cookie,
         json!({
             "email": email,
-            "device_pubkey": KeyPair::generate().public_key().to_base64(),
-            "config_pubkey": KeyPair::generate().public_key().to_base64(),
+            "device_pubkey": KeyPair::generate().public_key().to_typed(),
+            "config_pubkey": KeyPair::generate().public_key().to_typed(),
         }),
     )
     .await;
@@ -394,8 +394,8 @@ async fn pin_roster_disable_stops_an_open_idp_session_from_issuing() {
         &cookie,
         json!({
             "email": email,
-            "device_pubkey": KeyPair::generate().public_key().to_base64(),
-            "config_pubkey": KeyPair::generate().public_key().to_base64(),
+            "device_pubkey": KeyPair::generate().public_key().to_typed(),
+            "config_pubkey": KeyPair::generate().public_key().to_typed(),
         }),
     )
     .await;
@@ -749,8 +749,8 @@ async fn w4_34_bridge_grant_is_redeemable_only_by_the_proving_session() {
         .json(&json!({
             "csrf": csrf,
             "email": "dan@gmail.com",
-            "device_pubkey": KeyPair::generate().public_key().to_base64(),
-            "config_pubkey": KeyPair::generate().public_key().to_base64(),
+            "device_pubkey": KeyPair::generate().public_key().to_typed(),
+            "config_pubkey": KeyPair::generate().public_key().to_typed(),
         }))
         .await;
     assert_ne!(
@@ -789,8 +789,8 @@ async fn pin_bridge_grant_is_single_use() {
                 .json(&json!({
                     "csrf": csrf,
                     "email": "dan@gmail.com",
-                    "device_pubkey": KeyPair::generate().public_key().to_base64(),
-                    "config_pubkey": KeyPair::generate().public_key().to_base64(),
+                    "device_pubkey": KeyPair::generate().public_key().to_typed(),
+                    "config_pubkey": KeyPair::generate().public_key().to_typed(),
                     "nonce": n,
                 }))
                 .await

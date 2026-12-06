@@ -57,8 +57,8 @@ async fn issue_and_revoke_device(
         .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
         .json(&json!({
             "csrf": c, "email": email,
-            "device_pubkey": device_kp.public_key().to_base64(),
-            "config_pubkey": config_kp.public_key().to_base64(),
+            "device_pubkey": device_kp.public_key().to_typed(),
+            "config_pubkey": config_kp.public_key().to_typed(),
         }))
         .await
         .json();

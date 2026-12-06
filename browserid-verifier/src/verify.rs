@@ -506,11 +506,11 @@ async fn fetch_foreign_status_list_uncached(
     if !uri_matches_issuer(uri, &iss, disc.serving_host.as_deref()) {
         return Err(format!("list at {uri} signed by non-authoritative issuer '{iss}'"));
     }
-    let key = disc
+    let keys = disc
         .document
-        .public_key
+        .issuer_keys
         .ok_or_else(|| format!("status issuer '{iss}' has no key"))?;
-    token.verify(&key, uri).map_err(|e| e.to_string())?;
+    token.verify_issuer(&keys, uri).map_err(|e| e.to_string())?;
     if !token.is_fresh_capped(0, MAX_FOREIGN_STATUS_TTL) {
         return Err(format!("status list {uri} is stale"));
     }
@@ -692,7 +692,7 @@ pub async fn resolve_conformant_key(
     accepted_fallbacks: &[String],
     domain: &str,
     iss: &str,
-) -> Result<browserid_core::PublicKey, String> {
+) -> Result<browserid_core::IssuerKeys, String> {
     resolve_conformant(discoverer, accepted_fallbacks, domain, iss).await.map(|(k, _)| k)
 }
 
@@ -704,7 +704,7 @@ async fn resolve_conformant(
     accepted_fallbacks: &[String],
     domain: &str,
     iss: &str,
-) -> Result<(browserid_core::PublicKey, Option<String>), String> {
+) -> Result<(browserid_core::IssuerKeys, Option<String>), String> {
     let disc = discoverer
         .discover(domain)
         .await
@@ -728,7 +728,7 @@ async fn resolve_conformant(
             (fb.document, fb.serving_host)
         }
     };
-    let key = key_doc.public_key.ok_or_else(|| "issuer has no key".to_string())?;
+    let key = key_doc.issuer_keys.ok_or_else(|| "issuer has no key".to_string())?;
     Ok((key, serving_host))
 }
 

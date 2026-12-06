@@ -77,21 +77,14 @@ where
         });
     }
 
-    // The support document carries NO key (spec §3/§3.1, bean zexp): an IdP's
-    // identity key comes solely from the authenticated `_browserid` DNSSEC
-    // record. Serving an advisory key here is a downgrade vector for any
-    // verifier that reads it instead of DNS — exactly what bean 0p5f closed
-    // across our verifiers. `SupportDocument::new()` is keyless by
-    // construction (2026-08-25 sweep); the field is resolver-side only.
+    // The document serves the issuer's typed keys (spec §3.1). They are
+    // untrusted on their own: a verifier keeps a key only when its hash is
+    // in the authenticated `_browserid` record (§3.2 step 5, bean zexp).
     //
-    // DEV exception (localhost only): the fallback fetcher's dev_local_broker
-    // path has no DNSSEC to consult and, by design, trusts the key a
-    // localhost broker serves here. A localhost domain can never be a
-    // production broker, so the downgrade vector doesn't apply — and this is
-    // the ONLY place in any codebase that puts a key on the wire.
-    if !super::session::cookie_secure(&state.domain) {
-        doc.public_key = Some(state.keypair.public_key());
-    }
+    // DEV exception (localhost only): the fallback fetcher's
+    // dev_local_broker path has no record to consult and, by design, trusts
+    // the keys a localhost broker serves here.
+    doc.keys = vec![state.keypair.public_key()];
 
     Json(doc)
 }

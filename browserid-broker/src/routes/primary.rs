@@ -224,7 +224,7 @@ where
             identities: vec![email.clone()],
             purpose: "authorization".to_string(),
             holder: cc.holder.as_str().to_string(),
-            pubkey: cc.public_key.to_base64(),
+            pubkey: cc.public_key.to_typed(),
             iss: cc.iss.clone(),
             issued_at: chrono::DateTime::from_timestamp(cc.iat, 0).unwrap_or_else(chrono::Utc::now),
             expires_at: chrono::DateTime::from_timestamp(cc.exp, 0).unwrap_or_else(chrono::Utc::now),
@@ -311,7 +311,7 @@ where
     else {
         return refuse(NOT_RECORDED);
     };
-    if cert.verify(&key).is_err() {
+    if cert.verify_issuer(&key).is_err() {
         return refuse(NOT_RECORDED);
     }
 
@@ -363,7 +363,7 @@ where
         identities: cc.identities.clone(),
         purpose: "authorization".into(),
         holder: cc.holder.as_str().to_string(),
-        pubkey: cc.public_key.to_base64(),
+        pubkey: cc.public_key.to_typed(),
         iss: cc.iss.clone(),
         issued_at: chrono::DateTime::from_timestamp(cc.iat, 0).unwrap_or_else(chrono::Utc::now),
         expires_at: chrono::DateTime::from_timestamp(cc.exp, 0).unwrap_or_else(chrono::Utc::now),

@@ -54,7 +54,7 @@ pub async fn api_login_with_key(server: &TestServer, cookie: &str, password: &st
     let body = json!({
         "account": account, "method": "login_page", "token": token,
         "login_key": {
-            "pubkey": key.public_key().to_base64(), "label": "test device",
+            "pubkey": key.public_key().to_typed(), "label": "test device",
             "proof": browserid_registrar::session::build_proof("POST", &htu, None, &key, now, &jti),
         },
     })

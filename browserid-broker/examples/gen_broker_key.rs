@@ -11,7 +11,7 @@ fn main() {
     let domain = std::env::args().nth(1).unwrap_or_else(|| "example.com".into());
     let kp = KeyPair::generate();
     let secret = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(kp.secret_bytes());
-    let pubkey = kp.public_key().to_base64();
+    let pubkey = kp.public_key().to_typed();
 
     println!("domain: {domain}");
     println!();

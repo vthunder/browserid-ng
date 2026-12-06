@@ -154,6 +154,10 @@ impl FallbackFetcher {
             // Trust the key the local broker serves at `.well-known/browserid`.
             // Scoped to localhost/127.*, never a real domain.
             let doc = fetch_blocking_http(&broker).await?;
+            let keys = browserid_core::IssuerKeys::new(doc.keys.clone()).map_err(|e| {
+                VerifierError::Discovery(format!("local dev broker '{broker}' serves no usable key: {e}"))
+            })?;
+            let doc = doc.with_discovered_keys(keys);
             return Ok(FallbackResult {
                 document: doc,
                 authoritative_domain: broker,
@@ -189,16 +193,19 @@ impl FallbackFetcher {
     }
 }
 
-/// Fetch `.well-known/browserid` for endpoints, then override the identity key
-/// with the DNSSEC-validated one so trust is always rooted in DNSSEC.
+/// Fetch `.well-known/browserid` from the record's host and keep the keys
+/// the authenticated record vouches for (§3.2 step 5). No key kept is an
+/// error: trust is rooted in the record, never in what the host serves.
 async fn resolve_with_dnssec_key(
     domain: &str,
     record: browserid_core::DnsRecord,
 ) -> Result<SupportDocument, VerifierError> {
     let host = record.well_known_host(domain);
-    let mut doc = fetch_blocking(host).await?;
-    doc.public_key = Some(record.public_key);
-    Ok(doc)
+    let doc = fetch_blocking(host).await?;
+    let keys = browserid_dnssec::issuer_keys(&record, &doc.keys).map_err(|e| {
+        VerifierError::Discovery(format!("{host} serves no key that {domain}'s _browserid record vouches for: {e}"))
+    })?;
+    Ok(doc.with_discovered_keys(keys))
 }
 
 impl Discoverer for FallbackFetcher {

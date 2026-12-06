@@ -83,8 +83,8 @@ where
     // The attestor's key is DNSSEC-rooted, same as every issuer key: the
     // bridge domain publishes `_browserid`, so the ordinary primary
     // discovery yields the one key its zone vouches for.
-    let key = match &state.handle_attestor_key_override {
-        Some(k) => k.clone(),
+    let keys: browserid_core::IssuerKeys = match &state.handle_attestor_key_override {
+        Some(k) => k.clone().into(),
         None => {
             let fetcher = state
                 .fallback_fetcher()
@@ -97,14 +97,14 @@ where
                     claims.iss
                 )));
             }
-            discovered.document.public_key.ok_or_else(|| {
+            discovered.document.issuer_keys.ok_or_else(|| {
                 BrokerError::Internal(format!("attestor '{}' discovery had no key", claims.iss))
             })?
         }
     };
 
     attestation
-        .verify(&key, &state.domain)
+        .verify_issuer(&keys, &state.domain)
         .map_err(|e| BrokerError::ValidationError(e.to_string()))?;
 
     // One redemption per attestation. In-memory is enough: the window is

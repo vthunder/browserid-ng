@@ -306,8 +306,8 @@ async fn transfer_revokes_the_former_holders_certs() {
         .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
         .json(&json!({
             "csrf": csrf, "email": email,
-            "device_pubkey": device_kp.public_key().to_base64(),
-            "config_pubkey": KeyPair::generate().public_key().to_base64(),
+            "device_pubkey": device_kp.public_key().to_typed(),
+            "config_pubkey": KeyPair::generate().public_key().to_typed(),
         }))
         .await;
     assert_eq!(resp.status_code(), 200, "{}", resp.text());

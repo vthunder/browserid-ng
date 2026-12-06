@@ -22,7 +22,7 @@ fuzz_target!(|data: &[u8]| {
             .map(|(_, v)| v.trim().to_string())
             .collect();
         assert_eq!(fields.len(), 1, "Ok with {} public-key fields", fields.len());
-        assert_eq!(r.public_key.to_base64(), fields[0], "key does not come from the public-key field");
+        assert_eq!(r.public_key.to_typed(), fields[0], "key does not come from the public-key field");
         let _ = r.well_known_host("example.com");
     }
 });

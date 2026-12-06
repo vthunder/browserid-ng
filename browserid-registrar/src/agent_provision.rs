@@ -181,13 +181,6 @@ fn normalize_namespace(hint: Option<&str>) -> Result<String, RegistrarError> {
 // Agent-facing: POST /agent-provision/request + /agent-provision/poll (unauth)
 // ===========================================================================
 
-#[derive(Deserialize)]
-pub struct PubkeyField {
-    pub algorithm: String,
-    #[serde(rename = "publicKey")]
-    pub public_key: String,
-}
-
 #[derive(Deserialize, Default)]
 pub struct Handles {
     #[serde(default)]
@@ -205,7 +198,7 @@ pub struct GrantReq {
 
 #[derive(Deserialize)]
 pub struct RequestBody {
-    pub provisioning_pubkey: PubkeyField,
+    pub provisioning_pubkey: String,
     #[serde(default)]
     pub requested_handles: Option<Handles>,
     /// Holder namespace hint (`agents` default, `services` for a service);
@@ -296,12 +289,10 @@ pub async fn request(
 ) -> Result<Json<RequestResponse>, RegistrarError> {
     require_enabled(&state)?;
     sweep();
-    if req.provisioning_pubkey.algorithm != "Ed25519" {
-        return Err(RegistrarError::ValidationError("provisioning_pubkey must be Ed25519".into()));
-    }
-    let pubkey = req.provisioning_pubkey.public_key;
-    if B64.decode(&pubkey).map(|b| b.len()).unwrap_or(0) != 32 {
-        return Err(RegistrarError::ValidationError("provisioning_pubkey must be a 32-byte Ed25519 key".into()));
+    // A typed key (protocol v2 §2); either device-key algorithm.
+    let pubkey = req.provisioning_pubkey;
+    if PublicKey::parse(&pubkey).is_err() {
+        return Err(RegistrarError::ValidationError("provisioning_pubkey must be a typed key (<algorithm>:<base64url>)".into()));
     }
     let handles = req.requested_handles.unwrap_or_default();
     let namespace = normalize_namespace(req.namespace.as_deref())?;
@@ -1347,7 +1338,7 @@ async fn complete_device_cert(
         }
     }
 
-    let device_pub = PublicKey::from_base64(&snapshot.provisioning_pubkey)
+    let device_pub = PublicKey::parse(&snapshot.provisioning_pubkey)
         .map_err(|e| RegistrarError::ValidationError(format!("bad provisioning pubkey: {e}")))?;
     let (device_cert_jws, idp_origin, access_mint) = match req.device_cert.as_deref() {
         // Primary-signed cert from the page's device-authorize hop: verify it
@@ -1399,7 +1390,7 @@ async fn complete_device_cert(
                 )
             })?;
             let resolved = resolver.resolve_issuer(&claims.iss).await?;
-            cert.verify(&resolved.key).map_err(|_| {
+            cert.verify_issuer(&resolved.keys).map_err(|_| {
                 RegistrarError::ValidationError(
                     "supplied device cert is not signed by its domain's IdP".into(),
                 )

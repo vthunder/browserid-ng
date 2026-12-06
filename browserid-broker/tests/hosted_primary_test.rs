@@ -113,8 +113,8 @@ async fn tenant_login_issue_mint_and_status() {
         .add_cookie(cookie::Cookie::new("idp_session", cookie.clone()))
         .json(&json!({
             "email": email,
-            "device_pubkey": device_kp.public_key().to_base64(),
-            "config_pubkey": config_kp.public_key().to_base64(),
+            "device_pubkey": device_kp.public_key().to_typed(),
+            "config_pubkey": config_kp.public_key().to_typed(),
         }))
         .await
         .json();
@@ -141,8 +141,8 @@ async fn tenant_login_issue_mint_and_status() {
         .add_cookie(cookie::Cookie::new("idp_session", cookie.clone()))
         .json(&json!({
             "email": email,
-            "device_pubkey": device_kp.public_key().to_base64(),
-            "config_pubkey": config_kp.public_key().to_base64(),
+            "device_pubkey": device_kp.public_key().to_typed(),
+            "config_pubkey": config_kp.public_key().to_typed(),
         }))
         .await
         .json();
@@ -152,7 +152,7 @@ async fn tenant_login_issue_mint_and_status() {
     assert_eq!(device_cert.purpose(), Purpose::Authentication);
     assert!(device_cert.authorizes_identity(&email));
     // Verifies under the tenant's published key, not the broker's.
-    let tenant_key = browserid_core::PublicKey::from_base64(&tenant_pub).unwrap();
+    let tenant_key = browserid_core::PublicKey::parse(&tenant_pub).unwrap();
     device_cert.verify(&tenant_key).unwrap();
 
     // Headless mint against /idp/access_cert (CORS; no session).
@@ -210,8 +210,8 @@ async fn mint_refused_after_roster_disable() {
         .add_cookie(cookie::Cookie::new("idp_session", cookie))
         .json(&json!({
             "email": email,
-            "device_pubkey": device_kp.public_key().to_base64(),
-            "config_pubkey": config_kp.public_key().to_base64(),
+            "device_pubkey": device_kp.public_key().to_typed(),
+            "config_pubkey": config_kp.public_key().to_typed(),
         }))
         .await
         .json();
@@ -260,8 +260,8 @@ async fn agent_subaddress_mints_against_its_base_roster_user() {
         .add_cookie(cookie::Cookie::new("idp_session", cookie.clone()))
         .json(&json!({
             "email": email,
-            "device_pubkey": KeyPair::generate().public_key().to_base64(),
-            "config_pubkey": KeyPair::generate().public_key().to_base64(),
+            "device_pubkey": KeyPair::generate().public_key().to_typed(),
+            "config_pubkey": KeyPair::generate().public_key().to_typed(),
         }))
         .await
         .json();
@@ -273,8 +273,8 @@ async fn agent_subaddress_mints_against_its_base_roster_user() {
         .add_cookie(cookie::Cookie::new("idp_session", cookie.clone()))
         .json(&json!({
             "email": agent,
-            "device_pubkey": device_kp.public_key().to_base64(),
-            "config_pubkey": config_kp.public_key().to_base64(),
+            "device_pubkey": device_kp.public_key().to_typed(),
+            "config_pubkey": config_kp.public_key().to_typed(),
         }))
         .await
         .json();
@@ -293,8 +293,8 @@ async fn agent_subaddress_mints_against_its_base_roster_user() {
             .add_cookie(cookie::Cookie::new("idp_session", cookie.clone()))
             .json(&json!({
                 "email": bad,
-                "device_pubkey": KeyPair::generate().public_key().to_base64(),
-                "config_pubkey": KeyPair::generate().public_key().to_base64(),
+                "device_pubkey": KeyPair::generate().public_key().to_typed(),
+                "config_pubkey": KeyPair::generate().public_key().to_typed(),
             }))
             .await;
         assert_ne!(r.status_code(), 200, "{bad} issued: {}", r.text());
@@ -379,8 +379,8 @@ async fn managed_tenant_agent_subaddress_mints_per_audience() {
         .add_cookie(cookie::Cookie::new("idp_session", cookie))
         .json(&json!({
             "email": agent,
-            "device_pubkey": device_kp.public_key().to_base64(),
-            "config_pubkey": config_kp.public_key().to_base64(),
+            "device_pubkey": device_kp.public_key().to_typed(),
+            "config_pubkey": config_kp.public_key().to_typed(),
         }))
         .await
         .json();
@@ -437,8 +437,8 @@ async fn stale_pre_managed_credential_is_told_to_reprovision() {
         .add_cookie(cookie::Cookie::new("idp_session", cookie))
         .json(&json!({
             "email": email,
-            "device_pubkey": device_kp.public_key().to_base64(),
-            "config_pubkey": config_kp.public_key().to_base64(),
+            "device_pubkey": device_kp.public_key().to_typed(),
+            "config_pubkey": config_kp.public_key().to_typed(),
         }))
         .await
         .json();
@@ -503,8 +503,8 @@ async fn roster_user_without_forced_change_issues_directly() {
         .add_cookie(cookie::Cookie::new("idp_session", cookie))
         .json(&json!({
             "email": email,
-            "device_pubkey": device_kp.public_key().to_base64(),
-            "config_pubkey": config_kp.public_key().to_base64(),
+            "device_pubkey": device_kp.public_key().to_typed(),
+            "config_pubkey": config_kp.public_key().to_typed(),
         }))
         .await
         .json();
@@ -669,8 +669,8 @@ async fn managed_tenant_marks_certs_and_stamps_mint_policy() {
         .add_cookie(cookie::Cookie::new("idp_session", cookie))
         .json(&json!({
             "email": email,
-            "device_pubkey": device_kp.public_key().to_base64(),
-            "config_pubkey": config_kp.public_key().to_base64(),
+            "device_pubkey": device_kp.public_key().to_typed(),
+            "config_pubkey": config_kp.public_key().to_typed(),
         }))
         .await
         .json();
@@ -752,8 +752,8 @@ async fn unmanaged_tenant_ignores_audience_and_stamps_nothing() {
         .add_cookie(cookie::Cookie::new("idp_session", cookie))
         .json(&json!({
             "email": email,
-            "device_pubkey": device_kp.public_key().to_base64(),
-            "config_pubkey": config_kp.public_key().to_base64(),
+            "device_pubkey": device_kp.public_key().to_typed(),
+            "config_pubkey": config_kp.public_key().to_typed(),
         }))
         .await
         .json();
@@ -980,8 +980,8 @@ async fn split_cert_ttls_bound_issuance_with_max_ttl_fallback() {
         .add_cookie(cookie::Cookie::new("idp_session", cookie.clone()))
         .json(&json!({
             "email": email,
-            "device_pubkey": device_kp.public_key().to_base64(),
-            "config_pubkey": KeyPair::generate().public_key().to_base64(),
+            "device_pubkey": device_kp.public_key().to_typed(),
+            "config_pubkey": KeyPair::generate().public_key().to_typed(),
         }))
         .await
         .json();
@@ -1023,8 +1023,8 @@ async fn split_cert_ttls_bound_issuance_with_max_ttl_fallback() {
         .add_cookie(cookie::Cookie::new("idp_session", cookie))
         .json(&json!({
             "email": email,
-            "device_pubkey": device_kp2.public_key().to_base64(),
-            "config_pubkey": KeyPair::generate().public_key().to_base64(),
+            "device_pubkey": device_kp2.public_key().to_typed(),
+            "config_pubkey": KeyPair::generate().public_key().to_typed(),
         }))
         .await
         .json();
@@ -1113,8 +1113,8 @@ async fn revoke_all_endpoint_counts_and_kills_mints() {
         .add_cookie(cookie::Cookie::new("idp_session", cookie))
         .json(&json!({
             "email": email,
-            "device_pubkey": device_kp.public_key().to_base64(),
-            "config_pubkey": KeyPair::generate().public_key().to_base64(),
+            "device_pubkey": device_kp.public_key().to_typed(),
+            "config_pubkey": KeyPair::generate().public_key().to_typed(),
         }))
         .await
         .json();
@@ -1213,8 +1213,8 @@ async fn idp_device_cert_enforces_accepted_return_origins() {
                 .add_cookie(cookie::Cookie::new("idp_session", cookie))
                 .json(&json!({
                     "email": email,
-                    "device_pubkey": KeyPair::generate().public_key().to_base64(),
-                    "config_pubkey": KeyPair::generate().public_key().to_base64(),
+                    "device_pubkey": KeyPair::generate().public_key().to_typed(),
+                    "config_pubkey": KeyPair::generate().public_key().to_typed(),
                     "return_origin": origin,
                 }))
                 .await;

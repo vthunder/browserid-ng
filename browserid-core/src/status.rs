@@ -224,6 +224,12 @@ impl StatusListToken {
         Ok(Self { encoded: encoded.to_string(), claims, list })
     }
 
+    /// [`Self::verify`] under whichever of the issuer's keys the list's
+    /// `kid` names (§6.3).
+    pub fn verify_issuer(&self, keys: &crate::IssuerKeys, expected_uri: &str) -> Result<()> {
+        self.verify(keys.select(&self.encoded)?, expected_uri)
+    }
+
     /// Verify the issuer signature and that the token is for `expected_uri`.
     pub fn verify(&self, issuer_key: &PublicKey, expected_uri: &str) -> Result<()> {
         jws_verify_issuer(&self.encoded, issuer_key, "status list")?;

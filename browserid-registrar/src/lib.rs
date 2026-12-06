@@ -114,7 +114,7 @@ pub trait IssuerKeyResolver: Send + Sync {
         domain: &'a str,
     ) -> std::pin::Pin<
         Box<
-            dyn std::future::Future<Output = Result<browserid_core::PublicKey, RegistrarError>>
+            dyn std::future::Future<Output = Result<browserid_core::IssuerKeys, RegistrarError>>
                 + Send
                 + 'a,
         >,
@@ -133,16 +133,16 @@ pub trait IssuerKeyResolver: Send + Sync {
     > {
         Box::pin(async move {
             Ok(ResolvedIssuer {
-                key: self.resolve_issuer_key(domain).await?,
+                keys: self.resolve_issuer_key(domain).await?,
                 serving_host: None,
             })
         })
     }
 }
 
-/// A resolved issuer: identity key + optional DNSSEC-published serving host.
+/// A resolved issuer: its keys + optional `host=` serving host.
 pub struct ResolvedIssuer {
-    pub key: browserid_core::PublicKey,
+    pub keys: browserid_core::IssuerKeys,
     pub serving_host: Option<String>,
 }
 

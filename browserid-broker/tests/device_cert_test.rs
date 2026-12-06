@@ -61,8 +61,8 @@ async fn device_issue_then_access_mint() {
         .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
         .json(&json!({
             "csrf": c, "email": email,
-            "device_pubkey": device_kp.public_key().to_base64(),
-            "config_pubkey": config_kp.public_key().to_base64(),
+            "device_pubkey": device_kp.public_key().to_typed(),
+            "config_pubkey": config_kp.public_key().to_typed(),
         }))
         .await
         .json();
@@ -123,8 +123,8 @@ async fn device_issue_accepts_client_browser_holder_and_rejects_foreign() {
             .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
             .json(&json!({
                 "csrf": c, "email": email,
-                "device_pubkey": device_kp.public_key().to_base64(),
-                "config_pubkey": config_kp.public_key().to_base64(),
+                "device_pubkey": device_kp.public_key().to_typed(),
+                "config_pubkey": config_kp.public_key().to_typed(),
                 "holder": h,
             }))
     };
@@ -155,7 +155,7 @@ async fn access_mint_rejects_request_not_signed_by_device_key() {
     let body: Value = server
         .post("/device/issue")
         .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
-        .json(&json!({ "csrf": c, "email": email, "device_pubkey": device_kp.public_key().to_base64(), "config_pubkey": config_kp.public_key().to_base64() }))
+        .json(&json!({ "csrf": c, "email": email, "device_pubkey": device_kp.public_key().to_typed(), "config_pubkey": config_kp.public_key().to_typed() }))
         .await
         .json();
     let device_cert = body["device_cert"].clone();
@@ -181,8 +181,8 @@ async fn issue_pair(server: &TestServer, session: &str, email: &str) {
         .post("/device/issue")
         .add_cookie(cookie::Cookie::new("browserid_session", session.to_string()))
         .json(&json!({ "csrf": c, "email": email,
-            "device_pubkey": device_kp.public_key().to_base64(),
-            "config_pubkey": config_kp.public_key().to_base64() }))
+            "device_pubkey": device_kp.public_key().to_typed(),
+            "config_pubkey": config_kp.public_key().to_typed() }))
         .await
         .json();
     assert_eq!(body["success"], true, "device/issue: {body}");
@@ -444,8 +444,8 @@ async fn revoked_device_cert_cannot_mint() {
         .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
         .json(&json!({
             "csrf": c, "email": email,
-            "device_pubkey": device_kp.public_key().to_base64(),
-            "config_pubkey": config_kp.public_key().to_base64(),
+            "device_pubkey": device_kp.public_key().to_typed(),
+            "config_pubkey": config_kp.public_key().to_typed(),
         }))
         .await
         .json();
@@ -500,8 +500,8 @@ async fn issue_with_origin(server: &TestServer, session: &str, email: &str, orig
         .add_cookie(cookie::Cookie::new("browserid_session", session.to_string()))
         .json(&json!({
             "csrf": c, "email": email,
-            "device_pubkey": KeyPair::generate().public_key().to_base64(),
-            "config_pubkey": KeyPair::generate().public_key().to_base64(),
+            "device_pubkey": KeyPair::generate().public_key().to_typed(),
+            "config_pubkey": KeyPair::generate().public_key().to_typed(),
             "return_origin": origin,
         }))
         .await;

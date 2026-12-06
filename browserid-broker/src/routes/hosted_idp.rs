@@ -65,7 +65,10 @@ pub fn tenant_status_uri(idp_host: &str, tenant_domain: &str) -> String {
 /// it is the onboarding challenge: the pubkey is generated per attempt, so
 /// only the attempt's creator can be seated as first admin by it.
 pub fn tenant_dns_record(public_key: &str, idp_host: &str) -> String {
-    format!("v=browserid1; public-key-algorithm=Ed25519; public-key={public_key}; host={idp_host}")
+    // `public_key` is the tenant's stored typed key; the record carries its hash.
+    browserid_core::PublicKey::parse(public_key)
+        .map(|k| browserid_core::DnsRecord::format(&[k], Some(idp_host)))
+        .unwrap_or_default()
 }
 
 fn split_email(email: &str) -> Option<(String, String)> {
@@ -121,7 +124,7 @@ fn assigned_holder(keypair: &browserid_core::KeyPair, tenant_id: u64, local: &st
     let mut h = Sha256::new();
     h.update(b"browserid-hosted-holder-dev\0");
     h.update(secret);
-    h.update(device_pub.to_base64().as_bytes());
+    h.update(device_pub.to_typed().as_bytes());
     let dev = URL_SAFE_NO_PAD.encode(h.finalize());
     // Holder ids are `<prefix>.<suffix>` of URL-safe characters; `-`/`_`
     // are fine for a holder but keep the alphabet to alphanumerics like
@@ -490,8 +493,8 @@ where
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
     let (device_pub, config_pub) = match (
-        PublicKey::from_base64(&req.device_pubkey),
-        PublicKey::from_base64(&req.config_pubkey),
+        PublicKey::parse(&req.device_pubkey),
+        PublicKey::parse(&req.config_pubkey),
     ) {
         (Ok(d), Ok(c)) => (d, c),
         (Err(e), _) | (_, Err(e)) => return err(StatusCode::BAD_REQUEST, format!("bad pubkey: {e}")),
@@ -507,7 +510,7 @@ where
     // page's primary hop, bean 0246). That holder was chosen by the broker,
     // not the page, so it is honoured — iff it matches the registrar's
     // record for the key. Anything else the page sends is ignored.
-    let prepared = browserid_registrar::agent_provision::prepared_holder_for_pubkey(&device_pub.to_base64());
+    let prepared = browserid_registrar::agent_provision::prepared_holder_for_pubkey(&device_pub.to_typed());
     let holder_str = match (req.holder.as_deref().filter(|h| !h.is_empty()), prepared) {
         (Some(sent), Some(prepared)) if sent == prepared => prepared,
         _ => assigned_holder(&keypair, tenant.id, base, &device_pub),
@@ -520,7 +523,7 @@ where
     let status_for = |pubkey: &PublicKey| -> Result<StatusRef, BrokerError> {
         let idx = state
             .user_store
-            .tenant_status_allocate(tenant.id, &pubkey.to_base64())?;
+            .tenant_status_allocate(tenant.id, &pubkey.to_typed())?;
         Ok(StatusRef {
             uri: tenant_status_uri(&state.idp_host, &tenant.domain),
             idx,
@@ -924,8 +927,13 @@ async fn pending_row_blocks(idp_host: &str, existing: &Tenant, user_id: crate::s
     let _ = idp_host;
     matches!(
         (result.dnssec_status, result.record),
-        (browserid_core::DnssecStatus::Secure, Some(record)) if record.public_key.to_base64() == existing.public_key
+        (browserid_core::DnssecStatus::Secure, Some(record)) if record_vouches_for(&record, &existing.public_key)
     )
+}
+
+/// Whether a `_browserid` record lists the hash of a stored typed key.
+fn record_vouches_for(record: &browserid_core::DnsRecord, typed_key: &str) -> bool {
+    browserid_core::PublicKey::parse(typed_key).map(|k| record.contains(&k)).unwrap_or(false)
 }
 
 pub async fn tenant_create<U, S, E>(
@@ -1146,7 +1154,7 @@ where
                     .host
                     .as_deref()
                     .map(|h| h.eq_ignore_ascii_case(&state.idp_host));
-                if record.public_key.to_base64() == tenant.public_key {
+                if record_vouches_for(&record, &tenant.public_key) {
                     ("validated".to_string(), host_ok)
                 } else {
                     ("wrong_key".to_string(), host_ok)

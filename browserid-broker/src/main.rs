@@ -69,7 +69,7 @@ async fn main() -> Result<()> {
     // Load or generate keypair
     let keypair = load_or_generate_keypair(&config.key_file)?;
     tracing::info!(
-        public_key = %keypair.public_key().to_base64(),
+        public_key = %keypair.public_key().to_typed(),
         "Loaded keypair"
     );
 

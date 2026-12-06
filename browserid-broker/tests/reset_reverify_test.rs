@@ -139,8 +139,8 @@ async fn reset_pivot_is_blocked_until_reverification() {
                 .add_cookie(cookie::Cookie::new("browserid_session", session))
                 .json(&json!({
                     "csrf": csrf, "email": email,
-                    "device_pubkey": KeyPair::generate().public_key().to_base64(),
-                    "config_pubkey": KeyPair::generate().public_key().to_base64(),
+                    "device_pubkey": KeyPair::generate().public_key().to_typed(),
+                    "config_pubkey": KeyPair::generate().public_key().to_typed(),
                 }))
                 .await
         }

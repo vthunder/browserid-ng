@@ -43,8 +43,8 @@ async fn device_issue(ctx: &TestContext, session: &str, email: &str) -> (u16, Va
         .json(&json!({
             "csrf": csrf,
             "email": email,
-            "device_pubkey": KeyPair::generate().public_key().to_base64(),
-            "config_pubkey": KeyPair::generate().public_key().to_base64(),
+            "device_pubkey": KeyPair::generate().public_key().to_typed(),
+            "config_pubkey": KeyPair::generate().public_key().to_typed(),
         }))
         .await;
     (response.status_code().as_u16(), response.json())

@@ -182,8 +182,8 @@ fn is_2xx(r: &TestResponse) -> bool {
 #[tokio::test]
 async fn anon_is_refused_on_every_cookie_session_route() {
     let r = rig();
-    let pub1 = KeyPair::generate().public_key().to_base64();
-    let pub2 = KeyPair::generate().public_key().to_base64();
+    let pub1 = KeyPair::generate().public_key().to_typed();
+    let pub2 = KeyPair::generate().public_key().to_typed();
     let roster_path = format!("/wsapi/tenant/roster?domain={TENANT}&csrf=");
     // (method, path, body, expected statuses)
     let rows: Vec<(&str, &str, Option<Value>, &[u16])> = vec![
@@ -265,7 +265,7 @@ async fn anon_is_refused_on_every_api_v1_session_route() {
     let lk = KeyPair::generate();
     let origin = browserid_registrar::consent::public_origin(DOMAIN);
     let login_body = json!({"account": "acct_x", "method": "login_page", "token": "t",
-        "login_key": {"pubkey": lk.public_key().to_base64(), "label": "x",
+        "login_key": {"pubkey": lk.public_key().to_typed(), "label": "x",
             "proof": browserid_registrar::session::build_proof_now("POST", &format!("{origin}/api/v1/login"), None, &lk)}});
     let mut failures = Vec::new();
     for (method, path) in session_routes {
@@ -332,8 +332,8 @@ async fn api_v1_session_needs_the_login_key_proof() {
 async fn cookie_mutations_require_the_session_csrf_token() {
     let r = rig();
     let cookie = create_user(&r.server, &r.sender, ALICE, PASSWORD).await;
-    let pub1 = KeyPair::generate().public_key().to_base64();
-    let pub2 = KeyPair::generate().public_key().to_base64();
+    let pub1 = KeyPair::generate().public_key().to_typed();
+    let pub2 = KeyPair::generate().public_key().to_typed();
     let rows: Vec<(&str, Value)> = vec![
         ("/wsapi/update_password", json!({"oldpass": PASSWORD, "newpass": "another long one", "csrf": "wrong"})),
         ("/wsapi/stage_email", json!({"email": "alice2@example.com", "csrf": "wrong"})),
@@ -444,8 +444,8 @@ async fn other_account_cannot_issue_or_remove_a_foreign_identity() {
         Some(&bob),
         Some(json!({
             "email": ALICE,
-            "device_pubkey": KeyPair::generate().public_key().to_base64(),
-            "config_pubkey": KeyPair::generate().public_key().to_base64(),
+            "device_pubkey": KeyPair::generate().public_key().to_typed(),
+            "config_pubkey": KeyPair::generate().public_key().to_typed(),
             "csrf": csrf,
         })),
     )
@@ -520,8 +520,8 @@ async fn device_issue_checks_return_origin_at_the_endpoint() {
     let body = |ro: Option<&str>| {
         let mut b = json!({
             "email": ALICE,
-            "device_pubkey": KeyPair::generate().public_key().to_base64(),
-            "config_pubkey": KeyPair::generate().public_key().to_base64(),
+            "device_pubkey": KeyPair::generate().public_key().to_typed(),
+            "config_pubkey": KeyPair::generate().public_key().to_typed(),
             "csrf": csrf,
         });
         if let Some(ro) = ro {
@@ -629,7 +629,7 @@ async fn respond_refuses_a_config_cert_not_recorded_on_the_account() {
         None,
     )
     .unwrap();
-    assert!(r.store.get_device_cert_by_pubkey(&config_kp.public_key().to_base64()).unwrap().is_none());
+    assert!(r.store.get_device_cert_by_pubkey(&config_kp.public_key().to_typed()).unwrap().is_none());
     let warrant = signed_warrant(&config_kp, StatusRef { uri, idx });
     let resp = api_post(
         &r.server,
@@ -714,7 +714,7 @@ async fn api_v1_login_guessing_is_throttled() {
         let jti = format!("guess-{i}");
         let body = json!({
             "account": sess.account, "method": "login_page", "token": format!("not-the-token-{i}"),
-            "login_key": { "pubkey": key.public_key().to_base64(), "label": "x",
+            "login_key": { "pubkey": key.public_key().to_typed(), "label": "x",
                 "proof": browserid_registrar::session::build_proof("POST", &htu, None, &key, now, &jti) },
         })
         .to_string()
@@ -1065,7 +1065,7 @@ async fn foreign_login_key_is_refused_like_a_bad_token() {
     let key = KeyPair::generate();
     let now = Utc::now().timestamp();
     let body = json!({ "account": account, "method": "login_page", "token": "not-a-token",
-        "login_key": { "pubkey": key.public_key().to_base64(), "label": "x",
+        "login_key": { "pubkey": key.public_key().to_typed(), "label": "x",
             "proof": browserid_registrar::session::build_proof("POST", &htu, None, &key, now, "j-bad") } })
         .to_string().into_bytes();
     let header = browserid_registrar::session::build_proof("POST", &htu, Some(&body), &key, now, "j-bad");

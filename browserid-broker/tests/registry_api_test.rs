@@ -196,8 +196,8 @@ async fn device_issue_on(
     let mut body = json!({
         "csrf": csrf,
         "email": email,
-        "device_pubkey": device_kp.public_key().to_base64(),
-        "config_pubkey": config_kp.public_key().to_base64(),
+        "device_pubkey": device_kp.public_key().to_typed(),
+        "config_pubkey": config_kp.public_key().to_typed(),
     });
     if let Some(h) = holder { body["holder"] = json!(h); }
     l.client
@@ -583,7 +583,7 @@ async fn post_proven(l: &Live, path: &str, bytes: Vec<u8>, header: String, beare
 /// a label, and its possession proof sharing `jti`.
 fn login_key_arg(htu: &str, login_kp: &KeyPair, now: i64, jti: &str) -> Value {
     json!({
-        "pubkey": login_kp.public_key().to_base64(),
+        "pubkey": login_kp.public_key().to_typed(),
         "label": "test wallet",
         "proof": browserid_registrar::session::build_proof("POST", htu, None, login_kp, now, jti),
     })
@@ -1205,7 +1205,7 @@ async fn a_login_key_reissues_broker_vouched_certs_and_the_ceremony_logs_in() {
     let ckp = KeyPair::generate();
     let r = post("/device/issue", json!({
         "csrf": ctx["csrf_token"], "email": email,
-        "device_pubkey": dkp.public_key().to_base64(), "config_pubkey": ckp.public_key().to_base64(),
+        "device_pubkey": dkp.public_key().to_typed(), "config_pubkey": ckp.public_key().to_typed(),
         "want_login": true,
     })).header("cookie", format!("browserid_session={session}")).send().await.unwrap();
     assert_eq!(r.status(), 200);
@@ -1225,7 +1225,7 @@ async fn a_login_key_reissues_broker_vouched_certs_and_the_ceremony_logs_in() {
     // (2) The registry-session form: the wallet re-issues on its login key.
     let dkp2 = KeyPair::generate();
     let ckp2 = KeyPair::generate();
-    let body = json!({ "email": email, "device_pubkey": dkp2.public_key().to_base64(), "config_pubkey": ckp2.public_key().to_base64() });
+    let body = json!({ "email": email, "device_pubkey": dkp2.public_key().to_typed(), "config_pubkey": ckp2.public_key().to_typed() });
     let (status, issued2, _) = session_call(&l, &wallet_kp, &token, "POST", "/device/issue", Some(body.clone())).await;
     assert_eq!(status, 200, "{issued2}");
     assert!(issued2["device_cert"].is_string() && issued2["config_cert"].is_string());
@@ -1259,7 +1259,7 @@ async fn a_login_key_reissues_broker_vouched_certs_and_the_ceremony_logs_in() {
     let bytes = json!({}).to_string().into_bytes();
     let proof = browserid_registrar::session::build_proof_now("PUT", &htu, Some(&bytes), &wallet_kp);
     l.client.put(&htu).header("authorization", format!("Bearer {token}")).header("proof", proof).header("content-type", "application/json").body(bytes).send().await.unwrap();
-    let body = json!({ "email": "bridged@gmail.com", "device_pubkey": KeyPair::generate().public_key().to_base64(), "config_pubkey": KeyPair::generate().public_key().to_base64() });
+    let body = json!({ "email": "bridged@gmail.com", "device_pubkey": KeyPair::generate().public_key().to_typed(), "config_pubkey": KeyPair::generate().public_key().to_typed() });
     let (status, refused, _) = session_call(&l, &wallet_kp, &token, "POST", "/device/issue", Some(body)).await;
     assert_eq!(status, 403, "{refused}");
     assert!(refused["reason"].as_str().unwrap_or("").contains("bridge"), "{refused}");

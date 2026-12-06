@@ -205,6 +205,15 @@ pub trait Signer {
     fn sign(&self, message: &[u8]) -> Vec<u8>;
 }
 
+impl<T: Signer + ?Sized> Signer for &T {
+    fn public_key(&self) -> PublicKey {
+        (**self).public_key()
+    }
+    fn sign(&self, message: &[u8]) -> Vec<u8> {
+        (**self).sign(message)
+    }
+}
+
 /// An ML-DSA-44 keypair held in memory, stored as its 32-byte seed.
 pub struct KeyPair {
     seed: [u8; 32],

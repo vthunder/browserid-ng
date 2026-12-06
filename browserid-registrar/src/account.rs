@@ -92,7 +92,7 @@ async fn carried_certs(
         };
         // Possession, locally, before anything fetches: the proof under the
         // key the cert names, its claims, and its jti spent for that key.
-        let pubkey = claims.public_key.to_base64();
+        let pubkey = claims.public_key.to_typed();
         let kid = kid_of(&pubkey).ok_or_else(|| invalid_cert("cert_malformed", format!("{which}: bad key")))?;
         let p = Proof::parse(&cp.proof)?;
         if p.jti != hp.jti {
@@ -255,7 +255,7 @@ fn brought_key(
     bh: &str,
     arg: &LoginKeyArg,
 ) -> Result<BroughtKey, ApiError> {
-    let key = browserid_core::PublicKey::from_base64(&arg.pubkey)
+    let key = browserid_core::PublicKey::parse(&arg.pubkey)
         .map_err(|e| ApiError::InvalidRequest(format!("login_key: bad pubkey: {e}")))?;
     let kid = key.kid();
     let pp = Proof::parse(&arg.proof)?;
