@@ -38,7 +38,7 @@
  *                    (the asking origin's grants only; others get [])
  *
  * `cert` is the presentation (the write's `Auth-Cert` value); `pubkey` is the
- * access key in SBO `ed25519:<hex>` form (the write's `Public-Key`).
+ * access key in SBO `<algorithm>:<hex>` form (the write's `Public-Key`).
  *
  * All enforcement and signing lives in /common/js/wallet-signer.js (the one
  * signer shared with the dialog's `signature` request kind); this file is

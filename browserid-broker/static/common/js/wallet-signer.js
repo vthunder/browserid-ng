@@ -16,7 +16,7 @@
 (function () {
   "use strict";
 
-  // --- JWS toolkit (Ed25519 via the non-extractable keystore key) ---------
+  // --- JWS toolkit (the non-extractable keystore key) ---------------------
   var enc = new TextEncoder();
   function b64urlJson(o) {
     var bytes = enc.encode(JSON.stringify(o));
@@ -24,7 +24,7 @@
     for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
     return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   }
-  var JWS_HDR = b64urlJson({ alg: "EdDSA", typ: "JWT" });
+  var JWS_HDR = b64urlJson({ alg: window.Keystore.JWS_ALG, typ: "JWT" });
   function nowS() { return Math.floor(Date.now() / 1000); }
   function rndHex() {
     var a = new Uint8Array(16);
@@ -219,7 +219,7 @@
         typ: "browserid-access-request-v1",
         iat: nowS(), exp: nowS() + 600, jti: rndHex(),
         domain: domain, identity: email, holder: deviceClaims.holder,
-        "access-key": { algorithm: "Ed25519", publicKey: access.publicKeyX }
+        "access-key": access.publicKeyX
       }).then(function (accessRequest) {
         return fetch(mintUrl, {
           method: "POST",
@@ -289,7 +289,7 @@
     }).then(function (res) {
       var identity = {
         email: email,
-        pubkeyHex: window.SboSign.pubkeyHexFromJwkX(res.accessKey.publicKeyX),
+        pubkeyHex: window.SboSign.chainKey(res.accessKey.publicKeyX),
         cert: res.presentation
       };
       return loadSbo().then(function (sbo) {

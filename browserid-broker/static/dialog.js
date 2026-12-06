@@ -230,13 +230,13 @@
     return data;
   }
 
-  // --- JWS toolkit (Ed25519 via WebCrypto, non-extractable keys) -----------
+  // --- JWS toolkit (keystore keys: RSA-PSS, non-extractable) ---------------
 
   const enc = new TextEncoder();
   const b64urlJson = (o) =>
     btoa(String.fromCharCode(...enc.encode(JSON.stringify(o))))
       .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  const JWS_HDR = b64urlJson({ alg: 'EdDSA', typ: 'JWT' });
+  const JWS_HDR = b64urlJson({ alg: Keystore.JWS_ALG, typ: 'JWT' });
   const nowS = () => Math.floor(Date.now() / 1000);
   const rndHex = () => {
     const a = new Uint8Array(16);
@@ -301,7 +301,7 @@
   function certPublicKey(jws) {
     const c = decodeJws(jws);
     const pk = c && c['public-key'];
-    return (pk && (pk.publicKey || pk.x)) || null;
+    return typeof pk === 'string' ? pk : null; // a typed key
   }
 
   // STRICT pairing, for the same-origin handoff: this cert must demonstrably
@@ -732,7 +732,7 @@
       domain: issuer,
       identity: email,
       holder: holder,
-      'access-key': { algorithm: 'Ed25519', publicKey: access.publicKeyX }
+      'access-key': access.publicKeyX
     };
     // Managed identities ONLY (spec §4.2/§4.7): a marked device cert may name
     // the audience so the IdP can scope the cert (per-audience posture).

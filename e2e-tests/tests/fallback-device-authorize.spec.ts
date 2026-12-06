@@ -20,11 +20,11 @@ import { generateKeyPairSync } from 'crypto';
 const PASSWORD = 'e2e-password-1';
 
 function randB64Key(): string {
-  // A REAL Ed25519 public key, raw 32 bytes base64url — the server rejects
-  // byte strings that don't decompress to a curve point.
-  const { publicKey } = generateKeyPairSync('ed25519');
-  const der = publicKey.export({ type: 'spki', format: 'der' }) as Buffer;
-  return der.subarray(der.length - 32).toString('base64url');
+  // A REAL typed public key (protocol v2 §2) — the server rejects anything
+  // that does not parse as one. ML-DSA here only because it is quick to make;
+  // a browser would send an rsa3072-pss-sha256 key.
+  const { publicKey } = generateKeyPairSync('ml-dsa-44' as any);
+  return 'mldsa44:' + (publicKey.export({ format: 'jwk' }) as any).pub;
 }
 
 function pageUrl(baseURL: string, email: string, opts: { returnUrl?: string } = {}): string {

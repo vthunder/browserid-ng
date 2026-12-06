@@ -56,7 +56,9 @@ test.describe('request(kind, args)', () => {
     expect(done.ok()).toBeTruthy();
   });
 
-  test('warrant then signature, one signer, promise results', async ({ page }) => {
+  // Protocol v2 stage 3: needs sbo-wasm built from the sbo v2 branch (typed keys,
+  // wire 0.6). The bundled v0.5 module rejects every v2 key.
+  test.fixme('warrant then signature, one signer, promise results', async ({ page }) => {
     test.setTimeout(120000);
     await page.goto('/');
     await page.addScriptTag({ url: `${BROKER}/include.js` });

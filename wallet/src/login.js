@@ -55,7 +55,7 @@ async function mintAccess(audience) {
     typ: 'browserid-access-request-v1',
     iat: nowS(), exp: nowS() + 600, jti: randHex(16),
     domain: s.domain, identity: s.identity, holder: s.holder,
-    'access-key': { algorithm: 'Ed25519', publicKey: access.x },
+    'access-key': access.x,
   };
   // Managed identities mint per-audience access certs (spec §4.2/§4.7) —
   // name the audience ONLY when the device cert is marked managed.

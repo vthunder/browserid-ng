@@ -310,15 +310,15 @@ async function signature({ origin, args, caller, approve }) {
   const access = await mintAccess(audience);
   const assertion = await jws(access.privJwk, { exp: nowS() + 300, aud: audience, req_origin: origin });
   const presentation = `${access.cert}~${assertion}~${rec.jws}~${s.configCert}`;
-  const accessX = access.privJwk.x;
+  const accessX = access.x;
   const identity = {
     email: s.identity,
-    pubkeyHex: sboMods.SboSign.pubkeyHexFromJwkX(accessX),
+    pubkeyHex: sboMods.SboSign.chainKey(accessX),
     cert: presentation,
   };
   const { webcrypto } = require('node:crypto');
   const out = await sboMods.SboSign.signEnvelope(
-    sboMods.sbo, envelope, identity, { d: access.privJwk.d, x: accessX }, webcrypto.subtle
+    sboMods.sbo, envelope, identity, await require('./crypto').importPriv(access.privJwk), webcrypto.subtle
   );
   return { signature: out.signature, presentation: out.cert, pubkey: out.pubkey, email: s.identity };
 }

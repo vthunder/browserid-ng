@@ -30,7 +30,8 @@ test.describe('Dialog Loading', () => {
 
     expect(response.ok()).toBeTruthy();
     const body = await response.json();
-    expect(body).toHaveProperty('public-key');
+    expect(body.keys[0]).toMatch(/^mldsa44:/);
+    expect(body).not.toHaveProperty('public-key');
     expect(body).toHaveProperty('authentication');
     expect(body).toHaveProperty('provisioning');
   });

@@ -120,11 +120,11 @@ test.describe('device-auth resume handback: concurrent dialog windows', () => {
   // here — the dialog only decodes the claims to pair the handback, and the
   // flow dies on the next real step either way, which is what we assert.
   const certFor = (pubX: string) =>
-    b64url({ alg: 'EdDSA', typ: 'JWT' }) + '.' +
+    b64url({ alg: 'PS256', typ: 'JWT' }) + '.' +
     b64url({
       typ: 'browserid-device-cert', iss: 'idp.example', iat: 0, exp: 9999999999,
       purpose: 'device', holder: 'h', identities: ['a@idp.example'],
-      'public-key': { algorithm: 'Ed25519', publicKey: pubX }
+      'public-key': pubX
     }) + '.sig';
 
   /**
@@ -191,7 +191,7 @@ test.describe('device-auth resume handback: concurrent dialog windows', () => {
     // but then the handoff has no way to tell whose it is. Accepting it would
     // resolve BOTH windows on the same certs, and each would persist a pair
     // whose cert does not match its own key: a login broken until expiry.
-    const noKey = b64url({ alg: 'EdDSA', typ: 'JWT' }) + '.' +
+    const noKey = b64url({ alg: 'PS256', typ: 'JWT' }) + '.' +
       b64url({ typ: 'browserid-device-cert', iss: 'idp.example', exp: 9999999999 }) + '.sig';
     const resumed = await context.newPage();
     await resumed.goto(RESUME + '#device_cert=' + noKey + '&config_cert=' + noKey);
@@ -298,11 +298,11 @@ test.describe('device-auth resume handback: holder repair', () => {
     Buffer.from(JSON.stringify(o)).toString('base64')
       .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const certFor = (pubX: string) =>
-    b64url({ alg: 'EdDSA', typ: 'JWT' }) + '.' +
+    b64url({ alg: 'PS256', typ: 'JWT' }) + '.' +
     b64url({
       typ: 'browserid-device-cert', iss: 'idp.example', iat: 0, exp: 9999999999,
       purpose: 'device', holder: 'brcold.0011223344', identities: ['a@idp.example'],
-      'public-key': { algorithm: 'Ed25519', publicKey: pubX }
+      'public-key': pubX
     }) + '.sig';
   const STUB_IDP = 'http://127.0.0.1:3000/e2e-stub-idp.html';
 

@@ -61,7 +61,7 @@ async function presentationFor(pair, audience) {
     typ: 'browserid-access-request-v1',
     iat: nowS(), exp: nowS() + 600, jti: randHex(16),
     domain: pair.domain, identity: pair.identity, holder: pair.holder,
-    'access-key': { algorithm: 'Ed25519', publicKey: access.x },
+    'access-key': access.x,
   });
   const res = await fetch(pair.mintUrl || `${broker.BROKER}/access/mint`, {
     method: 'POST',

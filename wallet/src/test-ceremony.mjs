@@ -11,25 +11,28 @@ const { generateKey, jws, proof, kidOf, decodeJws, sha256b64u } = require('./cry
 const b64ud = (s) => Buffer.from(s, 'base64url');
 
 async function importPub(x) {
-  return webcrypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'Ed25519', x }, { name: 'Ed25519' }, false, ['verify']);
+  const [alg, n] = x.split(':');
+  assert.equal(alg, 'rsa3072-pss-sha256');
+  assert.equal(b64ud(n).length, 384);
+  return webcrypto.subtle.importKey('jwk', { kty: 'RSA', n, e: 'AQAB' }, { name: 'RSA-PSS', hash: 'SHA-256' }, false, ['verify']);
 }
 
 async function verifyJws(token, x) {
   const [h, p, sig] = token.split('.');
   return webcrypto.subtle.verify(
-    { name: 'Ed25519' },
+    { name: 'RSA-PSS', saltLength: 32 },
     await importPub(x),
     b64ud(sig),
     new TextEncoder().encode(`${h}.${p}`)
   );
 }
 
-// Protocol JWS: fixed {alg:EdDSA, typ:JWT} header, verifiable signature.
+// Protocol JWS: fixed {alg:PS256, typ:JWT} header, verifiable signature.
 {
   const kp = await generateKey();
   const token = await jws(kp.privJwk, { hello: 'world', exp: 123 });
   const header = JSON.parse(b64ud(token.split('.')[0]).toString());
-  assert.deepEqual(header, { alg: 'EdDSA', typ: 'JWT' });
+  assert.deepEqual(header, { alg: 'PS256', typ: 'JWT' });
   assert.equal(decodeJws(token).hello, 'world');
   assert.equal(await verifyJws(token, kp.x), true);
   const other = await generateKey();
@@ -43,7 +46,7 @@ async function verifyJws(token, x) {
   const kp = await generateKey();
   const p = await proof(kp.privJwk, 'POST', 'https://registry.example/api/v1/login', { body: '{"a":1}', x: kp.x });
   const header = JSON.parse(b64ud(p.split('.')[0]).toString());
-  assert.deepEqual(header, { alg: 'EdDSA', typ: 'browserid-registry-proof-v1', kid: kidOf(kp.x) });
+  assert.deepEqual(header, { alg: 'PS256', typ: 'browserid-registry-proof-v1', kid: kidOf(kp.x) });
   const claims = decodeJws(p);
   assert.equal(claims.htm, 'POST');
   assert.equal(claims.htu, 'https://registry.example/api/v1/login');

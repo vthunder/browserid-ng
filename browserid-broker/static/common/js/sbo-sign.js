@@ -5,7 +5,7 @@
 /**
  * Typed signing extension — SBO envelopes (browserid-ng Phase 7.4).
  *
- * The agent already holds a cert-bound Ed25519 key for an email identity. This
+ * The agent already holds a cert-bound key for an email identity. This
  * module lets it sign a *typed, parsed-and-bound* SBO envelope with that key —
  * a second domain-separated capability alongside assertions. It NEVER signs
  * opaque caller bytes:
@@ -59,11 +59,12 @@
     return bytes;
   }
 
-  // The SBO `Public-Key` header form from a JWK `x` (base64url, 32 bytes).
-  function pubkeyHexFromJwkX(x) {
-    var bytes = base64urlToBytes(x);
-    if (bytes.length !== 32) throw new Error("Ed25519 public key must be 32 bytes");
-    return "ed25519:" + bytesToHex(bytes);
+  // The SBO `Public-Key` form of a typed key: `<algorithm>:<hex>` of the same
+  // bytes that `<algorithm>:<base64url>` carries.
+  function chainKey(typedKey) {
+    var i = String(typedKey).indexOf(":");
+    if (i <= 0) throw new Error("not a typed key");
+    return typedKey.slice(0, i) + ":" + bytesToHex(base64urlToBytes(typedKey.slice(i + 1)));
   }
 
   /**
@@ -100,8 +101,8 @@
    * @param {object} sbo        loaded sbo-wasm module (signingBytes/...)
    * @param {object} spec       caller-built EnvelopeSpec
    * @param {object} identity   { email, pubkeyHex, cert }
-   * @param {CryptoKey|object} priv  a non-extractable Ed25519 private CryptoKey
-   *                            handle (e2fi, preferred) OR a legacy { d, x } JWK
+   * @param {CryptoKey|object} priv  a non-extractable private CryptoKey handle
+   *                            from the keystore (e2fi)
    * @param {Crypto} [subtle]   crypto.subtle (defaults to global)
    * @returns {Promise<{signature:string, cert:string, pubkey:string, bound:object}>}
    */
@@ -112,22 +113,12 @@
     var bound = bindEnvelopeToIdentity(spec, identity);
     var signingBytes = sbo.signingBytes(bound); // Uint8Array of canonical content
 
-    // Preferred path: a non-extractable CryptoKey handle from the keystore —
-    // the raw private bytes never enter JS. Legacy path: import a JWK (also
-    // non-extractable, but the bytes were in the caller's hands).
-    var key;
-    if (priv && priv.type === "private" && priv.algorithm) {
-      key = priv;
-    } else {
-      key = await subtle.importKey(
-        "jwk",
-        { kty: "OKP", crv: "Ed25519", d: priv.d, x: priv.x },
-        { name: "Ed25519" },
-        false, // non-extractable: imported only to sign, never re-exported
-        ["sign"]
-      );
+    // A non-extractable CryptoKey handle from the keystore: the raw private
+    // bytes never enter JS.
+    if (!(priv && priv.type === "private" && priv.algorithm)) {
+      throw new Error("signing key must be a keystore CryptoKey");
     }
-    var sig = await subtle.sign({ name: "Ed25519" }, key, signingBytes);
+    var sig = await subtle.sign({ name: "RSA-PSS", saltLength: 32 }, priv, signingBytes);
 
     return {
       signature: bytesToHex(new Uint8Array(sig)),
@@ -140,7 +131,7 @@
   return {
     bytesToHex: bytesToHex,
     base64urlToBytes: base64urlToBytes,
-    pubkeyHexFromJwkX: pubkeyHexFromJwkX,
+    chainKey: chainKey,
     bindEnvelopeToIdentity: bindEnvelopeToIdentity,
     signEnvelope: signEnvelope
   };

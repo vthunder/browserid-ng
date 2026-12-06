@@ -180,7 +180,7 @@ async function localConfig(delegatorEmail, grantorEmail) {
 /// registrar-allocated) makes the single grant revocable.
 async function signWarrant(config, grantor, grantee, audience, scopes, status, holder) {
   const now = Math.floor(Date.now() / 1000);
-  const header = b64urlJson({ alg: 'EdDSA', typ: 'JWT' });
+  const header = b64urlJson({ alg: window.Keystore.JWS_ALG, typ: 'JWT' });
   const claims = {
     typ: 'browserid-warrant-v1',
     iat: now,
@@ -203,7 +203,7 @@ async function signWarrant(config, grantor, grantee, audience, scopes, status, h
 async function signWarrantV2(config, grantor, grantee, audience, scopes, status, binding) {
   if (!status) throw new Error('v2 records require an allocated status ref');
   const now = Math.floor(Date.now() / 1000);
-  const header = b64urlJson({ alg: 'EdDSA', typ: 'JWT' });
+  const header = b64urlJson({ alg: window.Keystore.JWS_ALG, typ: 'JWT' });
   const claims = {
     typ: 'browserid-warrant-v2',
     iat: now,

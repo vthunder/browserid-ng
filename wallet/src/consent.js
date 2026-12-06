@@ -36,7 +36,10 @@ function installHandlers() {
     if (typeof header !== 'string' || !claims || typeof claims !== 'object') throw new Error('bad sign request');
     // Only warrants / admission records: never a general-purpose signer.
     if (!/^browserid-warrant-v[12]$/.test(claims.typ || '')) throw new Error('consent bridge signs warrants only');
-    return signJws(store.state().configKey, header, claims);
+    // The page proposes the header; its `alg` is always this key's own.
+    const h = JSON.parse(Buffer.from(header, 'base64url').toString());
+    h.alg = require('./crypto').JWS_ALG;
+    return signJws(store.state().configKey, Buffer.from(JSON.stringify(h)).toString('base64url'), claims);
   });
   ipcMain.handle('wallet:consent-registry', async (event, method, p, body) => {
     senderWindow(event);

@@ -69,11 +69,12 @@
   async function sha256(bytes) {
     return b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
   }
-  async function kidOfX(x) { return sha256(b64urlToBytes(x)); }
+  // The registry names a key by the SHA-256 of its typed key string.
+  async function kidOfX(x) { return sha256(new TextEncoder().encode(x)); }
   async function kidOfCert(cert) {
     var c = decode(cert) || {};
     var pk = c["public-key"];
-    var x = pk && (pk.publicKey || pk.x || pk);
+    var x = pk;
     if (typeof x !== "string") throw new Error("cert carries no readable public key");
     return kidOfX(x);
   }
@@ -86,7 +87,7 @@
   }
   // A §4.4 proof by `key` ({privateKey, kid}); `body` (string) → bh.
   async function proofBy(key, method, path, body, jti) {
-    var header = b64urlJson({ alg: "EdDSA", typ: PROOF_TYP, kid: key.kid });
+    var header = b64urlJson({ alg: window.Keystore.JWS_ALG, typ: PROOF_TYP, kid: key.kid });
     var claims = { htm: method, htu: window.location.origin + path, iat: nowS(), jti: jti || rndHex() };
     if (body !== undefined && body !== null) claims.bh = await sha256(new TextEncoder().encode(body));
     return signWith(key.privateKey, header, claims);

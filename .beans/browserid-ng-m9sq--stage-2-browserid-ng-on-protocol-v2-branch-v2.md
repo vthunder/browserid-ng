@@ -17,11 +17,20 @@ Build plan stage 2. All work on branch v2; main keeps releasing v1. The workspac
 - [ ] browserid-dnssec: denials from a real chain (covering NSEC / NSEC3) are not recognized; unreachable until a real chain meets the bar
 - [x] browserid-verifier, browserid-rp, browserid-registrar, browserid-agent
 - [ ] browserid-broker: issuer keys with overlap, support document, tenant keys, /domains, session cookie and holder ids
-- [ ] Browser keystore and dialog (RSA via WebCrypto)
-- [ ] Wallet and SDKs (js, agent, gate, mcp-auth, python-mcp-auth, adapters)
+- [x] Browser keystore and dialog (RSA via WebCrypto)
+- [x] Wallet and SDKs (js, agent, gate, mcp-auth, python-mcp-auth, adapters)
 - [ ] Dockerfiles, fuzz seeds, e2e
 - [ ] Merge the spec patch into the protocol spec
 
 ## Progress 2026-12-06
 
 Whole workspace compiles and all 743 Rust tests pass on v2 (with the offline-DNS test switch, as CI runs them; without an attester configured a domain with no record now reads as a hard reject, not as insecure). Broker so far: serves `keys`, tenant record text and per-tenant keys via `?domain=` on the idp host, registry proofs follow the key's algorithm, provisioning key is a typed string. Broker still owed: key overlap/rotation and key statements, `contact`, /domains page copy, ids derived from the signing key, FedCM per-request keys.
+
+## Progress 2026-12-07
+
+- Broker: key overlap (`BROKER_PUBLISHED_KEYS`), key statement, `BROKER_CONTACT`; a v1 key file or bare `BROKER_KEY_SECRET` is refused.
+- SDKs: `@browserid-ng/agent` on ML-DSA-44 via node:crypto (engines `>=24.7`, floor not yet confirmed against Node release notes). gate, mcp-auth, verify, adapters pass. Python package has no crypto.
+- Browser: keystore makes RSA-PSS 3072 non-extractable keys; IndexedDB v4 empties v1 stores. Desktop wallet on RSA-PSS (Electron has no ML-DSA).
+- Fixed: pairing fingerprint was constant for typed keys (now first 3 bytes of the key hash, shared vector with the SDK).
+- e2e: 129 pass against a v2 broker. Two specs are `test.fixme` until sbo-wasm is rebuilt from sbo v2 (stage 3): request-kinds "warrant then signature", sbo-signing-grants. `sbo-sign.test.mjs` likewise.
+- Not done here: tenant key rotation (hosted holders derive from the tenant key secret), `/domains` copy, scripts/e2e/*.mjs smoke scripts, wallet/e2e.mjs run, real-browser run outside Playwright Chromium.

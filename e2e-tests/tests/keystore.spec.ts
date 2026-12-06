@@ -32,17 +32,22 @@ test('non-extractable key: generate / store / sign / verify round-trip', async (
     //    proving the same crypto the warrant/assertion signing relies on works.
     const msg = 'header.payload';
     const sigB64 = await ks.sign(kp.privateKey, msg);
+    const [alg, n] = kp.publicKeyX.split(':');
     const pub = await crypto.subtle.importKey('jwk',
-      { kty: 'OKP', crv: 'Ed25519', x: kp.publicKeyX }, { name: 'Ed25519' }, false, ['verify']);
+      { kty: 'RSA', n, e: 'AQAB' }, { name: 'RSA-PSS', hash: 'SHA-256' }, false, ['verify']);
     const sig = Uint8Array.from(atob(sigB64.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-    const verified = await crypto.subtle.verify({ name: 'Ed25519' }, pub, sig, new TextEncoder().encode(msg));
+    const verified = await crypto.subtle.verify({ name: 'RSA-PSS', saltLength: 32 }, pub, sig, new TextEncoder().encode(msg));
 
-    return { extractable, gotHandle, verified };
+    return { extractable, gotHandle, verified, alg, sigLen: sig.length, jwsAlg: ks.JWS_ALG };
   });
 
   expect(r.extractable, 'private key must be non-extractable').toBe(false);
   expect(r.gotHandle, 'stored handle round-trips by email').toBe(true);
   expect(r.verified, 'signature from the non-extractable handle verifies').toBe(true);
+  // Protocol v2 §2: the browser's algorithm, and its fixed signature size.
+  expect(r.alg).toBe('rsa3072-pss-sha256');
+  expect(r.jwsAlg).toBe('PS256');
+  expect(r.sigLen).toBe(384);
 });
 
 test.skip('migration: legacy localStorage keys import as non-extractable, then the blob is wiped', async ({ page }) => {
@@ -85,7 +90,7 @@ test('SBO: signEnvelope signs with a non-extractable keystore handle', async ({ 
     // Mock sbo: signingBytes is deterministic so we can verify the signature.
     const canonical = new TextEncoder().encode('canonical-envelope-bytes');
     const sbo = { signingBytes: () => canonical };
-    const identity = { email, pubkeyHex: SboSign.pubkeyHexFromJwkX(kp.publicKeyX), cert: 'aa.bb.cc' };
+    const identity = { email, pubkeyHex: SboSign.chainKey(kp.publicKeyX), cert: 'aa.bb.cc' };
     const spec = { owner: email, kind: 'test' };
 
     const res = await SboSign.signEnvelope(sbo, spec, identity, kp.privateKey);
@@ -93,12 +98,14 @@ test('SBO: signEnvelope signs with a non-extractable keystore handle', async ({ 
     // Verify the returned hex signature against the public key.
     const sigBytes = Uint8Array.from(res.signature.match(/../g).map((h: string) => parseInt(h, 16)));
     const pub = await crypto.subtle.importKey('jwk',
-      { kty: 'OKP', crv: 'Ed25519', x: kp.publicKeyX }, { name: 'Ed25519' }, false, ['verify']);
-    const verified = await crypto.subtle.verify({ name: 'Ed25519' }, pub, sigBytes, canonical);
-    return { hasSig: !!res.signature, verified, certPassedThrough: res.cert === 'aa.bb.cc' };
+      { kty: 'RSA', n: kp.publicKeyX.split(':')[1], e: 'AQAB' }, { name: 'RSA-PSS', hash: 'SHA-256' }, false, ['verify']);
+    const verified = await crypto.subtle.verify({ name: 'RSA-PSS', saltLength: 32 }, pub, sigBytes, canonical);
+    return { hasSig: !!res.signature, verified, certPassedThrough: res.cert === 'aa.bb.cc',
+             chainKey: /^rsa3072-pss-sha256:[0-9a-f]{768}$/.test(res.pubkey) };
   });
 
   expect(r.hasSig, 'signEnvelope returned a signature').toBe(true);
   expect(r.verified, 'SBO signature from the handle verifies').toBe(true);
   expect(r.certPassedThrough, 'identity cert passed through').toBe(true);
+  expect(r.chainKey, 'the on-chain key form is <algorithm>:<hex>').toBe(true);
 });
