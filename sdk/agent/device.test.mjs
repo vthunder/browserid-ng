@@ -297,6 +297,10 @@ test("keys and signatures agree with the Rust core (shared vectors)", () => {
   assert.ok(verifyJws(`${h}.${p}.${sig}`, PublicKey.parse(kp.publicKey)));
   const forged = Buffer.from(JSON.stringify({ typ: "JWT", alg: "PS256" })).toString("base64url");
   assert.ok(!verifyJws(`${forged}.${p}.${sig}`, PublicKey.parse(kp.publicKey)));
+  // A browser-made (WebCrypto) RSA-PSS signature verifies; another salt length does not.
+  const rsa = JSON.parse(readFileSync(new URL("../../test-vectors/rsa-pss-webcrypto-v2.json", import.meta.url), "utf8"));
+  assert.ok(verifyJws(rsa.jws, PublicKey.parse(rsa.key)));
+  assert.ok(!verifyJws(rsa.reject.wrong_salt_length, PublicKey.parse(rsa.key)));
   // Malformed and untyped keys do not parse.
   assert.throws(() => PublicKey.parse(kp.publicKey.slice("mldsa44:".length)), /unknown key algorithm/);
   assert.throws(() => PublicKey.parse("ed25519:" + "A".repeat(43)), /unknown key algorithm/);
