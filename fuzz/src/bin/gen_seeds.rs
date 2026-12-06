@@ -81,11 +81,13 @@ fn main() {
     put(&d, "idn", "a@bücher.example\0a@xn--bcher-kva.example\0h\0h".as_bytes());
 
     let d = root.join("dns_txt");
-    let pk = fx::keys().idp.public_key().to_typed();
-    put(&d, "good", format!("v=browserid1; public-key-algorithm=Ed25519; public-key={pk}").as_bytes());
-    put(&d, "host", format!("v=browserid1; public-key-algorithm=Ed25519; public-key={pk}; host=idp.browserid.me").as_bytes());
-    put(&d, "dup", format!("v=browserid1; public-key-algorithm=Ed25519; public-key=AAAA; public-key={pk}").as_bytes());
-    put(&d, "spaces", format!("  v = browserid1 ;public-key-algorithm= Ed25519;public-key = {pk} ; x=y").as_bytes());
+    let pk = fx::keys().idp.public_key().key_hash();
+    let other = "sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    put(&d, "good", format!("v=browserid2; key={pk}").as_bytes());
+    put(&d, "host", format!("v=browserid2; key={pk}; key={other}; host=idp.browserid.me").as_bytes());
+    put(&d, "dup", format!("v=browserid2; key={pk}; key={pk}").as_bytes());
+    put(&d, "spaces", format!("  v = browserid2 ;key = {pk} ; key=blake3:zzz; x=y").as_bytes());
+    put(&d, "v1", b"v=browserid1; public-key-algorithm=Ed25519; public-key=iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w");
 
     let d = root.join("status_list");
     put(&d, "small", list.encode().unwrap().as_bytes());

@@ -1,1 +1,1 @@
-v=browserid1; public-key-algorithm=Ed25519; public-key=iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w; host=idp.browserid.me
+v=browserid2; key=sha256:zu3Zbfircg2rQSRN-pc5f-MTPC2xpkZF6ryi7Ng-4Gw; key=sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA; host=idp.browserid.me
