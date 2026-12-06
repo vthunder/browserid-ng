@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::jws::invalid;
 use crate::time::{check_window, CLOCK_SKEW_SECONDS};
-use crate::{Error, KeyPair, PublicKey, Result};
+use crate::{Error, PublicKey, Result};
+use crate::keys::Signer;
 
 /// Sunset for assertions without `iat` (2027-02-01T00:00:00Z): a verifier
 /// judging an `iat`-less assertion at or after this instant rejects it.
@@ -62,7 +63,7 @@ impl Assertion {
     /// * `audience` - The origin of the relying party (e.g., "https://example.com")
     /// * `validity` - How long the assertion should be valid (typically 2-5 minutes)
     /// * `user_key` - The user's signing key
-    pub fn create(audience: &str, validity: Duration, user_key: &KeyPair) -> Result<Self> {
+    pub fn create(audience: &str, validity: Duration, user_key: &dyn Signer) -> Result<Self> {
         Self::create_with_req_origin(audience, None, validity, user_key)
     }
 
@@ -73,7 +74,7 @@ impl Assertion {
         audience: &str,
         req_origin: Option<&str>,
         validity: Duration,
-        user_key: &KeyPair,
+        user_key: &dyn Signer,
     ) -> Result<Self> {
         let now = Utc::now();
         let exp = now + validity;
@@ -90,7 +91,7 @@ impl Assertion {
         req_origin: Option<&str>,
         iat: i64,
         exp: i64,
-        user_key: &KeyPair,
+        user_key: &dyn Signer,
     ) -> Result<Self> {
         let claims = AssertionClaims {
             iat: Some(iat),
@@ -165,10 +166,11 @@ impl Assertion {
     }
 
     // Internal: encode claims and sign
-    fn encode_and_sign(claims: &AssertionClaims, key: &KeyPair) -> Result<String> {
+    fn encode_and_sign(claims: &AssertionClaims, key: &dyn Signer) -> Result<String> {
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 
-        let header = r#"{"alg":"EdDSA","typ":"JWT"}"#;
+        let alg = key.public_key().algorithm().jws_alg();
+        let header = format!(r#"{{"alg":"{alg}","typ":"JWT"}}"#);
         let header_b64 = URL_SAFE_NO_PAD.encode(header);
 
         let claims_json = serde_json::to_string(claims)?;
@@ -197,8 +199,8 @@ impl Assertion {
     }
 
     // Internal: verify signature. The JOSE header is checked like every other
-    // typed object's (audit 2026-11 W6-2): `alg` MUST be exactly `EdDSA`
-    // — the protocol is Ed25519-only, so `alg: none`, `HS256`, or a missing
+    // typed object's (audit 2026-11 W6-2): `alg` MUST be the algorithm of
+    // the key the certificate names, so `alg: none`, `HS256`, or a missing
     // header field is refused up front rather than relying on the signature
     // check alone.
     fn verify_signature(encoded: &str, public_key: &PublicKey) -> Result<()> {
@@ -214,9 +216,9 @@ impl Assertion {
             .map_err(|e| Error::InvalidAssertion(format!("bad header b64: {e}")))?;
         let header: serde_json::Value = serde_json::from_slice(&header_bytes)
             .map_err(|e| Error::InvalidAssertion(format!("bad header: {e}")))?;
-        if header.get("alg").and_then(|a| a.as_str()) != Some("EdDSA") {
+        if header.get("alg").and_then(|a| a.as_str()) != Some(public_key.algorithm().jws_alg()) {
             return Err(Error::InvalidAssertion(
-                "unexpected JWS alg (only EdDSA is accepted)".into(),
+                "JWS alg does not match the key's algorithm".into(),
             ));
         }
 

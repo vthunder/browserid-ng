@@ -30,8 +30,9 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 
-use crate::jws::{jws_decode, jws_sign, jws_verify};
-use crate::{Error, KeyPair, PublicKey, Result};
+use crate::jws::{jws_decode, jws_sign_issuer, jws_verify_issuer};
+use crate::keys::Signer;
+use crate::{Error, PublicKey, Result};
 
 /// Claim-level `typ` of a status list token
 pub const TYP_STATUS_LIST: &str = "browserid-status-list-v1";
@@ -196,7 +197,7 @@ impl StatusListToken {
         issuer: &str,
         uri: &str,
         list: &StatusList,
-        issuer_key: &KeyPair,
+        issuer_key: &dyn Signer,
     ) -> Result<Self> {
         let claims = StatusListClaims {
             typ: TYP_STATUS_LIST.to_string(),
@@ -206,7 +207,7 @@ impl StatusListToken {
             ttl: STATUS_LIST_TTL_SECONDS,
             status_list: StatusListPayload { bits: 1, lst: list.encode()? },
         };
-        let encoded = jws_sign(&claims, issuer_key)?;
+        let encoded = jws_sign_issuer(&claims, issuer_key)?;
         Ok(Self { encoded, claims, list: list.clone() })
     }
 
@@ -225,7 +226,7 @@ impl StatusListToken {
 
     /// Verify the issuer signature and that the token is for `expected_uri`.
     pub fn verify(&self, issuer_key: &PublicKey, expected_uri: &str) -> Result<()> {
-        jws_verify(&self.encoded, issuer_key, "status list")?;
+        jws_verify_issuer(&self.encoded, issuer_key, "status list")?;
         if self.claims.sub != expected_uri {
             return Err(invalid(format!(
                 "list is for '{}', not '{}'",
@@ -339,7 +340,7 @@ mod tests {
                 ttl,
                 status_list: StatusListPayload { bits: 1, lst: StatusList::from_revoked([], 8).encode().unwrap() },
             };
-            StatusListToken::parse(&jws_sign(&claims, &key).unwrap()).unwrap()
+            StatusListToken::parse(&jws_sign_issuer(&claims, &key).unwrap()).unwrap()
         };
         let at = 1_000_000;
         // Within ttl (+ grace): fresh; past it: stale.

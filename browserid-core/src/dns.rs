@@ -1,105 +1,113 @@
-//! DNS TXT record parsing for BrowserID-NG
+//! DNS TXT record parsing (protocol v2 §3).
 //!
-//! Parses `_browserid.<domain>` TXT records with format:
-//! `v=browserid1; public-key-algorithm=Ed25519; public-key=<base64url>; host=<optional>`
+//! `_browserid.<domain>` TXT: `v=browserid2; key=<key hash>; key=<key hash>; host=<optional>`
+//!
+//! The record holds key hashes. The keys themselves are in the support
+//! document, and count only when their hash is here.
 
 use crate::{Error, PublicKey, Result};
 
-/// Parsed BrowserID DNS TXT record
+/// The most `key` fields a record may carry.
+pub const MAX_RECORD_KEYS: usize = 4;
+
+/// A parsed `v=browserid2` record.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DnsRecord {
-    /// Version (must be "browserid1")
-    pub version: String,
-    /// Algorithm for the public key (e.g., "Ed25519")
-    pub algorithm: String,
-    /// The domain's public key
-    pub public_key: PublicKey,
-    /// Optional host for .well-known lookup (defaults to email domain)
+    /// Key hashes with a known scheme (`sha256:<base64url>`), in record order.
+    pub keys: Vec<String>,
+    /// Optional host for the support document (defaults to the domain).
     pub host: Option<String>,
 }
 
 impl DnsRecord {
-    /// Parse a DNS TXT record value
-    ///
-    /// Expected format: `v=browserid1; public-key-algorithm=Ed25519; public-key=<base64>; host=<optional>`
-    ///
-    /// A record that repeats one of the known fields (`v`,
-    /// `public-key-algorithm`, `public-key`, `host`) is ambiguous and
-    /// rejects (audit 2026-11 W2-6; the within-record twin of the
-    /// two-records-at-one-name rejection in `browserid-dnssec`): a zone
-    /// edit that leaves `public-key=A; public-key=B` live must not silently
-    /// resolve to either key. Unknown fields are still ignored.
-    pub fn parse(txt: &str) -> Result<Self> {
-        let mut version = None;
-        let mut algorithm = None;
-        let mut public_key = None;
-        let mut host = None;
+    /// Whether a TXT string claims to be a record of this version. Records
+    /// with another `v` are ignored by the caller, not parsed.
+    pub fn is_v2(txt: &str) -> bool {
+        txt.split(';').any(|p| matches!(p.split_once('='), Some((k, v)) if k.trim() == "v" && v.trim() == "browserid2"))
+    }
 
-        fn set_once(slot: &mut Option<String>, key: &str, value: &str) -> Result<()> {
-            if slot.is_some() {
-                return Err(Error::InvalidDnsRecord(format!("repeated field: {key}")));
-            }
-            *slot = Some(value.to_string());
-            Ok(())
-        }
+    /// Parses a record.
+    ///
+    /// - `v` must be `browserid2` and appear once.
+    /// - One to four `key` fields. A `key` with an unknown hash scheme is
+    ///   ignored; a record left with no usable key is rejected.
+    /// - A repeated `host`, or the same key twice, is rejected: an
+    ///   ambiguous record must not resolve silently.
+    /// - Unknown fields are ignored.
+    pub fn parse(txt: &str) -> Result<Self> {
+        let bad = |m: String| Error::InvalidDnsRecord(m);
+        let mut version: Option<&str> = None;
+        let mut host: Option<&str> = None;
+        let mut key_fields = 0usize;
+        let mut keys: Vec<String> = Vec::new();
 
         for part in txt.split(';') {
             let part = part.trim();
-            if part.is_empty() {
-                continue;
-            }
-
-            if let Some((key, value)) = part.split_once('=') {
-                let key = key.trim();
-                let value = value.trim();
-
-                match key {
-                    "v" => set_once(&mut version, key, value)?,
-                    "public-key-algorithm" => set_once(&mut algorithm, key, value)?,
-                    "public-key" => set_once(&mut public_key, key, value)?,
-                    "host" => set_once(&mut host, key, value)?,
-                    _ => {} // Ignore unknown fields for forward compatibility
+            if part.is_empty() { continue; }
+            let Some((key, value)) = part.split_once('=') else { continue };
+            let (key, value) = (key.trim(), value.trim());
+            match key {
+                "v" => {
+                    if version.replace(value).is_some() { return Err(bad("repeated field: v".into())); }
                 }
+                "host" => {
+                    if host.replace(value).is_some() { return Err(bad("repeated field: host".into())); }
+                }
+                "key" => {
+                    key_fields += 1;
+                    if key_fields > MAX_RECORD_KEYS {
+                        return Err(bad(format!("more than {MAX_RECORD_KEYS} key fields")));
+                    }
+                    if is_sha256_hash(value) {
+                        if keys.iter().any(|k| k == value) { return Err(bad("repeated key".into())); }
+                        keys.push(value.to_string());
+                    }
+                }
+                _ => {}
             }
         }
 
-        // Validate required fields
-        let version = version.ok_or_else(|| {
-            Error::InvalidDnsRecord("missing required field: v".into())
-        })?;
-
-        if version != "browserid1" {
-            return Err(Error::InvalidDnsRecord(format!(
-                "unsupported version: {}", version
-            )));
+        match version {
+            None => return Err(bad("missing required field: v".into())),
+            Some("browserid2") => {}
+            Some(v) => return Err(bad(format!("unsupported version: {v}"))),
         }
+        if keys.is_empty() { return Err(bad("no usable key".into())); }
+        if host == Some("") { return Err(bad("empty host".into())); }
+        Ok(Self { keys, host: host.map(str::to_string) })
+    }
 
-        let algorithm = algorithm.ok_or_else(|| {
-            Error::InvalidDnsRecord("missing required field: public-key-algorithm".into())
-        })?;
+    /// Builds the record text for a set of keys.
+    pub fn format(keys: &[PublicKey], host: Option<&str>) -> String {
+        let mut out = String::from("v=browserid2");
+        for k in keys { out.push_str("; key="); out.push_str(&k.key_hash()); }
+        if let Some(h) = host { out.push_str("; host="); out.push_str(h); }
+        out
+    }
 
-        if algorithm != "Ed25519" {
-            return Err(Error::UnsupportedAlgorithm(algorithm));
-        }
+    /// Whether the record vouches for this key.
+    pub fn contains(&self, key: &PublicKey) -> bool {
+        let hash = key.key_hash();
+        self.keys.iter().any(|k| *k == hash)
+    }
 
-        let public_key_b64 = public_key.ok_or_else(|| {
-            Error::InvalidDnsRecord("missing required field: public-key".into())
-        })?;
-
-        let public_key = PublicKey::from_base64(&public_key_b64)
-            .map_err(|e| Error::InvalidDnsRecord(format!("invalid public key: {}", e)))?;
-
-        Ok(Self {
-            version,
-            algorithm,
-            public_key,
-            host,
-        })
+    /// The keys from a support document that this record vouches for.
+    pub fn select<'a>(&self, candidates: &'a [PublicKey]) -> Vec<&'a PublicKey> {
+        candidates.iter().filter(|k| self.contains(k)).collect()
     }
 
     /// Get the host for .well-known lookup, defaulting to the given domain
     pub fn well_known_host<'a>(&'a self, default_domain: &'a str) -> &'a str {
         self.host.as_deref().unwrap_or(default_domain)
+    }
+}
+
+/// `sha256:` followed by the unpadded base64url of 32 bytes (43 characters).
+fn is_sha256_hash(value: &str) -> bool {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    match value.strip_prefix("sha256:") {
+        Some(b64) => b64.len() == 43 && matches!(URL_SAFE_NO_PAD.decode(b64), Ok(d) if d.len() == 32),
+        None => false,
     }
 }
 

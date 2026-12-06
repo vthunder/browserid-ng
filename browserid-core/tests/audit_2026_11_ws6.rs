@@ -306,7 +306,7 @@ fn d16_status_list_with_future_iat_is_not_fresh() {
         "ttl": 300,
         "status_list": { "bits": 1, "lst": list.encode().unwrap() },
     });
-    let tok = StatusListToken::parse(&raw_jws(r#"{"alg":"EdDSA","typ":"JWT"}"#, &claims, &k)).unwrap();
+    let tok = StatusListToken::parse(&raw_jws(&format!(r#"{{"alg":"ML-DSA-44","kid":"{}","typ":"JWT"}}"#, k.public_key().key_id()), &claims, &k)).unwrap();
     tok.verify(&k.public_key(), STATUS).unwrap();
     assert!(
         !tok.is_fresh_capped(0, 300),
@@ -471,7 +471,7 @@ fn i1_bundle_shape_and_unknown_typ_or_purpose_reject() {
 
     // Warrant with a typ nobody implements.
     let w = raw_jws(
-        r#"{"alg":"EdDSA","typ":"JWT"}"#,
+        r#"{"alg":"ML-DSA-44","typ":"JWT"}"#,
         &json!({"typ":"browserid-warrant-v3","iat":IAT,"exp":IAT+DAY,"grantor":USER,"grantee":USER,
                 "binding":{"kind":"holder","matcher":"*"},"audience":AUD,"status":{"uri":STATUS,"idx":1}}),
         &f.config,
@@ -480,7 +480,7 @@ fn i1_bundle_shape_and_unknown_typ_or_purpose_reject() {
 
     // Device cert with an unknown purpose.
     let d = raw_jws(
-        r#"{"alg":"EdDSA","typ":"JWT"}"#,
+        r#"{"alg":"ML-DSA-44","typ":"JWT"}"#,
         &json!({"typ":TYP_DEVICE_CERT,"iss":IDP,"iat":IAT,"exp":IAT+DAY,"purpose":"signing","holder":"br.main",
                 "identities":[USER],"public-key":serde_json::to_value(f.config.public_key()).unwrap()}),
         &f.idp,
@@ -494,7 +494,7 @@ fn i1_bundle_shape_and_unknown_typ_or_purpose_reject() {
 
     // Unknown binding kind.
     let w = raw_jws(
-        r#"{"alg":"EdDSA","typ":"JWT"}"#,
+        r#"{"alg":"ML-DSA-44","typ":"JWT"}"#,
         &json!({"typ":TYP_WARRANT_V2,"iat":IAT,"exp":IAT+DAY,"grantor":USER,"grantee":USER,
                 "binding":{"kind":"geo","region":"EU"},"audience":AUD,"status":{"uri":STATUS,"idx":1}}),
         &f.config,
@@ -558,12 +558,17 @@ fn w6_1_grantor_match_uses_spec_domain_comparison() {
 
 #[test]
 fn key_and_signature_lengths_are_pinned() {
-    assert!(PublicKey::from_bytes(&[0u8; 31]).is_err());
-    assert!(PublicKey::from_bytes(&[0u8; 33]).is_err());
+    use browserid_core::Algorithm;
+    assert!(PublicKey::new(Algorithm::MlDsa44, &[0u8; 1311]).is_err());
+    assert!(PublicKey::new(Algorithm::MlDsa44, &[0u8; 1313]).is_err());
+    assert!(PublicKey::new(Algorithm::MlDsa44, &[0u8; 32]).is_err());
+    assert!(PublicKey::new(Algorithm::Rsa3072PssSha256, &[0xffu8; 383]).is_err());
+    assert!(PublicKey::new(Algorithm::Rsa3072PssSha256, &[0xffu8; 385]).is_err());
     let k = key(5);
     let msg = b"m";
     let mut sig = k.sign(msg);
-    assert!(k.public_key().verify(msg, &sig[..63]).is_err());
+    assert_eq!(sig.len(), 2420);
+    assert!(k.public_key().verify(msg, &sig[..2419]).is_err());
     sig.push(0);
     assert!(k.public_key().verify(msg, &sig).is_err());
     assert!(KeyPair::from_seed(&[0u8; 16]).is_err());
@@ -571,7 +576,7 @@ fn key_and_signature_lengths_are_pinned() {
 
 /// Every JWS object re-signed under a tampered header (`alg: none`, `HS256`)
 /// — with a signature that IS valid over the tampered bytes — still rejects
-/// at the typed verifier, so the alg gate is not merely the Ed25519 check.
+/// at the typed verifier, so the alg gate is not merely the signature check.
 #[test]
 fn alg_header_is_pinned_to_eddsa_on_typed_objects() {
     let f = Fx::new();
@@ -589,7 +594,7 @@ fn alg_header_is_pinned_to_eddsa_on_typed_objects() {
     assert!(forged.verify(&f.config.public_key()).is_err());
 }
 
-/// W6-2: a forged header never bypasses the Ed25519 check — the signature
+/// W6-2: a forged header never bypasses the signature check — the signature
 /// must still verify under the access key.
 #[test]
 fn w6_2_assertion_without_a_valid_ed25519_signature_rejects_regardless_of_header() {
@@ -599,11 +604,11 @@ fn w6_2_assertion_without_a_valid_ed25519_signature_rejects_regardless_of_header
     let c = B64.encode(claims.to_string());
     let unsigned = format!("{h}.{c}.");
     assert!(Assertion::parse(&unsigned).and_then(|a| a.verify(&f.access.public_key())).is_err());
-    let wrong_key = raw_jws(r#"{"alg":"EdDSA","typ":"JWT"}"#, &claims, &f.config);
+    let wrong_key = raw_jws(r#"{"alg":"ML-DSA-44","typ":"JWT"}"#, &claims, &f.config);
     assert!(Assertion::parse(&wrong_key).unwrap().verify(&f.access.public_key()).is_err());
 }
 
-/// W6-2 (fixed in bean hgxv): `Assertion::verify` pins `alg == EdDSA` like
+/// W6-2 (fixed in bean hgxv): `Assertion::verify` pins `alg` to the key's algorithm like
 /// every other typed object — an assertion re-signed under a tampered
 /// header, with a signature that IS valid over the tampered bytes under the
 /// right key, still rejects; the honest header verifies.
@@ -611,7 +616,7 @@ fn w6_2_assertion_without_a_valid_ed25519_signature_rejects_regardless_of_header
 fn w6_2_assertion_alg_header_is_pinned_to_eddsa() {
     let f = Fx::new();
     let claims = json!({"aud": AUD, "exp": AT + 300});
-    for header in [r#"{"alg":"none","typ":"JWT"}"#, r#"{"alg":"HS256","typ":"JWT"}"#, r#"{"typ":"JWT"}"#, r#"{"alg":"eddsa"}"#] {
+    for header in [r#"{"alg":"none","typ":"JWT"}"#, r#"{"alg":"HS256","typ":"JWT"}"#, r#"{"typ":"JWT"}"#, r#"{"alg":"ml-dsa-44"}"#, r#"{"alg":"EdDSA","typ":"JWT"}"#, r#"{"alg":"PS256","typ":"JWT"}"#] {
         let forged = Assertion::parse(&raw_jws(header, &claims, &f.access)).unwrap();
         assert!(forged.verify(&f.access.public_key()).is_err(), "header {header} must be refused");
         // And through the bundle verifier, where the header gate is the
@@ -620,7 +625,7 @@ fn w6_2_assertion_alg_header_is_pinned_to_eddsa() {
         p.assertion = forged;
         assert!(f.verify(&p).is_err());
     }
-    let honest = Assertion::parse(&raw_jws(r#"{"alg":"EdDSA","typ":"JWT"}"#, &claims, &f.access)).unwrap();
+    let honest = Assertion::parse(&raw_jws(r#"{"alg":"ML-DSA-44","typ":"JWT"}"#, &claims, &f.access)).unwrap();
     assert!(honest.verify(&f.access.public_key()).is_ok());
     // A header that is not base64 / not JSON rejects at verify, never panics.
     let c = B64.encode(claims.to_string());

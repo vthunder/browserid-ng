@@ -200,7 +200,7 @@ fn run_a(env: &Env, v: &Value) -> Verdict {
 fn run_t(v: &Value) -> Verdict {
     match DnsRecord::parse(v["bundle"].as_str().unwrap()) {
         Ok(r) => Verdict::Accept {
-            email: serde_json::to_string(&r.public_key).unwrap(),
+            email: serde_json::to_string(&r.keys).unwrap(),
             grantee: r.host.clone().unwrap_or_default(),
             holder: String::new(),
             scopes: Value::Null,
@@ -212,12 +212,12 @@ fn run_t(v: &Value) -> Verdict {
 /// `Some(why)` when the verdict disagrees with the vector's expectation.
 fn mismatch(expect: &Value, got: &Verdict) -> Option<String> {
     let want_accept = expect["verdict"] == "accept";
-    if expect.get("public_key").is_some() {
-        // Op T accept: `email` carries the parsed key as JSON, `grantee` the host.
+    if expect.get("keys").is_some() {
+        // Op T accept: `email` carries the parsed key hashes as JSON, `grantee` the host.
         return match got {
             Verdict::Reject(r) => Some(format!("expected accept, got reject: {r}")),
             Verdict::Accept { email, grantee, .. } => {
-                let want_key = serde_json::to_string(&expect["public_key"]).unwrap();
+                let want_key = serde_json::to_string(&expect["keys"]).unwrap();
                 let want_host = expect["host"].as_str().unwrap_or("");
                 if *email != want_key { Some(format!("key {want_key} != {email}")) }
                 else if grantee != want_host { Some(format!("host {want_host:?} != {grantee:?}")) }

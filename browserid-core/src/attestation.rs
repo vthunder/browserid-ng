@@ -22,8 +22,9 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
-use crate::jws::{jws_decode, jws_sign, jws_verify};
-use crate::{Error, KeyPair, PublicKey, Result};
+use crate::jws::{jws_decode, jws_sign_issuer, jws_verify_issuer};
+use crate::keys::Signer;
+use crate::{Error, PublicKey, Result};
 
 /// Claim-level `typ` of a handle attestation
 pub const TYP_HANDLE_ATTESTATION: &str = "browserid-handle-attestation-v1";
@@ -66,7 +67,7 @@ pub struct HandleAttestationClaims {
     pub jti: String,
 }
 
-/// A signed handle attestation (EdDSA JWS, same idiom as certs and status
+/// A signed handle attestation (issuer-signed JWS, same idiom as certs and status
 /// lists).
 #[derive(Debug, Clone)]
 pub struct HandleAttestation {
@@ -82,7 +83,7 @@ impl HandleAttestation {
         audience: &str,
         handle: &str,
         did: &str,
-        issuer_key: &KeyPair,
+        issuer_key: &dyn Signer,
     ) -> Result<Self> {
         let now = Utc::now().timestamp();
         let claims = HandleAttestationClaims {
@@ -95,7 +96,7 @@ impl HandleAttestation {
             exp: now + ATTESTATION_VALIDITY_SECONDS,
             jti: random_jti(),
         };
-        let encoded = jws_sign(&claims, issuer_key)?;
+        let encoded = jws_sign_issuer(&claims, issuer_key)?;
         Ok(Self { encoded, claims })
     }
 
@@ -114,7 +115,7 @@ impl HandleAttestation {
     /// key it trusts (DNSSEC discovery) before calling this — and replay
     /// rejection via `claims().jti`.
     pub fn verify(&self, issuer_key: &PublicKey, expected_audience: &str) -> Result<()> {
-        jws_verify(&self.encoded, issuer_key, "handle attestation")?;
+        jws_verify_issuer(&self.encoded, issuer_key, "handle attestation")?;
         if self.claims.aud != expected_audience {
             return Err(Error::AudienceMismatch {
                 expected: expected_audience.to_string(),
@@ -145,8 +146,9 @@ impl HandleAttestation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::KeyPair;
 
-    fn attest(key: &KeyPair) -> HandleAttestation {
+    fn attest(key: &dyn Signer) -> HandleAttestation {
         HandleAttestation::create(
             "bsky.browserid.test",
             "broker.test",

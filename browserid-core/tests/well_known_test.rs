@@ -75,8 +75,8 @@ mod public_key_retrieval {
         let result = discover("example.domain", &fetcher, &config).unwrap();
 
         // Original test verified keysize and algorithm
-        // Our Ed25519 keys are 32 bytes (256 bits)
-        assert_eq!(result.document.public_key.unwrap().as_bytes().len(), 32);
+        // Issuer keys are ML-DSA-44: 1312 bytes
+        assert_eq!(result.document.public_key.unwrap().raw().len(), 1312);
     }
 
     /// Test: Retrieving a public key should follow authority delegation
@@ -104,7 +104,7 @@ mod public_key_retrieval {
 
         // Should have followed delegation to get the key from example.domain
         assert_eq!(result.domain, "example.domain");
-        assert_eq!(result.document.public_key.unwrap().as_bytes().len(), 32);
+        assert_eq!(result.document.public_key.unwrap().raw().len(), 1312);
     }
 }
 
@@ -253,10 +253,7 @@ mod malformed_authority {
             "authority": ["arrays.are.not", "cool.in.this.document"],
             "provisioning": "/provision.html",
             "authentication": "/sign_in.html",
-            "public-key": {
-                "algorithm": "Ed25519",
-                "publicKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-            }
+            "keys": []
         }"#;
 
         // Should fail to parse because authority is an array, not a string

@@ -7,7 +7,7 @@
 //! - Field presence and types
 //! - Base64url encoding
 //!
-//! Note: Original Persona used RS256/DS128 algorithms. We use EdDSA (Ed25519).
+//! Note: Original Persona used RS256/DS128 algorithms. We use typed keys (protocol v2 §2).
 //! The format tests remain valid; algorithm-specific tests are adapted.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -103,7 +103,7 @@ mod assertion_format {
     ///             assert.isObject(components.header);
     ///             assert.equal(components.header.alg, 'DS128');
     ///             assert.equal(Object.keys(components.header).length, 1);
-    /// Note: We use EdDSA instead of DS128
+    /// Note: `alg` is the signing key's algorithm instead of DS128
     #[test]
     fn test_assertion_header_format() {
         let user_keypair = KeyPair::generate();
@@ -114,11 +114,11 @@ mod assertion_format {
         // Header should be an object
         assert!(components.header.is_object(), "header should be an object");
 
-        // Algorithm should be EdDSA (we use Ed25519)
+        // Algorithm is the signing key's (ML-DSA-44 for an in-memory key)
         assert_eq!(
             components.header.get("alg").and_then(|v| v.as_str()),
-            Some("EdDSA"),
-            "algorithm should be EdDSA"
+            Some("ML-DSA-44"),
+            "algorithm should be the key's"
         );
 
         // Header should have minimal fields (alg, optionally typ)
@@ -181,7 +181,7 @@ mod assertion_format {
     ///             assert.isString(components.signature);
     ///             assert.ok(components.signature.length <= 80);
     ///             assert.ok(components.signature.length > 75);
-    /// Note: Ed25519 signatures are exactly 64 bytes
+    /// Note: ML-DSA-44 signatures are exactly 2420 bytes
     #[test]
     fn test_assertion_signature_format() {
         let user_keypair = KeyPair::generate();
@@ -189,11 +189,11 @@ mod assertion_format {
 
         let components = extract_components(assertion.encoded()).unwrap();
 
-        // Ed25519 signatures are exactly 64 bytes
+        // ML-DSA-44 signatures are exactly 2420 bytes
         assert_eq!(
             components.signature.len(),
-            64,
-            "Ed25519 signature should be exactly 64 bytes"
+            2420,
+            "ML-DSA-44 signature should be exactly 2420 bytes"
         );
     }
 }

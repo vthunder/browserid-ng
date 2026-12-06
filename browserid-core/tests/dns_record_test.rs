@@ -1,179 +1,128 @@
-//! DNS record parsing tests
+//! Tests for DNS TXT record parsing (protocol v2 §3)
 
-use browserid_core::{DnsRecord, Error, KeyPair};
+use browserid_core::{DnsRecord, KeyPair, PublicKey};
 
-mod parse_valid {
+fn key() -> PublicKey {
+    KeyPair::generate().public_key()
+}
+
+mod dns_record_parsing {
     use super::*;
 
     #[test]
     fn test_parse_minimal_record() {
-        let key = KeyPair::generate();
-        let txt = format!(
-            "v=browserid1; public-key-algorithm=Ed25519; public-key={}",
-            key.public_key().to_base64()
-        );
-
-        let record = DnsRecord::parse(&txt).unwrap();
-        assert_eq!(record.version, "browserid1");
-        assert_eq!(record.algorithm, "Ed25519");
-        assert_eq!(record.public_key, key.public_key());
-        assert_eq!(record.host, None);
+        let k = key();
+        let record = DnsRecord::parse(&format!("v=browserid2; key={}", k.key_hash())).unwrap();
+        assert_eq!(record.keys, vec![k.key_hash()]);
+        assert!(record.contains(&k));
+        assert!(!record.contains(&key()));
+        assert!(record.host.is_none());
     }
 
     #[test]
-    fn test_parse_record_with_host() {
-        let key = KeyPair::generate();
-        let txt = format!(
-            "v=browserid1; public-key-algorithm=Ed25519; public-key={}; host=idp.example.com",
-            key.public_key().to_base64()
-        );
-
+    fn test_format_round_trips() {
+        let (a, b) = (key(), key());
+        let txt = DnsRecord::format(&[a.clone(), b.clone()], Some("idp.example.com"));
         let record = DnsRecord::parse(&txt).unwrap();
-        assert_eq!(record.host, Some("idp.example.com".to_string()));
+        assert!(record.contains(&a) && record.contains(&b));
+        assert_eq!(record.host.as_deref(), Some("idp.example.com"));
+        // One key and a host fits one 255-byte TXT string; so do four keys.
+        assert!(DnsRecord::format(&[a.clone()], Some("idp.example.com")).len() < 255);
+        assert!(DnsRecord::format(&[a, b, key(), key()], None).len() < 255);
     }
 
     #[test]
-    fn test_parse_with_extra_whitespace() {
-        let key = KeyPair::generate();
-        let txt = format!(
-            "  v=browserid1 ;  public-key-algorithm=Ed25519 ;  public-key={} ",
-            key.public_key().to_base64()
-        );
-
-        let record = DnsRecord::parse(&txt).unwrap();
-        assert_eq!(record.version, "browserid1");
-    }
-
-    #[test]
-    fn test_parse_ignores_unknown_fields() {
-        let key = KeyPair::generate();
-        let txt = format!(
-            "v=browserid1; public-key-algorithm=Ed25519; public-key={}; future-field=value",
-            key.public_key().to_base64()
-        );
-
-        let record = DnsRecord::parse(&txt).unwrap();
-        assert_eq!(record.version, "browserid1");
-    }
-}
-
-mod parse_invalid {
-    use super::*;
-
-    /// A repeated known field is ambiguous and rejects (audit 2026-11 W2-6):
-    /// `public-key=A; public-key=B` must not resolve to either key, and the
-    /// same for `v`, the algorithm, and `host` — even when the values agree.
-    #[test]
-    fn test_repeated_field_rejects() {
-        let a = KeyPair::generate().public_key().to_base64();
-        let b = KeyPair::generate().public_key().to_base64();
+    fn test_whitespace_order_and_unknown_fields() {
+        let k = key();
+        let h = k.key_hash();
         for txt in [
-            format!("v=browserid1; public-key-algorithm=Ed25519; public-key={a}; public-key={b}"),
-            format!("v=browserid1; public-key-algorithm=Ed25519; public-key={a}; public-key={a}"),
-            format!("v=browserid1; v=browserid1; public-key-algorithm=Ed25519; public-key={a}"),
-            format!("v=browserid1; public-key-algorithm=Ed25519; public-key-algorithm=Ed25519; public-key={a}"),
-            format!("v=browserid1; public-key-algorithm=Ed25519; public-key={a}; host=x.example; host=y.example"),
+            format!("  v=browserid2 ;  key={h} "),
+            format!("key={h}; host=idp.example.com; v=browserid2"),
+            format!("v=browserid2; key={h}; future-field=value; x=1; x=2"),
         ] {
-            match DnsRecord::parse(&txt) {
-                Err(Error::InvalidDnsRecord(msg)) => assert!(msg.contains("repeated field"), "{txt}: {msg}"),
-                other => panic!("{txt}: expected repeated-field rejection, got {other:?}"),
-            }
+            assert!(DnsRecord::parse(&txt).unwrap().contains(&k), "{txt}");
         }
-        // Repeating an UNKNOWN field stays ignored (forward compatibility).
-        let txt = format!("v=browserid1; public-key-algorithm=Ed25519; public-key={a}; x=1; x=2");
-        assert!(DnsRecord::parse(&txt).is_ok());
     }
 
     #[test]
-    fn test_missing_version() {
-        let key = KeyPair::generate();
-        let txt = format!(
-            "public-key-algorithm=Ed25519; public-key={}",
-            key.public_key().to_base64()
-        );
-
-        let result = DnsRecord::parse(&txt);
-        assert!(matches!(result, Err(Error::InvalidDnsRecord(_))));
+    fn test_one_to_four_keys() {
+        let hashes: Vec<String> = (0..5).map(|_| format!("key={}", key().key_hash())).collect();
+        assert_eq!(DnsRecord::parse(&format!("v=browserid2; {}", hashes[..4].join("; "))).unwrap().keys.len(), 4);
+        assert!(DnsRecord::parse(&format!("v=browserid2; {}", hashes.join("; "))).is_err());
+        assert!(DnsRecord::parse("v=browserid2").is_err());
+        assert!(DnsRecord::parse("v=browserid2; host=idp.example.com").is_err());
     }
 
     #[test]
-    fn test_wrong_version() {
-        let key = KeyPair::generate();
-        let txt = format!(
-            "v=browserid2; public-key-algorithm=Ed25519; public-key={}",
-            key.public_key().to_base64()
-        );
-
-        let result = DnsRecord::parse(&txt);
-        assert!(matches!(result, Err(Error::InvalidDnsRecord(msg)) if msg.contains("version")));
+    fn test_unknown_hash_scheme_is_ignored() {
+        let k = key();
+        let record = DnsRecord::parse(&format!("v=browserid2; key=sha3-256:AAAA; key={}", k.key_hash())).unwrap();
+        assert_eq!(record.keys, vec![k.key_hash()]);
+        // A record left with no usable key is rejected.
+        assert!(DnsRecord::parse("v=browserid2; key=sha3-256:AAAA").is_err());
+        // An unknown-scheme key still counts toward the limit of four.
+        let junk = "key=x:1; key=x:2; key=x:3; key=x:4";
+        assert!(DnsRecord::parse(&format!("v=browserid2; {junk}; key={}", k.key_hash())).is_err());
     }
 
     #[test]
-    fn test_missing_algorithm() {
-        let key = KeyPair::generate();
-        let txt = format!(
-            "v=browserid1; public-key={}",
-            key.public_key().to_base64()
-        );
+    fn test_malformed_hashes_are_not_usable() {
+        let h = key().key_hash();
+        for bad in [
+            h[..h.len() - 1].to_string(),                // too short
+            format!("{h}A"),                             // too long
+            format!("{}=", h),                           // padded
+            h.replace("sha256:", ""),                    // bare
+            "sha256:not-valid-base64!!!".to_string(),
+            "sha256:".to_string(),
+        ] {
+            assert!(DnsRecord::parse(&format!("v=browserid2; key={bad}")).is_err(), "{bad}");
+        }
+    }
 
-        let result = DnsRecord::parse(&txt);
-        assert!(matches!(result, Err(Error::InvalidDnsRecord(_))));
+    /// An ambiguous record must not resolve silently (audit 2026-11 W2-6).
+    #[test]
+    fn test_repeated_fields_reject() {
+        let h = key().key_hash();
+        for txt in [
+            format!("v=browserid2; v=browserid2; key={h}"),
+            format!("v=browserid2; key={h}; key={h}"),
+            format!("v=browserid2; key={h}; host=x.example; host=y.example"),
+        ] {
+            assert!(DnsRecord::parse(&txt).is_err(), "{txt}");
+        }
     }
 
     #[test]
-    fn test_unsupported_algorithm() {
-        let key = KeyPair::generate();
-        let txt = format!(
-            "v=browserid1; public-key-algorithm=RSA; public-key={}",
-            key.public_key().to_base64()
-        );
-
-        let result = DnsRecord::parse(&txt);
-        assert!(matches!(result, Err(Error::UnsupportedAlgorithm(_))));
+    fn test_version() {
+        let k = key();
+        let h = k.key_hash();
+        assert!(DnsRecord::parse(&format!("key={h}")).is_err());
+        assert!(DnsRecord::parse(&format!("v=browserid3; key={h}")).is_err());
+        // The v1 record is not a v2 record, and a v1-shaped body under v2 has no key.
+        let v1 = "v=browserid1; public-key-algorithm=Ed25519; public-key=7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E";
+        assert!(DnsRecord::parse(v1).is_err());
+        assert!(!DnsRecord::is_v2(v1));
+        assert!(DnsRecord::is_v2(&format!("v=browserid2; key={h}")));
+        assert!(DnsRecord::parse("v=browserid2; public-key-algorithm=Ed25519; public-key=AAAA").is_err());
     }
 
     #[test]
-    fn test_missing_public_key() {
-        let txt = "v=browserid1; public-key-algorithm=Ed25519";
-
-        let result = DnsRecord::parse(txt);
-        assert!(matches!(result, Err(Error::InvalidDnsRecord(_))));
+    fn test_select_keeps_only_vouched_keys() {
+        let (a, b, c) = (key(), key(), key());
+        let record = DnsRecord::parse(&DnsRecord::format(&[a.clone(), b.clone()], None)).unwrap();
+        let served = [c.clone(), b.clone()];
+        assert_eq!(record.select(&served), vec![&b]);
     }
 
     #[test]
-    fn test_invalid_public_key() {
-        let txt = "v=browserid1; public-key-algorithm=Ed25519; public-key=not-valid-base64!!!";
-
-        let result = DnsRecord::parse(txt);
-        assert!(matches!(result, Err(Error::InvalidDnsRecord(_))));
-    }
-}
-
-mod well_known_host {
-    use super::*;
-
-    #[test]
-    fn test_returns_host_when_specified() {
-        let key = KeyPair::generate();
-        let txt = format!(
-            "v=browserid1; public-key-algorithm=Ed25519; public-key={}; host=idp.example.com",
-            key.public_key().to_base64()
-        );
-
-        let record = DnsRecord::parse(&txt).unwrap();
-        assert_eq!(record.well_known_host("example.com"), "idp.example.com");
-    }
-
-    #[test]
-    fn test_returns_default_when_no_host() {
-        let key = KeyPair::generate();
-        let txt = format!(
-            "v=browserid1; public-key-algorithm=Ed25519; public-key={}",
-            key.public_key().to_base64()
-        );
-
-        let record = DnsRecord::parse(&txt).unwrap();
-        assert_eq!(record.well_known_host("example.com"), "example.com");
+    fn test_well_known_host() {
+        let k = key();
+        let with = DnsRecord::parse(&DnsRecord::format(&[k.clone()], Some("idp.example.com"))).unwrap();
+        assert_eq!(with.well_known_host("example.com"), "idp.example.com");
+        let without = DnsRecord::parse(&DnsRecord::format(&[k], None)).unwrap();
+        assert_eq!(without.well_known_host("example.com"), "example.com");
+        assert!(DnsRecord::parse(&format!("v=browserid2; key={}; host=", key().key_hash())).is_err());
     }
 }
 
@@ -204,10 +153,7 @@ mod dnssec_status {
     #[test]
     fn test_lookup_result_constructors() {
         let key = KeyPair::generate();
-        let txt = format!(
-            "v=browserid1; public-key-algorithm=Ed25519; public-key={}",
-            key.public_key().to_base64()
-        );
+        let txt = DnsRecord::format(&[key.public_key()], None);
         let record = DnsRecord::parse(&txt).unwrap();
 
         let secure = DnsLookupResult::secure(record);

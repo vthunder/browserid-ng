@@ -36,10 +36,11 @@
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::jws::{invalid, jws_decode, jws_sign, jws_verify};
+use crate::jws::{invalid, jws_decode, jws_sign, jws_sign_issuer, jws_verify, jws_verify_issuer};
+use crate::keys::Signer;
 use crate::status::StatusRef;
 use crate::time::{check_window, validity_width, CLOCK_SKEW_SECONDS};
-use crate::{Assertion, KeyPair, PublicKey, Result};
+use crate::{Assertion, PublicKey, Result};
 
 pub const TYP_DEVICE_CERT: &str = "browserid-device-cert-v1";
 pub const TYP_ACCESS_REQUEST: &str = "browserid-access-request-v1";
@@ -399,7 +400,7 @@ impl DeviceCert {
         holder: Holder,
         identities: Vec<String>,
         validity: Duration,
-        idp_key: &KeyPair,
+        idp_key: &dyn Signer,
         status: Option<StatusRef>,
     ) -> Result<Self> {
         Self::create_with_provenance(
@@ -417,7 +418,7 @@ impl DeviceCert {
         holder: Holder,
         identities: Vec<String>,
         validity: Duration,
-        idp_key: &KeyPair,
+        idp_key: &dyn Signer,
         status: Option<StatusRef>,
         prov: Option<String>,
     ) -> Result<Self> {
@@ -442,8 +443,8 @@ impl DeviceCert {
     }
 
     /// Sign explicit claims (used by golden-vector generation with fixed times).
-    pub fn from_claims(claims: DeviceCertClaims, idp_key: &KeyPair) -> Result<Self> {
-        Ok(Self { encoded: jws_sign(&claims, idp_key)?, claims })
+    pub fn from_claims(claims: DeviceCertClaims, idp_key: &dyn Signer) -> Result<Self> {
+        Ok(Self { encoded: jws_sign_issuer(&claims, idp_key)?, claims })
     }
 
     pub fn parse(encoded: &str) -> Result<Self> {
@@ -455,7 +456,7 @@ impl DeviceCert {
     }
 
     pub fn verify(&self, idp_key: &PublicKey) -> Result<()> {
-        jws_verify(&self.encoded, idp_key, "device cert")
+        jws_verify_issuer(&self.encoded, idp_key, "device cert")
     }
     pub fn is_expired(&self) -> bool {
         expired(self.claims.exp)
@@ -553,7 +554,7 @@ impl AccessRequest {
         holder: Holder,
         access_pub: &PublicKey,
         jti: &str,
-        device_key: &KeyPair,
+        device_key: &dyn Signer,
     ) -> Result<Self> {
         let now = Utc::now();
         Self::from_claims(AccessRequestClaims {
@@ -580,7 +581,7 @@ impl AccessRequest {
         access_pub: &PublicKey,
         jti: &str,
         audience: &str,
-        device_key: &KeyPair,
+        device_key: &dyn Signer,
     ) -> Result<Self> {
         let now = Utc::now();
         Self::from_claims(AccessRequestClaims {
@@ -596,7 +597,7 @@ impl AccessRequest {
         }, device_key)
     }
 
-    pub fn from_claims(claims: AccessRequestClaims, device_key: &KeyPair) -> Result<Self> {
+    pub fn from_claims(claims: AccessRequestClaims, device_key: &dyn Signer) -> Result<Self> {
         Ok(Self { encoded: jws_sign(&claims, device_key)?, claims })
     }
 
@@ -662,7 +663,7 @@ impl AccessCert {
         holder: Holder,
         access_pub: &PublicKey,
         validity: Duration,
-        idp_key: &KeyPair,
+        idp_key: &dyn Signer,
         status: Option<StatusRef>,
     ) -> Result<Self> {
         let now = Utc::now();
@@ -679,8 +680,8 @@ impl AccessCert {
         }, idp_key)
     }
 
-    pub fn from_claims(claims: AccessCertClaims, idp_key: &KeyPair) -> Result<Self> {
-        Ok(Self { encoded: jws_sign(&claims, idp_key)?, claims })
+    pub fn from_claims(claims: AccessCertClaims, idp_key: &dyn Signer) -> Result<Self> {
+        Ok(Self { encoded: jws_sign_issuer(&claims, idp_key)?, claims })
     }
 
     pub fn parse(encoded: &str) -> Result<Self> {
@@ -692,7 +693,7 @@ impl AccessCert {
     }
 
     pub fn verify(&self, idp_key: &PublicKey) -> Result<()> {
-        jws_verify(&self.encoded, idp_key, "access cert")
+        jws_verify_issuer(&self.encoded, idp_key, "access cert")
     }
     pub fn is_expired(&self) -> bool {
         expired(self.claims.exp)
@@ -1282,7 +1283,7 @@ impl Warrant {
         audience: &str,
         scopes: Vec<String>,
         validity: Duration,
-        config_key: &KeyPair,
+        config_key: &dyn Signer,
         status: Option<StatusRef>,
     ) -> Result<Self> {
         let now = Utc::now();
@@ -1312,7 +1313,7 @@ impl Warrant {
         audience: &str,
         scopes: Vec<ScopeEntry>,
         validity: Duration,
-        config_key: &KeyPair,
+        config_key: &dyn Signer,
         status: StatusRef,
     ) -> Result<Self> {
         let now = Utc::now();
@@ -1333,7 +1334,7 @@ impl Warrant {
         Self::from_claims(claims, config_key)
     }
 
-    pub fn from_claims(claims: WarrantClaims, config_key: &KeyPair) -> Result<Self> {
+    pub fn from_claims(claims: WarrantClaims, config_key: &dyn Signer) -> Result<Self> {
         Ok(Self { encoded: jws_sign(&claims, config_key)?, claims })
     }
 

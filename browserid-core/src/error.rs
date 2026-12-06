@@ -67,6 +67,9 @@ pub enum Error {
     #[error("Invalid handle attestation: {0}")]
     InvalidAttestation(String),
 
+    #[error("Invalid key statement: {0}")]
+    InvalidKeyStatement(String),
+
     #[error("Credential revoked (status list)")]
     Revoked,
 }

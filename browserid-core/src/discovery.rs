@@ -22,6 +22,19 @@ pub struct SupportDocument {
     #[serde(rename = "public-key", skip_serializing_if = "Option::is_none")]
     pub public_key: Option<PublicKey>,
 
+    /// The issuer's typed keys (protocol v2 §3.1). Untrusted until matched
+    /// against the authenticated `_browserid` record.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<PublicKey>,
+
+    /// The current key statement (protocol v2 §3.5), if any.
+    #[serde(rename = "key-statement", default, skip_serializing_if = "Option::is_none")]
+    pub key_statement: Option<String>,
+
+    /// Email address for attester notices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact: Option<String>,
+
     /// Path to the authentication page
     #[serde(skip_serializing_if = "Option::is_none")]
     pub authentication: Option<String>,
@@ -132,6 +145,9 @@ impl SupportDocument {
     pub fn new() -> Self {
         Self {
             public_key: None,
+            keys: Vec::new(),
+            key_statement: None,
+            contact: None,
             authentication: None,
             provisioning: None,
             authority: None,
@@ -151,6 +167,24 @@ impl SupportDocument {
     /// a key (see [`SupportDocument::new`]).
     pub fn with_discovered_key(mut self, public_key: PublicKey) -> Self {
         self.public_key = Some(public_key);
+        self
+    }
+
+    /// Set the keys this issuer serves.
+    pub fn with_keys(mut self, keys: Vec<PublicKey>) -> Self {
+        self.keys = keys;
+        self
+    }
+
+    /// Set the key statement.
+    pub fn with_key_statement(mut self, statement: impl Into<String>) -> Self {
+        self.key_statement = Some(statement.into());
+        self
+    }
+
+    /// Set the contact address for attester notices.
+    pub fn with_contact(mut self, contact: impl Into<String>) -> Self {
+        self.contact = Some(contact.into());
         self
     }
 
@@ -218,6 +252,9 @@ impl SupportDocument {
     pub fn delegate(authority: impl Into<String>) -> Self {
         Self {
             public_key: None,
+            keys: Vec::new(),
+            key_statement: None,
+            contact: None,
             authentication: None,
             provisioning: None,
             authority: Some(authority.into()),

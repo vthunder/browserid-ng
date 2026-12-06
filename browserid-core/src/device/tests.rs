@@ -3,12 +3,13 @@
 //! The golden vectors (`test-vectors/device-cert-v1.json`) are the FROZEN wire
 //! contract that Rust, JS, and PHP (sandmill) must all agree on byte-for-byte.
 //! They are generated deterministically here (fixed seeds + fixed timestamps →
-//! deterministic Ed25519 JWS). Run `REGEN_VECTORS=1 cargo test -p browserid-core
+//! deterministic ML-DSA-44 JWS). Run `REGEN_VECTORS=1 cargo test -p browserid-core
 //! device::tests::golden_vectors` to (re)write the file; the plain test asserts
 //! the committed file still verifies + re-generates identically (no drift).
 
 use super::*;
 use crate::status::StatusRef;
+use crate::KeyPair;
 use serde_json::json;
 
 // Fixed epoch so vectors are reproducible.
@@ -286,11 +287,11 @@ fn golden_vectors() {
         "note": "Frozen wire vectors. The `jws` field of each object is AUTHORITATIVE — a conformant impl (Rust/JS/PHP) signing the same claims with the same seed key MUST reproduce that exact JWS string. To learn the canonical signed bytes, base64url-DECODE the jws payload: field order is struct-declaration order, compact JSON, no whitespace. The `claims` objects below are alphabetically SORTED for human readability and are NOT the signed byte order — do not sign them as shown. Ed25519 (RFC 8032) signatures are deterministic, so the JWS is reproducible.",
         "keys": {
             "idp_seed_b64": base64_seed(1),
-            "idp_pub": f.idp.public_key().to_base64(),
+            "idp_pub": f.idp.public_key().to_typed(),
             "config_key_seed_b64": base64_seed(4),
-            "config_pub": f.config_key.public_key().to_base64(),
+            "config_pub": f.config_key.public_key().to_typed(),
             "access_key_seed_b64": base64_seed(3),
-            "access_pub": f.access_key.public_key().to_base64(),
+            "access_pub": f.access_key.public_key().to_typed(),
         },
         "device_cert_authentication_example": {
             "claims": serde_json::to_value(f.auth_device_cert_claims()).unwrap(),

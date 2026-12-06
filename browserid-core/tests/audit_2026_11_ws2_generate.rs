@@ -112,7 +112,16 @@ fn list_for(iss: &str) -> &'static str {
 // Raw JWS
 // ---------------------------------------------------------------------------
 
-const HDR: &str = r#"{"alg":"EdDSA","typ":"JWT"}"#;
+/// Header of an object signed by a device, config or access key.
+const HDR: &str = r#"{"alg":"ML-DSA-44","typ":"JWT"}"#;
+
+/// Header of an issuer-signed object: it also names the signing key (§2).
+fn issuer_hdr(key: &KeyPair) -> String {
+    format!(r#"{{"alg":"ML-DSA-44","kid":"{}","typ":"JWT"}}"#, key.public_key().key_id())
+}
+fn jws_issuer(claims: &Value, key: &KeyPair) -> String {
+    jws_with_header(&issuer_hdr(key), claims, key)
+}
 
 fn jws_with_header(header: &str, claims: &Value, key: &KeyPair) -> String {
     let h = B64.encode(header);
@@ -200,6 +209,7 @@ struct P<'k> {
     w_signer: Option<&'k KeyPair>,
     cc_signer: Option<&'k KeyPair>,
     w_header: Option<&'static str>,
+    ac_header: Option<String>,
 }
 
 impl<'k> P<'k> {
@@ -219,6 +229,7 @@ impl<'k> P<'k> {
             w_signer: None,
             cc_signer: None,
             w_header: None,
+            ac_header: None,
         }
     }
     fn ac(mut self, f: impl FnOnce(&mut Value)) -> Self {
@@ -242,10 +253,16 @@ impl<'k> P<'k> {
         let ac_iss = self.ac["iss"].as_str().unwrap_or(BROKER).to_string();
         let cc_iss = self.cc["iss"].as_str().unwrap_or(BROKER).to_string();
         [
-            jws(&self.ac, self.ac_signer.unwrap_or_else(|| k.idp_for(&ac_iss))),
+            {
+                let signer = self.ac_signer.unwrap_or_else(|| k.idp_for(&ac_iss));
+                match &self.ac_header {
+                    Some(h) => jws_with_header(h, &self.ac, signer),
+                    None => jws_issuer(&self.ac, signer),
+                }
+            },
             jws(&self.as_, self.as_signer.unwrap_or(&k.access)),
             jws_with_header(self.w_header.unwrap_or(HDR), &self.w, self.w_signer.unwrap_or(&k.config)),
-            jws(&self.cc, self.cc_signer.unwrap_or_else(|| k.idp_for(&cc_iss))),
+            jws_issuer(&self.cc, self.cc_signer.unwrap_or_else(|| k.idp_for(&cc_iss))),
         ]
     }
     fn bundle(&self) -> String {
@@ -460,7 +477,8 @@ fn build() -> Vec<Vec_> {
             let mut c = b.ac.clone();
             set(&mut c, "identity", json!("other@example.com"));
             let sig = parts[0].rsplit('.').next().unwrap().to_string();
-            format!("{}.{}.{}", B64.encode(HDR), B64.encode(c.to_string()), sig)
+            let hdr = parts[0].split('.').next().unwrap().to_string();
+            format!("{}.{}.{}", hdr, B64.encode(c.to_string()), sig)
         };
         parts[0] = tampered;
         v.push(p("P-SIG-05", "I2", "access cert payload altered after signing (identity swapped)", &b, reject("signature")).bundle(parts.join("~")));
@@ -469,6 +487,41 @@ fn build() -> Vec<Vec_> {
         let mut b = P::as_you(&k);
         b.w_header = Some(r#"{"alg":"none","typ":"JWT"}"#);
         v.push(p("P-SIG-06", "I2", "warrant JOSE header alg:none (signature bytes still present)", &b, reject("signature")));
+    }
+    // --- protocol v2 §2: typed keys, bound algorithms, kid ---
+    {
+        let mut b = P::as_you(&k);
+        b.ac_header = Some(HDR.to_string());
+        v.push(p("P-ALG-01", "I2", "access cert carries no kid (signature otherwise good)", &b, reject("signature")));
+    }
+    {
+        let mut b = P::as_you(&k);
+        b.ac_header = Some(issuer_hdr(&k.rogue));
+        v.push(p("P-ALG-02", "I2", "access cert kid names a key that is not the issuer's (signed by the issuer)", &b, reject("signature")));
+    }
+    {
+        let mut b = P::as_you(&k);
+        b.w_header = Some(r#"{"alg":"PS256","typ":"JWT"}"#);
+        v.push(p("P-ALG-03", "I2", "warrant header says PS256 but the config key is mldsa44", &b, reject("signature")));
+    }
+    {
+        let mut b = P::as_you(&k);
+        b.w_header = Some(r#"{"alg":"EdDSA","typ":"JWT"}"#);
+        v.push(p("P-ALG-04", "I2", "warrant header says EdDSA (removed algorithm)", &b, reject("signature")));
+    }
+    {
+        let b = P::as_you(&k).ac(|c| set(c, "public-key", json!({ "algorithm": "Ed25519", "publicKey": B64.encode([7u8; 32]) })));
+        v.push(p("P-ALG-05", "I2", "access cert public-key in the v1 object form", &b, reject("malformed")));
+    }
+    {
+        let typed = k.access.public_key().to_typed();
+        let bare = typed.split_once(':').unwrap().1.to_string();
+        let b = P::as_you(&k).ac(|c| set(c, "public-key", json!(bare)));
+        v.push(p("P-ALG-06", "I2", "access cert public-key is a bare key with no algorithm name", &b, reject("malformed")));
+    }
+    {
+        let b = P::as_you(&k).ac(|c| set(c, "public-key", json!(format!("ed25519:{}", B64.encode([7u8; 32])))));
+        v.push(p("P-ALG-07", "I2", "access cert public-key names an unknown algorithm", &b, reject("malformed")));
     }
     {
         let b = P::as_you(&k);
@@ -1135,29 +1188,36 @@ fn build() -> Vec<Vec_> {
     // `DnsRecord::parse` (the one parser in the repo; browserid-dnssec calls
     // it). `bundle` is the TXT value; accept carries the expected key/host.
     // ===================================================================
-    let key_b64 = k.broker.public_key().to_base64();
+    let h = k.broker.public_key().key_hash();
+    let h2 = k.primary.public_key().key_hash();
     let t = |id: &'static str, title: &'static str, txt: String, expect: Value| Vec_ {
         id, op: "T", invariant: "I3", title, audience: String::new(), bundle: txt, objects: json!({}), subject: None, expect, known: vec![],
     };
-    let t_ok = |host: Option<&str>| json!({ "verdict": "accept", "public_key": pubv(&k.broker), "host": host });
-    v.push(t("T-OK-01", "minimal record", format!("v=browserid1; public-key-algorithm=Ed25519; public-key={key_b64}"), t_ok(None)));
-    v.push(t("T-OK-02", "record with host delegation", format!("v=browserid1; public-key-algorithm=Ed25519; public-key={key_b64}; host=idp.browserid.me"), t_ok(Some("idp.browserid.me"))));
-    v.push(t("T-OK-03", "extra whitespace around fields and separators", format!("  v=browserid1 ;  public-key-algorithm=Ed25519 ;public-key={key_b64}  ; "), t_ok(None)));
-    v.push(t("T-OK-04", "unknown field is ignored (forward compatibility)", format!("v=browserid1; public-key-algorithm=Ed25519; public-key={key_b64}; note=hello"), t_ok(None)));
-    v.push(t("T-OK-05", "fields in a different order", format!("public-key={key_b64}; host=idp.browserid.me; public-key-algorithm=Ed25519; v=browserid1"), t_ok(Some("idp.browserid.me"))));
-    v.push(t("T-REJ-01", "missing v", format!("public-key-algorithm=Ed25519; public-key={key_b64}"), reject("malformed_txt")));
-    v.push(t("T-REJ-02", "unsupported version", format!("v=browserid2; public-key-algorithm=Ed25519; public-key={key_b64}"), reject("malformed_txt")));
-    v.push(t("T-REJ-03", "unsupported algorithm", format!("v=browserid1; public-key-algorithm=RSA; public-key={key_b64}"), reject("malformed_txt")));
-    v.push(t("T-REJ-04", "missing public-key", "v=browserid1; public-key-algorithm=Ed25519".to_string(), reject("malformed_txt")));
-    v.push(t("T-REJ-05", "empty public-key", "v=browserid1; public-key-algorithm=Ed25519; public-key=".to_string(), reject("malformed_txt")));
-    v.push(t("T-REJ-06", "public-key too short (31 bytes)", format!("v=browserid1; public-key-algorithm=Ed25519; public-key={}", B64.encode([7u8; 31])), reject("malformed_txt")));
-    v.push(t("T-REJ-07", "public-key too long (33 bytes)", format!("v=browserid1; public-key-algorithm=Ed25519; public-key={}", B64.encode([7u8; 33])), reject("malformed_txt")));
-    v.push(t("T-REJ-08", "public-key in standard base64 alphabet with padding, not base64url", format!("v=browserid1; public-key-algorithm=Ed25519; public-key={}", base64::engine::general_purpose::STANDARD.encode(k.broker.public_key().as_bytes())), reject("malformed_txt")));
-    v.push(t("T-REJ-09", "public-key is not base64 at all", "v=browserid1; public-key-algorithm=Ed25519; public-key=not*base64!".to_string(), reject("malformed_txt")));
+    let t_ok = |keys: &[&str], host: Option<&str>| json!({ "verdict": "accept", "keys": keys, "host": host });
+    v.push(t("T-OK-01", "minimal record", format!("v=browserid2; key={h}"), t_ok(&[&h], None)));
+    v.push(t("T-OK-02", "record with host delegation", format!("v=browserid2; key={h}; host=idp.browserid.me"), t_ok(&[&h], Some("idp.browserid.me"))));
+    v.push(t("T-OK-03", "extra whitespace around fields and separators", format!("  v=browserid2 ;  key={h}  ; "), t_ok(&[&h], None)));
+    v.push(t("T-OK-04", "unknown field is ignored (forward compatibility)", format!("v=browserid2; key={h}; note=hello"), t_ok(&[&h], None)));
+    v.push(t("T-OK-05", "fields in a different order", format!("key={h}; host=idp.browserid.me; v=browserid2"), t_ok(&[&h], Some("idp.browserid.me"))));
+    v.push(t("T-OK-06", "two keys (rotation overlap), in record order", format!("v=browserid2; key={h}; key={h2}"), t_ok(&[&h, &h2], None)));
+    v.push(t("T-OK-07", "a key with an unknown hash scheme is ignored", format!("v=browserid2; key=sha3-256:AAAA; key={h}"), t_ok(&[&h], None)));
+    v.push(t("T-REJ-01", "missing v", format!("key={h}"), reject("malformed_txt")));
+    v.push(t("T-REJ-02", "unsupported version", format!("v=browserid3; key={h}"), reject("malformed_txt")));
+    v.push(t("T-REJ-03", "the v1 record", format!("v=browserid1; public-key-algorithm=Ed25519; public-key={}", B64.encode([7u8; 32])), reject("malformed_txt")));
+    v.push(t("T-REJ-04", "no key", "v=browserid2".to_string(), reject("malformed_txt")));
+    v.push(t("T-REJ-05", "empty key", "v=browserid2; key=".to_string(), reject("malformed_txt")));
+    v.push(t("T-REJ-06", "hash too short (31 bytes)", format!("v=browserid2; key=sha256:{}", B64.encode([7u8; 31])), reject("malformed_txt")));
+    v.push(t("T-REJ-07", "hash too long (33 bytes)", format!("v=browserid2; key=sha256:{}", B64.encode([7u8; 33])), reject("malformed_txt")));
+    v.push(t("T-REJ-08", "hash in standard base64 with padding, not base64url", format!("v=browserid2; key=sha256:{}", base64::engine::general_purpose::STANDARD.encode([0xfbu8; 32])), reject("malformed_txt")));
+    v.push(t("T-REJ-09", "hash is not base64 at all", "v=browserid2; key=sha256:not*base64!".to_string(), reject("malformed_txt")));
     v.push(t("T-REJ-10", "empty record", String::new(), reject("malformed_txt")));
-    v.push(t("T-REJ-11", "two public-key fields in one record (ambiguous root)", format!("v=browserid1; public-key-algorithm=Ed25519; public-key={}; public-key={key_b64}", k.rogue.public_key().to_base64()), reject("malformed_txt")));
-    v.push(t("T-REJ-12", "fields separated by commas instead of semicolons", format!("v=browserid1, public-key-algorithm=Ed25519, public-key={key_b64}"), reject("malformed_txt")));
-    v.push(t("T-REJ-13", "field names in upper case", format!("V=browserid1; PUBLIC-KEY-ALGORITHM=Ed25519; PUBLIC-KEY={key_b64}"), reject("malformed_txt")));
+    v.push(t("T-REJ-11", "the same key twice", format!("v=browserid2; key={h}; key={h}"), reject("malformed_txt")));
+    v.push(t("T-REJ-12", "fields separated by commas instead of semicolons", format!("v=browserid2, key={h}"), reject("malformed_txt")));
+    v.push(t("T-REJ-13", "field names in upper case", format!("V=browserid2; KEY={h}"), reject("malformed_txt")));
+    v.push(t("T-REJ-14", "five key fields", format!("v=browserid2; key={h}; key={h2}; key={}; key={}; key={}", k.rogue.public_key().key_hash(), k.access.public_key().key_hash(), k.config.public_key().key_hash()), reject("malformed_txt")));
+    v.push(t("T-REJ-15", "only keys with an unknown hash scheme", "v=browserid2; key=sha3-256:AAAA".to_string(), reject("malformed_txt")));
+    v.push(t("T-REJ-16", "two host fields", format!("v=browserid2; key={h}; host=a.example; host=b.example"), reject("malformed_txt")));
+    v.push(t("T-REJ-17", "bare hash with no scheme", format!("v=browserid2; key={}", h.trim_start_matches("sha256:")), reject("malformed_txt")));
 
     v
 }

@@ -18,12 +18,13 @@ pub mod dns;
 pub mod error;
 pub mod identity;
 pub mod jws;
+pub mod key_statement;
 pub mod rp_auth;
 pub mod scope;
 pub mod status;
 pub mod time;
 
-pub use keys::{KeyPair, PublicKey};
+pub use keys::{Algorithm, IssuerKeys, KeyPair, PublicKey, RsaKeyPair, Signer};
 pub use assertion::Assertion;
 // `device::Warrant` is not re-exported at the crate root: call it
 // `device::Warrant` at use sites, mirroring the wire object's home.
@@ -41,6 +42,7 @@ pub use status::{
     StatusList, StatusListToken, StatusRef, STATUS_LIST_MAX_BYTES, STATUS_LIST_MAX_INDEX,
     TYP_STATUS_LIST,
 };
+pub use key_statement::{KeyStatement, TYP_KEY_STATEMENT};
 pub use attestation::{HandleAttestation, HandleAttestationClaims, TYP_HANDLE_ATTESTATION};
 
 /// Result type for browserid-core operations

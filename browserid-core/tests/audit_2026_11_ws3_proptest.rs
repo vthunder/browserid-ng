@@ -757,7 +757,7 @@ proptest! {
     fn status_list_freshness_never_overflows(iat in any::<i64>(), ttl in any::<i64>(), grace in 0i64..3600, max_ttl in 1i64..100_000) {
         let k = KeyPair::from_seed(&[5; 32]).unwrap();
         let claims = serde_json::json!({ "typ": browserid_core::TYP_STATUS_LIST, "iss": "example.com", "sub": STATUS, "iat": iat, "ttl": ttl, "status_list": { "bits": 1, "lst": StatusList::from_revoked([], 8).encode().unwrap() } });
-        let h = B64.encode(r#"{"alg":"EdDSA","typ":"JWT"}"#);
+        let h = B64.encode(r#"{"alg":"ML-DSA-44","typ":"JWT"}"#);
         let c = B64.encode(claims.to_string());
         let msg = format!("{h}.{c}");
         let tok = format!("{msg}.{}", B64.encode(k.sign(msg.as_bytes())));
@@ -787,7 +787,7 @@ proptest! {
     #[test]
     fn jws_parsers_are_total(s in "\\PC{0,200}", parts in proptest::collection::vec("[A-Za-z0-9_-]{0,80}", 0..5), body in "\\PC{0,120}") {
         let dotted = parts.join(".");
-        let three = format!("{}.{}.{}", B64.encode("{\"alg\":\"EdDSA\"}"), B64.encode(&body), B64.encode([0u8; 64]));
+        let three = format!("{}.{}.{}", B64.encode("{\"alg\":\"ML-DSA-44\"}"), B64.encode(&body), B64.encode([0u8; 64]));
         for input in [s.as_str(), dotted.as_str(), three.as_str()] {
             let _ = DeviceCert::parse(input);
             let _ = AccessCert::parse(input);
@@ -818,43 +818,45 @@ proptest! {
     }
 
     /// DNS TXT parsing is total and never upgrades a malformed record to a
-    /// key (July M5 class): `Ok` means exactly `v=browserid1`, exactly
-    /// `Ed25519`, and a key byte-equal to the base64url of the `public-key`
+    /// key (July M5 class): `Ok` means exactly one `v=browserid2`, and every
+    /// key returned is byte-equal to a well-formed `sha256:` hash in a `key`
     /// field. Spaces around `=` and `;` are tolerated; nothing else is.
     #[test]
     fn dns_txt_parser_is_total_and_never_upgrades(txt in "\\PC{0,160}", raw in proptest::collection::vec(any::<u8>(), 0..160), k in key_strategy(), junk in "[^;=]{0,20}", host in proptest::option::of("[a-z.]{1,20}")) {
         let _ = DnsRecord::parse(&txt);
         let lossy = String::from_utf8_lossy(&raw);
+        let field = |name: &str| -> Vec<String> { lossy.split(';').map(str::trim).filter_map(|p| p.split_once('=')).filter(|(k, _)| k.trim() == name).map(|(_, v)| v.trim().to_string()).collect() };
         if let Ok(r) = DnsRecord::parse(&lossy) {
-            prop_assert_eq!(r.version.as_str(), "browserid1");
-            prop_assert_eq!(r.algorithm.as_str(), "Ed25519");
-            // Exactly ONE `public-key=` field (a repeat rejects — W2-6,
-            // bean zsi1), and the key is byte-equal to it.
-            let fields: Vec<String> = lossy.split(';').map(str::trim).filter_map(|p| p.split_once('=')).filter(|(k, _)| k.trim() == "public-key").map(|(_, v)| v.trim().to_string()).collect();
-            prop_assert_eq!(fields.len(), 1);
-            prop_assert_eq!(r.public_key.to_base64(), fields[0].clone());
+            prop_assert_eq!(field("v"), vec!["browserid2".to_string()]);
+            let keys = field("key");
+            prop_assert!(!r.keys.is_empty() && keys.len() <= 4);
+            for k in &r.keys {
+                prop_assert!(keys.contains(k));
+                prop_assert!(k.starts_with("sha256:") && k.len() == 7 + 43);
+            }
         }
-        // A well-formed record round-trips its key; dropping any required
-        // field, or any other version/algorithm, rejects.
-        prop_assume!(!["v", "public-key-algorithm", "public-key", "host"].contains(&junk.trim()));
-        let pk = k.public_key().to_base64();
+        // A well-formed record round-trips its key; dropping the version or
+        // the key, or any other version, rejects.
+        prop_assume!(!["v", "key", "host"].contains(&junk.trim()));
+        let pk = k.public_key();
+        let h = pk.key_hash();
         let hostpart = host.as_ref().map(|h| format!("; host={}", h)).unwrap_or_default();
-        let good = format!("v=browserid1; public-key-algorithm=Ed25519; public-key={}{}; {}=x", pk, hostpart, junk);
+        let good = format!("v=browserid2; key={}{}; {}=x", h, hostpart, junk);
         let r = DnsRecord::parse(&good).unwrap();
-        prop_assert_eq!(r.public_key, k.public_key());
+        prop_assert!(r.contains(&pk));
+        prop_assert_eq!(r.keys.len(), 1);
         prop_assert_eq!(r.host.as_deref(), host.as_deref());
         let bad = [
-            format!("public-key-algorithm=Ed25519; public-key={}", pk),
-            format!("v=browserid1; public-key={}", pk),
-            "v=browserid1; public-key-algorithm=Ed25519".to_string(),
-            format!("v=browserid2; public-key-algorithm=Ed25519; public-key={}", pk),
-            format!("v=browserid1; public-key-algorithm=RSA; public-key={}", pk),
-            format!("v=browserid1; public-key-algorithm=Ed25519; public-key={}", &pk[..pk.len() - 2]),
+            format!("key={h}"),
+            "v=browserid2".to_string(),
+            format!("v=browserid1; key={h}"),
+            format!("v=browserid3; key={h}"),
+            format!("v=browserid2; key={}", &h[..h.len() - 2]),
+            format!("v=browserid2; key={}", h.trim_start_matches("sha256:")),
             // Repeated fields are ambiguous (W2-6), even when the values agree.
-            format!("v=browserid1; public-key-algorithm=Ed25519; public-key={pk}; public-key={pk}"),
-            format!("v=browserid1; v=browserid1; public-key-algorithm=Ed25519; public-key={pk}"),
-            format!("v=browserid1; public-key-algorithm=Ed25519; public-key-algorithm=Ed25519; public-key={pk}"),
-            format!("v=browserid1; public-key-algorithm=Ed25519; public-key={pk}; host=a.example; host=b.example"),
+            format!("v=browserid2; key={h}; key={h}"),
+            format!("v=browserid2; v=browserid2; key={h}"),
+            format!("v=browserid2; key={h}; host=a.example; host=b.example"),
         ];
         for b in &bad {
             prop_assert!(DnsRecord::parse(b).is_err(), "accepted malformed record {:?}", b);
