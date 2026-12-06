@@ -42,3 +42,38 @@ async fn test_well_known_prod_domain_serves_typed_keys() {
     assert!(body["keys"][0].as_str().unwrap().starts_with("mldsa44:"));
     assert!(body.get("public-key").is_none());
 }
+
+/// Rotation overlap (protocol v2 §3.5): the next key is published beside
+/// the signing key, with a statement the signing key signs naming both,
+/// which an attester that knows only the signing key accepts.
+#[tokio::test]
+async fn test_well_known_serves_overlap_keys_and_a_key_statement() {
+    use browserid_broker::{routes, AppState, InMemorySessionStore, InMemoryUserStore};
+    use browserid_core::{DnsRecord, KeyPair, KeyStatement, PublicKey};
+    use std::sync::Arc;
+
+    let current = KeyPair::generate();
+    let next = KeyPair::generate().public_key();
+    let mut state = AppState::new_with_arcs(
+        current.clone(),
+        "broker.example.com".to_string(),
+        Arc::new(InMemoryUserStore::new()),
+        Arc::new(InMemorySessionStore::new()),
+        Arc::new(common::MockEmailSender::new()),
+    );
+    state.publish_issuer_keys(vec![next.clone()]).unwrap();
+    state.contact = Some("ops@example.com".into());
+    let server = axum_test::TestServer::new(routes::create_router(Arc::new(state))).unwrap();
+
+    let body: Value = server.get("/.well-known/browserid").await.json();
+    let keys: Vec<PublicKey> = serde_json::from_value(body["keys"].clone()).unwrap();
+    assert_eq!(keys, vec![current.public_key(), next]);
+    assert_eq!(body["contact"], "ops@example.com");
+
+    let record = DnsRecord::parse(&DnsRecord::format(&keys, None)).unwrap();
+    let statement = KeyStatement::parse(body["key-statement"].as_str().unwrap()).unwrap();
+    let now = chrono::Utc::now().timestamp();
+    statement
+        .verify("broker.example.com", &[current.public_key()], &record, now - 60, now + 60)
+        .unwrap();
+}

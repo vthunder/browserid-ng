@@ -109,6 +109,23 @@ async fn main() -> Result<()> {
         email_sender,
     );
 
+    // Keys in rotation overlap (BROKER_PUBLISHED_KEYS: comma-separated typed
+    // public keys, the next key or the previous one) and the contact address
+    // for attester notices.
+    let overlap = std::env::var("BROKER_PUBLISHED_KEYS")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| browserid_core::PublicKey::parse(s).map_err(|e| anyhow::anyhow!("BROKER_PUBLISHED_KEYS: {e}")))
+        .collect::<Result<Vec<_>, _>>()?;
+    state.publish_issuer_keys(overlap).map_err(|e| anyhow::anyhow!("issuer keys: {e}"))?;
+    state.contact = std::env::var("BROKER_CONTACT").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    tracing::info!(
+        record = %browserid_core::DnsRecord::format(state.issuer_keys.keys(), None),
+        "The _browserid TXT record for this issuer"
+    );
+
     // Headless agent provisioning (l8lw): off unless explicitly enabled —
     // intended for the dedicated agent-IdP deployment (agents.browserid.me)
     state.agent_provisioning_enabled = std::env::var("AGENT_PROVISIONING")

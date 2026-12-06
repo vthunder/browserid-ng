@@ -60,11 +60,17 @@ impl Config {
 /// Serializable keypair for storage
 #[derive(Serialize, Deserialize)]
 struct StoredKeypair {
+    /// The key's algorithm. A file without it is a protocol v1 (Ed25519)
+    /// key and is never loaded: v2 issuers start from a new key.
+    #[serde(default)]
+    algorithm: Option<String>,
     secret_key: String,
 }
 
+const KEY_ALGORITHM: &str = "mldsa44";
+
 /// Load or generate a keypair. Precedence:
-/// 1. `BROKER_KEY_SECRET` env (base64url seed) — for platforms where a config
+/// 1. `BROKER_KEY_SECRET` env (`mldsa44:<base64url seed>`) — for platforms where a config
 ///    var is easier than a mounted key file (e.g. a second dokku fallback app).
 /// 2. the key file at `path` if it exists.
 /// 3. otherwise generate one and save it to `path`.
@@ -72,6 +78,9 @@ pub fn load_or_generate_keypair(path: &str) -> Result<KeyPair> {
     if let Ok(secret) = std::env::var("BROKER_KEY_SECRET") {
         let secret = secret.trim();
         if !secret.is_empty() {
+            let secret = secret.strip_prefix("mldsa44:").ok_or_else(|| {
+                anyhow::anyhow!("BROKER_KEY_SECRET must be mldsa44:<seed>; a bare value is a protocol v1 key and must be replaced, not reused")
+            })?;
             let seed = base64::Engine::decode(
                 &base64::engine::general_purpose::URL_SAFE_NO_PAD,
                 secret,
@@ -98,6 +107,11 @@ fn load_keypair(path: &str) -> Result<KeyPair> {
 
     let stored: StoredKeypair = serde_json::from_str(&contents)
         .with_context(|| "Failed to parse keypair JSON")?;
+    if stored.algorithm.as_deref() != Some(KEY_ALGORITHM) {
+        anyhow::bail!(
+            "{path} is not an {KEY_ALGORITHM} key file (a protocol v1 key?). Move it aside; a new key is generated on the next start"
+        );
+    }
 
     let mut secret_bytes = base64::Engine::decode(
         &base64::engine::general_purpose::URL_SAFE_NO_PAD,
@@ -120,6 +134,7 @@ fn save_keypair(path: &str, keypair: &KeyPair) -> Result<()> {
     );
 
     let mut stored = StoredKeypair {
+        algorithm: Some(KEY_ALGORITHM.to_string()),
         secret_key: secret_b64,
     };
 

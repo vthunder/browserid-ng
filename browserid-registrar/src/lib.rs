@@ -172,6 +172,9 @@ pub struct RegistrarState {
     /// Signs endorsements and the status list. For a self-hosting IdP this
     /// is the IdP key — endorser and issuer collapse.
     pub keypair: KeyPair,
+    /// Every key the issuer publishes (signing key plus rotation overlap):
+    /// what its own certs are verified under.
+    pub issuer_keys: browserid_core::IssuerKeys,
     /// Master switch (the broker gates this on `agent_provisioning_enabled`).
     pub enabled: bool,
     pub store: Arc<dyn RegistrarStore>,

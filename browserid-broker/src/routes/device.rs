@@ -421,7 +421,7 @@ where
     E: EmailSender,
 {
     let device_cert = DeviceCert::parse(&req.device_cert).map_err(ce)?;
-    device_cert.verify(&state.keypair.public_key()).map_err(ce)?;
+    device_cert.verify_issuer(&state.issuer_keys).map_err(ce)?;
     if device_cert.iss() != state.domain {
         return Err(BrokerError::InvalidProvisioningRequest("device cert not issued by this IdP".into()));
     }

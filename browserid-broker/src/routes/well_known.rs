@@ -96,7 +96,9 @@ where
     // DEV exception (localhost only): the fallback fetcher's
     // dev_local_broker path has no record to consult and, by design, trusts
     // the keys a localhost broker serves here.
-    doc.keys = vec![state.keypair.public_key()];
+    doc.keys = state.issuer_keys.keys().to_vec();
+    doc.key_statement = state.key_statement.clone();
+    doc.contact = state.contact.clone();
 
     Json(doc)
 }

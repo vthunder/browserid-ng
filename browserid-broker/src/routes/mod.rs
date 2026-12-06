@@ -82,6 +82,7 @@ where
         browserid_registrar::RegistrarState {
             domain: state.domain.clone(),
             keypair: state.keypair.clone(),
+            issuer_keys: state.issuer_keys.clone(),
             enabled: state.agent_provisioning_enabled,
             store: Arc::new(crate::registrar_glue::BrokerRegistrarStore {
                 user_store: state.user_store.clone(),

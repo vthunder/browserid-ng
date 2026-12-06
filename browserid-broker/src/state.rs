@@ -25,6 +25,14 @@ pub struct MockPrimaryIdp {
 pub struct AppState<U: UserStore, S: SessionStore, E: EmailSender> {
     /// The broker's signing keypair
     pub keypair: KeyPair,
+    /// Every key this issuer currently publishes: the signing key first,
+    /// then keys in rotation overlap (the next key before it signs, the
+    /// previous one until what it signed has expired). Protocol v2 §3.
+    pub issuer_keys: browserid_core::IssuerKeys,
+    /// The key statement served in the support document (§3.5).
+    pub key_statement: Option<String>,
+    /// Contact address for attester notices (§3.1).
+    pub contact: Option<String>,
     /// The broker's domain (e.g., "localhost:3000")
     pub domain: String,
     /// User and email storage
@@ -184,6 +192,9 @@ impl<U: UserStore, S: SessionStore, E: EmailSender> AppState<U, S, E> {
     ) -> Self {
         let domain_for_idp = domain.clone();
         Self {
+            issuer_keys: browserid_core::IssuerKeys::single(keypair.public_key()).expect("mldsa44 signing key"),
+            key_statement: None,
+            contact: None,
             keypair,
             domain,
             user_store: Arc::new(user_store),
@@ -216,6 +227,24 @@ impl<U: UserStore, S: SessionStore, E: EmailSender> AppState<U, S, E> {
         }
     }
 
+    /// Publish `overlap` keys beside the signing key and sign the key
+    /// statement naming the whole set. The statement is always signed by
+    /// the signing key: when a next key is announced that is the current
+    /// (attested) key, and by the time the next key signs it is attested too.
+    pub fn publish_issuer_keys(&mut self, overlap: Vec<browserid_core::PublicKey>) -> Result<(), String> {
+        let mut keys = vec![self.keypair.public_key()];
+        for k in overlap {
+            if !keys.contains(&k) {
+                keys.push(k);
+            }
+        }
+        let statement = browserid_core::KeyStatement::create(&self.domain, &keys, &self.keypair)
+            .map_err(|e| e.to_string())?;
+        self.issuer_keys = browserid_core::IssuerKeys::new(keys).map_err(|e| e.to_string())?;
+        self.key_statement = Some(statement.encoded().to_string());
+        Ok(())
+    }
+
     /// Create AppState with pre-wrapped Arc stores (useful for testing)
     pub fn new_with_arcs(
         keypair: KeyPair,
@@ -226,6 +255,9 @@ impl<U: UserStore, S: SessionStore, E: EmailSender> AppState<U, S, E> {
     ) -> Self {
         let domain_for_idp = domain.clone();
         Self {
+            issuer_keys: browserid_core::IssuerKeys::single(keypair.public_key()).expect("mldsa44 signing key"),
+            key_statement: None,
+            contact: None,
             keypair,
             domain,
             user_store,

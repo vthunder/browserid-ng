@@ -720,7 +720,7 @@ pub(crate) async fn recorded_config_cert(
     let iss = config_cert.iss().to_string();
     if iss == state.domain {
         config_cert
-            .verify(&state.keypair.public_key())
+            .verify_issuer(&state.issuer_keys)
             .map_err(|_| vfail("config_cert_invalid", "config cert is not signed by this registrar's IdP"))?;
     } else {
         let resolver = state.issuer_resolver.as_ref().ok_or_else(|| {
@@ -1480,7 +1480,7 @@ pub(crate) async fn warrant_request_core(
     // the guestbook demo, 2026-07-25).
     if device_cert.iss() == state.domain {
         device_cert
-            .verify(&state.keypair.public_key())
+            .verify_issuer(&state.issuer_keys)
             .map_err(|_| bad("device cert not signed by this registrar's IdP"))?;
     } else {
         let agent_domain = browserid_core::identity::email_domain(req.identity.trim())
