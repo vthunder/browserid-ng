@@ -14,12 +14,13 @@ use crate::store::{SessionStore, UserStore};
 /// GET /.well-known/browserid
 ///
 /// Host-aware: when the request arrives on the hosted-primary IdP host (what
-/// tenants name in their DNSSEC `host=`, bean g5qt), serve the tenant §7
-/// support document — no key (each tenant's key lives in its own DNS record),
-/// pointing at the `/idp/*` surface. Otherwise serve the broker's own doc.
+/// tenants name in their record's `host=`, bean g5qt), serve the tenant §7
+/// support document, pointing at the `/idp/*` surface, with the keys of the
+/// tenant named by `?domain=`. Otherwise serve the broker's own doc.
 pub async fn get_support_document<U, S, E>(
     State(state): State<Arc<AppState<U, S, E>>>,
     headers: axum::http::HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Json<SupportDocument>
 where
     U: UserStore,
@@ -36,7 +37,18 @@ where
     if !state.idp_host.eq_ignore_ascii_case(&state.domain)
         && host.eq_ignore_ascii_case(&state.idp_host)
     {
-        return Json(super::hosted_idp::tenant_support_document(state.wallet_origins(&state.idp_host)));
+        let mut doc = super::hosted_idp::tenant_support_document(state.wallet_origins(&state.idp_host));
+        // One host serves every tenant, so the keys served are those of the
+        // tenant the caller names (`?domain=<tenant>`). They are untrusted
+        // until matched against that tenant's own `_browserid` record.
+        if let Some(domain) = query.get("domain") {
+            if let Ok(Some(tenant)) = state.user_store.get_tenant(&domain.to_ascii_lowercase()) {
+                if let Ok(key) = browserid_core::PublicKey::parse(&tenant.public_key) {
+                    doc.keys = vec![key];
+                }
+            }
+        }
+        return Json(doc);
     }
 
     let mut doc = SupportDocument::new()

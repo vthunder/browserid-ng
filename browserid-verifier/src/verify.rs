@@ -107,10 +107,29 @@ fn read_capped_blocking(mut response: reqwest::blocking::Response) -> std::io::R
 
 impl SupportDocumentFetcher for HttpFetcher {
     fn fetch(&self, domain: &str) -> CoreResult<SupportDocument> {
+        self.fetch_for(domain, None)
+    }
+}
+
+impl HttpFetcher {
+    /// Fetch the support document served at `domain`. When the document is
+    /// being fetched from a `host=` on behalf of another issuer, `issuer`
+    /// names that issuer (`?domain=<issuer>`), so a host that serves many
+    /// issuers can answer with that issuer's keys.
+    pub fn fetch_for(&self, domain: &str, issuer: Option<&str>) -> CoreResult<SupportDocument> {
         self.check_public(domain)?;
+        let query = match issuer {
+            None => String::new(),
+            Some(i) if !i.is_empty() && i.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') => {
+                format!("?domain={}", i.to_ascii_lowercase())
+            }
+            Some(i) => {
+                return Err(CoreError::DiscoveryFailed { domain: domain.to_string(), reason: format!("bad issuer name {i:?}") })
+            }
+        };
         // Try HTTPS first, then HTTP if allowed
-        let https_url = format!("https://{}/.well-known/browserid", domain);
-        let http_url = format!("http://{}/.well-known/browserid", domain);
+        let https_url = format!("https://{}/.well-known/browserid{}", domain, query);
+        let http_url = format!("http://{}/.well-known/browserid{}", domain, query);
 
         let response = self.client.get(&https_url).send();
 

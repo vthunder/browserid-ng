@@ -12,13 +12,14 @@ use crate::error::VerifierError;
 use crate::verify::HttpFetcher;
 
 /// Wrapper to run sync HTTP fetch in a blocking task
-async fn fetch_blocking(host: &str) -> Result<SupportDocument, VerifierError> {
+async fn fetch_blocking(host: &str, issuer: Option<&str>) -> Result<SupportDocument, VerifierError> {
     let host = host.to_string();
+    let issuer = issuer.map(str::to_string);
 
     // Run in blocking task since reqwest::blocking::Client isn't Send
     let result = tokio::task::spawn_blocking(move || {
         let fetcher = HttpFetcher::new();
-        fetcher.fetch(&host)
+        fetcher.fetch_for(&host, issuer.as_deref())
     })
     .await
     .map_err(|e| VerifierError::Discovery(format!("Blocking task failed: {}", e)))?;
@@ -201,7 +202,9 @@ async fn resolve_with_dnssec_key(
     record: browserid_core::DnsRecord,
 ) -> Result<SupportDocument, VerifierError> {
     let host = record.well_known_host(domain);
-    let doc = fetch_blocking(host).await?;
+    // A `host=` may serve many issuers: say which one this fetch is for.
+    let issuer = record.host.as_ref().map(|_| domain);
+    let doc = fetch_blocking(host, issuer).await?;
     let keys = browserid_dnssec::issuer_keys(&record, &doc.keys).map_err(|e| {
         VerifierError::Discovery(format!("{host} serves no key that {domain}'s _browserid record vouches for: {e}"))
     })?;

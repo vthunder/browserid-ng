@@ -31,7 +31,7 @@ fn ctx() -> TestContext {
 async fn file(ctx: &TestContext, handle: Option<&str>) -> String {
     let device_kp = KeyPair::generate();
     let mut body = json!({
-        "provisioning_pubkey": { "algorithm": "Ed25519", "publicKey": device_kp.public_key().to_typed() },
+        "provisioning_pubkey": device_kp.public_key().to_typed(),
     });
     if let Some(h) = handle {
         body["requested_handles"] = json!({ "names": [h] });

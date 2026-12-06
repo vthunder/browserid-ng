@@ -77,7 +77,7 @@ async fn merged_request_prepare_approve_single_pickup() {
     let r = server
         .post("/agent-provision/request")
         .json(&json!({
-            "provisioning_pubkey": { "algorithm": "Ed25519", "publicKey": device_kp.public_key().to_typed() },
+            "provisioning_pubkey": device_kp.public_key().to_typed(),
             "requested_handles": { "names": ["alice+poster"] },
             "namespace": "services",
             "grants": [{ "audience": AUDIENCE, "scopes": ["action:post"] }],
@@ -311,7 +311,7 @@ async fn primary_signed_device_cert_is_validated_and_delivered() {
     let r = server
         .post("/agent-provision/request")
         .json(&json!({
-            "provisioning_pubkey": { "algorithm": "Ed25519", "publicKey": device_kp.public_key().to_typed() },
+            "provisioning_pubkey": device_kp.public_key().to_typed(),
             "requested_handles": { "names": ["dan+poster"] },
             "namespace": "services",
             "grants": [{ "audience": AUDIENCE, "scopes": ["action:post"] }],
@@ -509,7 +509,7 @@ async fn hosted_tenant_agent_cert_allows_the_serving_host_mint() {
     let r = server
         .post("/agent-provision/request")
         .json(&json!({
-            "provisioning_pubkey": { "algorithm": "Ed25519", "publicKey": device_kp.public_key().to_typed() },
+            "provisioning_pubkey": device_kp.public_key().to_typed(),
             "requested_handles": { "names": ["dan+poster"] },
             "namespace": "services",
             "grants": [{ "audience": AUDIENCE, "scopes": ["action:post"] }],
@@ -601,7 +601,7 @@ async fn as_you_service_provisions_under_the_users_own_identity() {
     let r = server
         .post("/agent-provision/request")
         .json(&json!({
-            "provisioning_pubkey": { "algorithm": "Ed25519", "publicKey": device_kp.public_key().to_typed() },
+            "provisioning_pubkey": device_kp.public_key().to_typed(),
             "namespace": "services",
             "grants": [{ "audience": AUDIENCE, "scopes": ["action:post"] }],
             "label": "mingo poster",
@@ -689,7 +689,7 @@ async fn grantless_request_still_completes_without_prepare() {
     let r = server
         .post("/agent-provision/request")
         .json(&json!({
-            "provisioning_pubkey": { "algorithm": "Ed25519", "publicKey": device_kp.public_key().to_typed() },
+            "provisioning_pubkey": device_kp.public_key().to_typed(),
             "requested_handles": { "names": ["alice+bot"] },
         }))
         .await;
@@ -731,7 +731,7 @@ async fn user_chosen_identity_mode_overrides_the_request() {
     let r = server
         .post("/agent-provision/request")
         .json(&json!({
-            "provisioning_pubkey": { "algorithm": "Ed25519", "publicKey": kp1.public_key().to_typed() },
+            "provisioning_pubkey": kp1.public_key().to_typed(),
             "requested_handles": { "names": ["alice+suggested"] },
         }))
         .await;
@@ -751,7 +751,7 @@ async fn user_chosen_identity_mode_overrides_the_request() {
     let r = server
         .post("/agent-provision/request")
         .json(&json!({
-            "provisioning_pubkey": { "algorithm": "Ed25519", "publicKey": kp2.public_key().to_typed() },
+            "provisioning_pubkey": kp2.public_key().to_typed(),
         }))
         .await;
     let code2 = r.json::<Value>()["code"].as_str().unwrap().to_string();
@@ -770,7 +770,7 @@ async fn user_chosen_identity_mode_overrides_the_request() {
     let r = server
         .post("/agent-provision/request")
         .json(&json!({
-            "provisioning_pubkey": { "algorithm": "Ed25519", "publicKey": kp3.public_key().to_typed() },
+            "provisioning_pubkey": kp3.public_key().to_typed(),
         }))
         .await;
     let code3 = r.json::<Value>()["code"].as_str().unwrap().to_string();
@@ -810,7 +810,7 @@ async fn delegated_foreign_grantee_is_warrant_only() {
     let r = server
         .post("/agent-provision/request")
         .json(&json!({
-            "provisioning_pubkey": { "algorithm": "Ed25519", "publicKey": device_kp.public_key().to_typed() },
+            "provisioning_pubkey": device_kp.public_key().to_typed(),
             "grantor": DELEGATOR,
             "grantee": GRANTEE,
             "grantee_holder": GRANTEE_HOLDER,
@@ -874,7 +874,7 @@ async fn delegated_foreign_grantee_is_warrant_only() {
     ).unwrap();
     common::record_config_cert(&store2, DELEGATOR, &cfg2);
     let r = server2.post("/agent-provision/request").json(&json!({
-        "provisioning_pubkey": { "algorithm": "Ed25519", "publicKey": device_kp.public_key().to_typed() },
+        "provisioning_pubkey": device_kp.public_key().to_typed(),
         "grantor": DELEGATOR, "grantee": GRANTEE, "grantee_holder": GRANTEE_HOLDER,
         "grants": [{ "audience": AUDIENCE, "scopes": ["action:post"] }],
     })).await;

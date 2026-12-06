@@ -34,7 +34,7 @@ fn list_token(key: &KeyPair, uri: &str, iat: i64, ttl: i64) -> String {
         "ttl": ttl,
         "status_list": { "bits": 1, "lst": StatusList::from_revoked([], 8).encode().unwrap() },
     });
-    let h = B64.encode(r#"{"alg":"EdDSA","typ":"JWT"}"#);
+    let h = B64.encode(format!(r#"{{"alg":"ML-DSA-44","kid":"{}","typ":"JWT"}}"#, key.public_key().key_id()));
     let c = B64.encode(claims.to_string());
     let msg = format!("{h}.{c}");
     let sig = B64.encode(key.sign(msg.as_bytes()));

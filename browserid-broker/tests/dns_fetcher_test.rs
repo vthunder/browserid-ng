@@ -9,24 +9,16 @@ use browserid_broker::DnsFetcher;
 use browserid_core::DnssecStatus;
 use tokio::io::AsyncWriteExt;
 
-/// Test that lookup for non-existent domain returns insecure or secure
-/// (depending on whether the NXDOMAIN response is DNSSEC-validated)
+/// A domain with no record is never "insecure": it is an authenticated
+/// denial (here, only under the offline test switch) or, with no attester
+/// to ask, a hard reject.
 #[tokio::test]
 async fn test_lookup_nonexistent_returns_valid_status() {
     let fetcher = DnsFetcher::new().unwrap();
-
-    // This domain almost certainly doesn't have a _browserid record
     let result = fetcher.lookup("thisdomain.doesnotexist.invalid").await;
-
-    // Should return insecure (NXDOMAIN without DNSSEC = insecure)
-    // or secure (if the resolver validates the NXDOMAIN via DNSSEC)
-    assert!(
-        result.dnssec_status == DnssecStatus::Insecure
-            || result.dnssec_status == DnssecStatus::Secure,
-        "Expected Insecure or Secure (NXDOMAIN), got {:?}",
-        result.dnssec_status
-    );
     assert!(result.record.is_none());
+    let expected = if browserid_broker::dns_fetcher::offline_for_tests() { DnssecStatus::Secure } else { DnssecStatus::Bogus };
+    assert_eq!(result.dnssec_status, expected);
 }
 
 /// Test that fetcher can be created with default resolver

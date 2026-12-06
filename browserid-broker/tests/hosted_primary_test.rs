@@ -98,7 +98,20 @@ async fn tenant_login_issue_mint_and_status() {
         .json();
     assert_eq!(doc["device-authorization"], "/idp/device-authorize");
     assert_eq!(doc["access-cert"], "/idp/access_cert");
-    assert!(doc.get("public-key").is_none(), "tenant doc carries no key");
+    assert!(doc.get("public-key").is_none() && doc.get("keys").is_none(), "no tenant named: no key");
+    // Asked for a tenant, it serves that tenant's key and no other.
+    let doc: Value = server
+        .get(&format!("/.well-known/browserid?domain={TENANT}"))
+        .add_header("host", IDP_HOST)
+        .await
+        .json();
+    assert_eq!(doc["keys"].as_array().unwrap().len(), 1);
+    let doc: Value = server
+        .get("/.well-known/browserid?domain=not-a-tenant.example")
+        .add_header("host", IDP_HOST)
+        .await
+        .json();
+    assert!(doc.get("keys").is_none());
 
     // A fresh roster user must change password first: login flags it, and
     // device-cert issuance is refused until it happens.

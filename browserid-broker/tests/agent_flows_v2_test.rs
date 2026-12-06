@@ -174,8 +174,7 @@ async fn two_stage_provision_then_known_agent() {
     let r = server
         .post("/agent-provision/request")
         .json(&json!({
-            "provisioning_pubkey": { "algorithm": "Ed25519",
-                "publicKey": device_kp.public_key().to_typed() },
+            "provisioning_pubkey": device_kp.public_key().to_typed(),
             "requested_handles": { "names": ["alice+bsky"] },
             "grants": [{ "audience": AUDIENCE, "scopes": ["post"] }],
             "label": "Bluesky poster",
@@ -310,8 +309,7 @@ async fn grants_stage_decline_still_delivers_the_credential() {
     let r = server
         .post("/agent-provision/request")
         .json(&json!({
-            "provisioning_pubkey": { "algorithm": "Ed25519",
-                "publicKey": device_kp.public_key().to_typed() },
+            "provisioning_pubkey": device_kp.public_key().to_typed(),
             "requested_handles": { "names": ["alice+quiet"] },
             "grants": [{ "audience": AUDIENCE, "scopes": ["post"] }],
         }))

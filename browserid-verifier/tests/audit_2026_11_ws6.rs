@@ -58,7 +58,7 @@ struct Mock {
 impl Mock {
     fn lookup(&self, domain: &str) -> Result<FallbackResult, VerifierError> {
         let doc = |k: &PublicKey| -> SupportDocument {
-            serde_json::from_value(json!({ "public-key": serde_json::to_value(k).unwrap() })).unwrap()
+            SupportDocument::new().with_discovered_key(k.clone())
         };
         if let Some(k) = self.primaries.get(domain) {
             return Ok(FallbackResult {

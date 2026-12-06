@@ -572,7 +572,7 @@
       "status": "failure"
     },
     "A-REJ-25": {
-      "reason": "Signature verification failed",
+      "reason": "Invalid key: no issuer key with kid c68c1fa6a3c1fd65",
       "status": "failure"
     },
     "A-REJ-26": {
@@ -642,6 +642,34 @@
           "uri": "https://browserid.me/.well-known/browserid-status"
         }
       ]
+    },
+    "P-ALG-01": {
+      "reason": "Invalid key: issuer-signed object has no kid",
+      "status": "failure"
+    },
+    "P-ALG-02": {
+      "reason": "Invalid key: no issuer key with kid c68c1fa6a3c1fd65",
+      "status": "failure"
+    },
+    "P-ALG-03": {
+      "reason": "Invalid provisioning material: warrant: JWS alg does not match the key's algorithm",
+      "status": "failure"
+    },
+    "P-ALG-04": {
+      "reason": "Invalid provisioning material: warrant: JWS alg does not match the key's algorithm",
+      "status": "failure"
+    },
+    "P-ALG-05": {
+      "reason": "parse: JSON error: invalid type: map, expected a string at line 1 column 118",
+      "status": "failure"
+    },
+    "P-ALG-06": {
+      "reason": "parse: JSON error: Invalid key: key has no algorithm name at line 1 column 1870",
+      "status": "failure"
+    },
+    "P-ALG-07": {
+      "reason": "parse: JSON error: Unsupported algorithm: ed25519 at line 1 column 171",
+      "status": "failure"
     },
     "P-AUD-01": {
       "reason": "Invalid provisioning material: assertion: audience mismatch",
@@ -906,7 +934,7 @@
       "status": "failure"
     },
     "P-ISS-07": {
-      "reason": "parse: JSON error: missing field `iss` at line 1 column 289",
+      "reason": "parse: JSON error: missing field `iss` at line 1 column 1968",
       "status": "failure"
     },
     "P-OK-01": {
@@ -1260,7 +1288,7 @@
       "status": "failure"
     },
     "P-SHAPE-04": {
-      "reason": "parse: JSON error: missing field `grantor` at line 1 column 340",
+      "reason": "parse: JSON error: missing field `grantor` at line 1 column 2019",
       "status": "failure"
     },
     "P-SHAPE-05": {
@@ -1272,11 +1300,11 @@
       "status": "failure"
     },
     "P-SIG-01": {
-      "reason": "Signature verification failed",
+      "reason": "Invalid key: no issuer key with kid c68c1fa6a3c1fd65",
       "status": "failure"
     },
     "P-SIG-02": {
-      "reason": "Signature verification failed",
+      "reason": "Invalid key: no issuer key with kid c68c1fa6a3c1fd65",
       "status": "failure"
     },
     "P-SIG-03": {
@@ -1292,11 +1320,11 @@
       "status": "failure"
     },
     "P-SIG-06": {
-      "reason": "Invalid provisioning material: warrant: unexpected JWS alg (only EdDSA is accepted)",
+      "reason": "Invalid provisioning material: warrant: JWS alg does not match the key's algorithm",
       "status": "failure"
     },
     "P-SIG-07": {
-      "reason": "Invalid key: signature must be 64 bytes",
+      "reason": "Signature verification failed",
       "status": "failure"
     },
     "P-STAT-01": {
@@ -1332,7 +1360,7 @@
       "status": "failure"
     },
     "P-STAT-09": {
-      "reason": "parse: JSON error: missing field `idx` at line 1 column 268",
+      "reason": "parse: JSON error: missing field `idx` at line 1 column 1947",
       "status": "failure"
     },
     "P-TIME-01": {
@@ -1465,11 +1493,11 @@
       "status": "failure"
     },
     "P-TYP-07": {
-      "reason": "parse: JSON error: unknown variant `signing`, expected `authentication` or `authorization` at line 1 column 223",
+      "reason": "parse: JSON error: unknown variant `signing`, expected `authentication` or `authorization` at line 1 column 1902",
       "status": "failure"
     },
     "P-TYP-08": {
-      "reason": "parse: JSON error: missing field `holder` at line 1 column 321",
+      "reason": "parse: JSON error: missing field `holder` at line 1 column 2000",
       "status": "failure"
     },
     "P-TYP-09": {
