@@ -12,7 +12,7 @@
     "README.md"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=24.7"
   },
   "dependencies": {
     "@browserid-ng/agent": "^1.0.0",

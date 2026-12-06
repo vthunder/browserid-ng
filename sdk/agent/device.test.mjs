@@ -5,10 +5,11 @@ import assert from "node:assert/strict";
 
 import { requestProvision, requestWarrants, requestProof, DeviceAgent } from "./src/device.mjs";
 import { createHash } from "node:crypto";
-import { KeyPair, publicKeyField, decodeJwtClaims, PublicKey, b64u } from "./src/crypto.mjs";
+import { readFileSync } from "node:fs";
+import { KeyPair, decodeJwtClaims, PublicKey, b64u, keyId, fingerprint, verifyJws } from "./src/crypto.mjs";
 import { nowS } from "./src/protocol.mjs";
 
-const HDR = { alg: "EdDSA", typ: "JWT" };
+const HDR = { typ: "JWT" };
 const BROKER = "https://broker.test";
 const IDP = "https://idp.test";
 const IDP_DOMAIN = "idp.test";
@@ -38,7 +39,7 @@ function mockServer({ pendingPolls = 1, managed = false } = {}) {
       purpose: "authentication",
       holder: HOLDER,
       identities: [EMAIL],
-      "public-key": publicKeyField(devicePubB64),
+      "public-key": devicePubB64,
       ...(managed ? { managed: true } : {}),
     });
 
@@ -58,7 +59,7 @@ function mockServer({ pendingPolls = 1, managed = false } = {}) {
     const body = JSON.parse(init.body);
     if (url === `${BROKER}/agent-provision/request`) {
       state.seen.request = body;
-      state.deviceCert = issueDeviceCert(body.provisioning_pubkey.publicKey);
+      state.deviceCert = issueDeviceCert(body.provisioning_pubkey);
       return json({
         success: true,
         code: "dev-code",
@@ -85,14 +86,14 @@ function mockServer({ pendingPolls = 1, managed = false } = {}) {
       state.mints.push(req);
       const devClaims = decodeJwtClaims(body.device_cert);
       // The access request must be signed by the key the device cert certifies.
-      const devPub = PublicKey.fromB64u(devClaims["public-key"].publicKey);
+      const devPub = PublicKey.parse(devClaims["public-key"]);
       const [h, p, sig] = body.access_request.split(".");
       assert.ok(devPub.verify(`${h}.${p}`, sig), "access request signed by the device key");
       assert.equal(req.typ, "browserid-access-request-v1");
       assert.equal(req.domain, IDP_DOMAIN, "pinned to this IdP");
       assert.equal(req.holder, devClaims.holder, "holder copied from the device cert");
       assert.ok(req.jti, "single-use nonce present");
-      assert.notEqual(req["access-key"].publicKey, devClaims["public-key"].publicKey,
+      assert.notEqual(req["access-key"], devClaims["public-key"],
         "access key must be fresh, never the device key");
       return json({
         access_cert: idpKey.jws(HDR, {
@@ -158,12 +159,12 @@ test("assertionFor builds the four-part presentation in browserid-core's order",
 test("the assertion is signed by the ACCESS key, not the device key", async () => {
   const { agent, credential } = await provisionedAgent();
   const [accessCertJws, assertionJws] = (await agent.assertionFor(AUD)).split("~");
-  const certified = decodeJwtClaims(accessCertJws)["public-key"].publicKey;
+  const certified = decodeJwtClaims(accessCertJws)["public-key"];
   const [h, p, sig] = assertionJws.split(".");
-  assert.ok(PublicKey.fromB64u(certified).verify(`${h}.${p}`, sig),
+  assert.ok(PublicKey.parse(certified).verify(`${h}.${p}`, sig),
     "assertion verifies against the key the access cert certifies");
-  const deviceKey = KeyPair.fromSeed(Buffer.from(credential.device_key, "base64url"));
-  assert.notEqual(certified, deviceKey.publicKeyB64);
+  const deviceKey = KeyPair.fromStored(credential.device_key);
+  assert.notEqual(certified, deviceKey.publicKey);
 });
 
 test("a stale access cert is re-minted; a fresh one is reused", async () => {
@@ -178,11 +179,11 @@ test("assertionWithAccessKey hands back the key that signed the presentation", a
   const { agent } = await provisionedAgent();
   const { presentation, accessKey, accessCert } = await agent.assertionWithAccessKey(AUD);
   assert.equal(presentation.split("~")[0], accessCert);
-  assert.equal(decodeJwtClaims(accessCert)["public-key"].publicKey, accessKey.publicKeyB64,
+  assert.equal(decodeJwtClaims(accessCert)["public-key"], accessKey.publicKey,
     "the returned key is the one the access cert certifies — what an RP enforces");
   // It can sign an external payload (an SBO envelope, a post attestation…).
   const sig = accessKey.sign("payload");
-  assert.ok(PublicKey.fromB64u(accessKey.publicKeyB64).verify("payload", sig));
+  assert.ok(PublicKey.parse(accessKey.publicKey).verify("payload", sig));
 });
 
 test("a warrant for another identity or audience is refused", async () => {
@@ -200,7 +201,7 @@ test("a device cert that does not certify the held key is rejected", async () =>
   const { credential, http } = await provisionedAgent();
   const other = KeyPair.generate();
   assert.throws(
-    () => new DeviceAgent({ ...credential, device_key: b64u(other.seed) }, { http }),
+    () => new DeviceAgent({ ...credential, device_key: other.stored }, { http }),
     /does not certify/,
   );
 });
@@ -274,13 +275,33 @@ test("a managed identity mints per audience and caches per audience", async () =
 
 // ---- crypto parity with browserid-core (Rust) ------------------------------
 
-test("signing is byte-identical to the Rust core (known-answer vector)", () => {
-  // Same seed (1..32) + message, cross-checked against ed25519-dalek in
-  // browserid-core/src/keys.rs. Both are RFC 8032; this locks in the encoding.
-  const kp = KeyPair.fromSeed(new Uint8Array(32).map((_, i) => i + 1));
-  assert.equal(kp.publicKeyB64, "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ");
-  assert.equal(kp.sign("aGVhZGVy.cGF5bG9hZA"),
-    "XXPvOzV0JK3iY3oG_fHIaieC3Kd9sstOtCOl8jmQIW9p8f_tDHPXaHJ-Qab_HvHOAwR706iOUcxzrl0YMDEpAw");
+test("keys and signatures agree with the Rust core (shared vectors)", () => {
+  // Seed [7; 32]: same key id and fingerprint as browserid-core / the registrar.
+  const kp = KeyPair.fromSeed(new Uint8Array(32).fill(7));
+  assert.equal(keyId(kp.publicKey), "c02189cbf5102342");
+  assert.equal(fingerprint(kp.publicKey), "C0-21-89");
+  // ML-DSA signing is hedged here, so no byte-equal signature vector: check
+  // each direction verifies instead. Rust-signed certs from the vector file:
+  const v = JSON.parse(readFileSync(new URL("../../test-vectors/device-cert-v1.json", import.meta.url), "utf8"));
+  const idp = PublicKey.parse(v.keys.idp_pub);
+  assert.equal(KeyPair.fromSeed(Buffer.from(v.keys.idp_seed_b64, "base64url")).publicKey, v.keys.idp_pub);
+  for (const cert of [v.access_cert.jws, v.config_cert.jws]) {
+    assert.ok(verifyJws(cert, idp));
+    assert.equal(JSON.parse(Buffer.from(cert.split(".")[0], "base64url")).kid, keyId(v.keys.idp_pub));
+    assert.ok(!verifyJws(cert, PublicKey.parse(kp.publicKey)), "another key does not verify");
+  }
+  // The warrant is signed by the config key, the cert's own typed key.
+  assert.ok(verifyJws(v.warrant.jws, PublicKey.parse(v.config_cert.claims["public-key"])));
+  // A header naming another algorithm is rejected even with a good signature.
+  const [h, p, sig] = kp.jws({ typ: "JWT" }, { a: 1 }).split(".");
+  assert.ok(verifyJws(`${h}.${p}.${sig}`, PublicKey.parse(kp.publicKey)));
+  const forged = Buffer.from(JSON.stringify({ typ: "JWT", alg: "PS256" })).toString("base64url");
+  assert.ok(!verifyJws(`${forged}.${p}.${sig}`, PublicKey.parse(kp.publicKey)));
+  // Malformed and untyped keys do not parse.
+  assert.throws(() => PublicKey.parse(kp.publicKey.slice("mldsa44:".length)), /unknown key algorithm/);
+  assert.throws(() => PublicKey.parse("ed25519:" + "A".repeat(43)), /unknown key algorithm/);
+  assert.throws(() => PublicKey.parse(kp.publicKey + "A"), /malformed/);
+  assert.throws(() => KeyPair.fromStored(Buffer.alloc(32).toString("base64url")), /v1/);
 });
 
 // ---------------------------------------------------------------------------
@@ -306,12 +327,13 @@ test("requestWarrants signs the filing with the device key (Proof header, bh ove
   const header = decodeJwtClaims(`${h}.${c}.${sig}`);
   const hdr = JSON.parse(Buffer.from(h, "base64url").toString());
   assert.equal(hdr.typ, "browserid-registry-proof-v1");
-  const deviceKey = KeyPair.fromSeed(Buffer.from(credential.device_key, "base64url"));
-  assert.equal(hdr.kid, createHash("sha256").update(Buffer.from(deviceKey.publicRaw)).digest("base64url"), "kid = sha256(device public key)");
+  const deviceKey = KeyPair.fromStored(credential.device_key);
+  assert.equal(hdr.kid, createHash("sha256").update(deviceKey.publicKey).digest("base64url"), "kid = sha256(typed device public key)");
+  assert.equal(hdr.alg, "ML-DSA-44");
   assert.equal(header.htm, "POST");
   assert.equal(header.htu, `${BROKER}/warrant/request`);
   assert.equal(header.bh, createHash("sha256").update(Buffer.from(seen.body, "utf8")).digest("base64url"), "bh binds the body bytes");
-  assert.ok(PublicKey.fromRaw(deviceKey.publicRaw).verify(`${h}.${c}`, sig), "signed by the device key");
+  assert.ok(PublicKey.parse(deviceKey.publicKey).verify(`${h}.${c}`, sig), "signed by the device key");
   // Without a signer the SDK refuses to file at all.
   await assert.rejects(requestWarrants(BROKER, { deviceCert: state.deviceCert, identity: EMAIL, grants: [{ audience: AUD }], http }), /sign/);
   // A bare KeyPair works too.

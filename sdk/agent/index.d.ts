@@ -34,7 +34,7 @@ export class NoWarrantError extends AgentError { audience: string; }
 // ---------------------------------------------------------------------------
 
 export interface DeviceCredential {
-  /** base64url Ed25519 seed of the device key */
+  /** the device key, `mldsa44:<base64url seed>` */
   device_key: string;
   /** the IdP-signed device cert certifying it */
   agent_device_cert: string;
@@ -151,19 +151,30 @@ export class DeviceAgent {
 export class KeyPair {
   static generate(): KeyPair;
   static fromSeed(seed: Uint8Array | Buffer): KeyPair;
-  publicKeyB64: string;
-  /** The raw seed (a copy) — an explicit read for persistence; inspect and
-   *  JSON never print it. */
+  /** From the stored form `mldsa44:<base64url seed>`; a bare (v1) value throws. */
+  static fromStored(stored: string): KeyPair;
+  readonly algorithm: "mldsa44";
+  /** The JWS `alg` of this key ("ML-DSA-44"). */
+  readonly jwsAlg: string;
+  /** The typed public key, `mldsa44:<base64url>`. */
+  publicKey: string;
+  publicRaw: Uint8Array;
+  /** The raw seed (a copy) — an explicit read; inspect and JSON never print it. */
   readonly seed: Uint8Array | undefined;
-  /** base64url Ed25519 signature over `message`. */
+  /** The form to persist, `mldsa44:<base64url seed>` — an explicit read. */
+  readonly stored: string | undefined;
+  /** base64url signature over `message`. */
   sign(message: string | Uint8Array): string;
   signRaw(message: string | Uint8Array): Uint8Array;
   jws(header: object, payload: object): string;
 }
 
 export class PublicKey {
-  static fromB64u(s: string): PublicKey;
-  static fromRaw(raw: Uint8Array | Buffer): PublicKey;
-  publicKeyB64: string;
+  /** Parse a typed key (`mldsa44:…` or `rsa3072-pss-sha256:…`). */
+  static parse(typedKey: string): PublicKey;
+  readonly algorithm: "mldsa44" | "rsa3072-pss-sha256";
+  readonly jwsAlg: string;
+  publicKey: string;
+  publicRaw: Uint8Array;
   verify(message: string | Uint8Array, sigB64u: string): boolean;
 }

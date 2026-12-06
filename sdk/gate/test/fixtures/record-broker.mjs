@@ -5,7 +5,7 @@
 import { randomBytes } from "node:crypto";
 
 const b64uJson = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
-const fakeJws = (claims) => `${b64uJson({ alg: "EdDSA", typ: "JWT" })}.${b64uJson(claims)}.sig`;
+const fakeJws = (claims) => `${b64uJson({ typ: "JWT" })}.${b64uJson(claims)}.sig`;
 const nowS = () => Math.floor(Date.now() / 1000);
 
 export function createRecordBroker({ brokerOrigin, adminEmail }) {

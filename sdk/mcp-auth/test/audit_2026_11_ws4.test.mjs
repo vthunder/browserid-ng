@@ -26,7 +26,7 @@ const MEMBER = "erin@example.com";
 const REDIRECT = "https://claude.ai/api/mcp/auth_callback";
 const nowS = () => Math.floor(Date.now() / 1000);
 const b64uJson = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
-const fakeJws = (c) => `${b64uJson({ alg: "EdDSA", typ: "JWT" })}.${b64uJson(c)}.sig`;
+const fakeJws = (c) => `${b64uJson({ typ: "JWT" })}.${b64uJson(c)}.sig`;
 const record = (claims) =>
   `${fakeJws({ typ: "browserid-warrant-v2", iat: nowS(), exp: nowS() + 86400, ...claims })}~${fakeJws({
     typ: "browserid-device-cert-v1",

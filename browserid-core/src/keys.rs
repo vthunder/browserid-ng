@@ -372,6 +372,16 @@ impl From<PublicKey> for IssuerKeys {
 mod tests {
     use super::*;
 
+    /// A seed derives the same key here and in Node (`node:crypto`, seed-only
+    /// PKCS#8): the agent SDK stores seeds, so the two must agree.
+    #[test]
+    fn seed_derivation_matches_node() {
+        use sha2::{Digest, Sha256};
+        let kp = KeyPair::from_seed(&[7u8; 32]).unwrap();
+        let h = Sha256::digest(kp.public_key().raw());
+        assert_eq!(h[..8], [0x86, 0xc7, 0x69, 0xd3, 0xb4, 0x68, 0xde, 0x48]);
+    }
+
     pub(crate) fn rsa() -> RsaKeyPair {
         RsaKeyPair::from_pkcs8(include_bytes!("../tests/fixtures/TEST-ONLY-rsa3072.pk8")).unwrap()
     }

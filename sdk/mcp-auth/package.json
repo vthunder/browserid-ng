@@ -23,7 +23,7 @@
     "@browserid-ng/agent": "^1.0.0"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=24.7"
   },
   "keywords": [
     "browserid",

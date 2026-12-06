@@ -633,7 +633,7 @@ async function cliProvision(handle, displayWords) {
   const label = displayWords?.length ? displayWords.join(" ") : tag[0].toUpperCase() + tag.slice(1);
   const pending = await requestProvision(BROKER, { handle: tag, label });
   writePrivate(PENDING_PROVISION, {
-    seed: b64u(pending.deviceKey.seed),
+    seed: pending.deviceKey.stored,
     code: pending.code,
     broker: BROKER,
     verificationUriComplete: pending.verificationUriComplete,

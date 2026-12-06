@@ -36,7 +36,7 @@ const MEMBER_CASED = "Erin@example.com"; // a DISTINCT identity under spec §5
 const ADMIN_CASED = "Admin@example.com";
 
 const b64uJson = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
-const fakeJws = (c) => `${b64uJson({ alg: "EdDSA", typ: "JWT" })}.${b64uJson(c)}.sig`;
+const fakeJws = (c) => `${b64uJson({ typ: "JWT" })}.${b64uJson(c)}.sig`;
 const nowS = () => Math.floor(Date.now() / 1000);
 const record = (claims) =>
   `${fakeJws({ typ: "browserid-warrant-v2", iat: nowS(), exp: nowS() + 86400, ...claims })}~${fakeJws({ typ: "browserid-device-cert-v1", purpose: "authorization" })}`;

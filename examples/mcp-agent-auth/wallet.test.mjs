@@ -11,10 +11,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { KeyPair, publicKeyField, decodeJwtClaims, b64u } from "../../sdk/agent/src/crypto.mjs";
+import { KeyPair, decodeJwtClaims, b64u } from "../../sdk/agent/src/crypto.mjs";
 import { nowS } from "../../sdk/agent/src/protocol.mjs";
 
-const HDR = { alg: "EdDSA", typ: "JWT" };
+const HDR = { typ: "JWT" };
 
 // A real-HTTP mock broker+IdP that auto-approves warrants (no human).
 function startMockBroker() {
@@ -37,7 +37,7 @@ function startMockBroker() {
         const email = `${r.name}@${domain}`;
         return send({ email, cert: issuerKey.jws(HDR, {
           typ: "browserid-agent-cert-v1", iss: domain, iat: nowS(), exp: nowS() + 6 * 3600,
-          "public-key": publicKeyField(r["agent-key"].publicKey), principal: { email },
+          "public-key": r["agent-key"].publicKey, principal: { email },
           agent: { parent: "alice@mingo.place" }, registrar: `http://${domain}`,
           status: { uri: `http://${domain}/s`, idx: 1 } }) });
       }
@@ -71,11 +71,11 @@ test("wallet MCP server: authorize → get_assertion over MCP (no shell)", async
   // A credential whose broker+idp point at the mock, with one reserved name.
   const userKey = mock.userKey;
   const uCert = userKey.jws(HDR, { iss: "mingo.place", exp: nowS() + 99999, iat: nowS(),
-    "public-key": publicKeyField(userKey.publicKeyB64), principal: { email: "alice@mingo.place" } });
+    "public-key": userKey.publicKey, principal: { email: "alice@mingo.place" } });
   const pCert = userKey.jws(HDR, { typ: "browserid-provisioning-cert-v1", iss: "alice@mingo.place",
-    iat: nowS(), exp: nowS() + 99999, "public-key": publicKeyField(mock.provKey.publicKeyB64),
+    iat: nowS(), exp: nowS() + 99999, "public-key": mock.provKey.publicKey,
     constraint: { names: ["researcher"], patterns: [] } });
-  const credential = { secret_key: b64u(mock.provKey.seed), delegation: `${uCert}~${pCert}`, broker: base, idp: base };
+  const credential = { secret_key: mock.provKey.stored, delegation: `${uCert}~${pCert}`, broker: base, idp: base };
 
   const credPath = join(tmpdir(), `wallet-test-cred-${process.pid}.json`);
   const idPath = join(tmpdir(), `wallet-test-id-${process.pid}.json`);

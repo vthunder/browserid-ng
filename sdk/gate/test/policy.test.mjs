@@ -32,7 +32,7 @@ const STRANGER = "sam@example.com";
 const REDIRECT = "http://127.0.0.1:9/cb";
 
 const b64uJson = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
-const fakeJws = (claims) => `${b64uJson({ alg: "EdDSA", typ: "JWT" })}.${b64uJson(claims)}.sig`;
+const fakeJws = (claims) => `${b64uJson({ typ: "JWT" })}.${b64uJson(claims)}.sig`;
 const nowS = () => Math.floor(Date.now() / 1000);
 
 const connectionRecord = (who, idx) => `${fakeJws({

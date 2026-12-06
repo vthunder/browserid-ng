@@ -22,7 +22,7 @@ const REDIRECT = "https://claude.ai/api/mcp/auth_callback";
 const BINDING_ID = "cn_8f3a";
 
 const b64uJson = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
-const fakeJws = (claims) => `${b64uJson({ alg: "EdDSA", typ: "JWT" })}.${b64uJson(claims)}.c2ln`;
+const fakeJws = (claims) => `${b64uJson({ typ: "JWT" })}.${b64uJson(claims)}.c2ln`;
 const nowS = () => Math.floor(Date.now() / 1000);
 
 const RECORD = `${fakeJws({

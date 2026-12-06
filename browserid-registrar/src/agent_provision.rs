@@ -142,10 +142,10 @@ fn new_user_code() -> String {
 
 /// First 3 bytes of SHA-256(pubkey) as `4F-2A-9C` — matches the SDK's
 /// `fingerprint()`; shown on the page for pairing confirmation.
-fn fingerprint(pubkey_b64: &str) -> String {
+fn fingerprint(typed_key: &str) -> String {
+    // The first 3 bytes of the key hash (SHA-256 over the typed key string).
     use sha2::{Digest, Sha256};
-    let raw = B64.decode(pubkey_b64).unwrap_or_default();
-    let h = Sha256::digest(&raw);
+    let h = Sha256::digest(typed_key.as_bytes());
     h[..3].iter().map(|b| format!("{:02X}", b)).collect::<Vec<_>>().join("-")
 }
 
@@ -1544,13 +1544,12 @@ mod tests {
 
     #[test]
     fn fingerprint_matches_sdk_known_answer() {
-        // Same vector as the JS SDK's fingerprint(): pubkey for seed 1..32.
-        let pubkey = "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ";
-        let fp = fingerprint(pubkey);
-        assert_eq!(fp.len(), 8); // "XX-XX-XX"
-        assert!(fp.chars().all(|c| c.is_ascii_hexdigit() || c == '-'));
-        // deterministic
-        assert_eq!(fingerprint(pubkey), fp);
+        // Same vector as the JS SDK's fingerprint(): the key for seed [7; 32].
+        let key = browserid_core::KeyPair::from_seed(&[7u8; 32]).unwrap().public_key();
+        assert_eq!(fingerprint(&key.to_typed()), "C0-21-89");
+        assert_eq!(key.key_id(), "c02189cbf5102342");
+        let other = browserid_core::KeyPair::from_seed(&[8u8; 32]).unwrap().public_key();
+        assert_ne!(fingerprint(&other.to_typed()), "C0-21-89");
     }
 
     /// The three owned shapes differ ONLY in the warrant's grantor, so pin that

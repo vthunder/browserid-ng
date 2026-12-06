@@ -194,7 +194,7 @@ export function createMcpAuth(opts: McpAuthOptions): McpAuth;
 
 /** The gateway agent's device credential (the wallet's ~/.browserid shape). */
 export interface DeviceCredential {
-  /** base64url 32-byte Ed25519 seed. */
+  /** `mldsa44:<base64url 32-byte seed>`. */
   device_key: string;
   /** The IdP-signed agent device cert (JWS). */
   agent_device_cert: string;

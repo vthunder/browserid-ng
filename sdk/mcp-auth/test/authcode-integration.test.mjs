@@ -31,18 +31,18 @@ const HUMAN = "dan@example.com";
 const REDIRECT = "https://claude.ai/api/mcp/auth_callback";
 
 const b64uJson = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
-const fakeJws = (claims) => `${b64uJson({ alg: "EdDSA", typ: "JWT" })}.${b64uJson(claims)}.c2ln`;
+const fakeJws = (claims) => `${b64uJson({ typ: "JWT" })}.${b64uJson(claims)}.c2ln`;
 const nowS = () => Math.floor(Date.now() / 1000);
 
 // The gateway's credential (a real device keypair; certs are canned claims —
 // the MOCK broker doesn't verify signatures, the real one does).
 const gatewayKp = KeyPair.generate();
 const credential = {
-  device_key: Buffer.from(gatewayKp.seed).toString("base64url"),
+  device_key: gatewayKp.stored,
   agent_device_cert: fakeJws({
     typ: "browserid-device-cert-v1",
     iss: new URL(BROKER).host, // the IdP that signed it: the only host the agent mints at (W4-41)
-    "public-key": { algorithm: "Ed25519", publicKey: gatewayKp.publicKeyB64 },
+    "public-key": gatewayKp.publicKey,
     holder: "svc.gate1",
     identities: [GATEWAY],
     purpose: "authentication",

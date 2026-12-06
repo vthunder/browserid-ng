@@ -1,8 +1,8 @@
 // Wire artifacts for the agent protocol, matching browserid-core exactly.
 // Signing input, header, and field names per the porting spec.
-import { KeyPair, publicKeyField } from "./crypto.mjs";
+import { KeyPair } from "./crypto.mjs";
 
-const HEADER = { alg: "EdDSA", typ: "JWT" }; // JSON.stringify → {"alg":"EdDSA","typ":"JWT"}
+const HEADER = { typ: "JWT" }; // KeyPair.jws adds the key's own `alg`
 export const ASSERTION_VALIDITY_S = 5 * 60;
 
 export const nowS = () => Math.floor(Date.now() / 1000);
@@ -23,7 +23,7 @@ const ACCESS_REQUEST_VALIDITY_S = 10 * 60;
 /** A `browserid-access-request-v1`, signed with the DEVICE key: "certify this
  *  fresh access key for this identity". The holder is copied from the device
  *  cert — the mint must not let a requester choose a different one. */
-export function accessRequest(deviceKey, { domain, identity, holder, accessKeyB64, jti, audience }) {
+export function accessRequest(deviceKey, { domain, identity, holder, accessKey, jti, audience }) {
   const iat = nowS();
   return deviceKey.jws(HEADER, {
     typ: "browserid-access-request-v1",
@@ -33,7 +33,7 @@ export function accessRequest(deviceKey, { domain, identity, holder, accessKeyB6
     domain,
     identity,
     holder,
-    "access-key": publicKeyField(accessKeyB64),
+    "access-key": accessKey, // a typed key string
     // Managed identities only (spec §4.2): callers pass `audience` iff the
     // device cert carries `managed: true`; unmanaged mints stay RP-blind.
     ...(audience ? { audience } : {}),

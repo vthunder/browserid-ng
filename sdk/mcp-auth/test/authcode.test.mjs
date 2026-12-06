@@ -26,7 +26,7 @@ const REDIRECT = "https://host.example/oauth/callback";
 // verifies signatures — the real one does) -----------------------------------
 
 const b64uJson = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
-const fakeJws = (claims) => `${b64uJson({ alg: "EdDSA", typ: "JWT" })}.${b64uJson(claims)}.c2ln`;
+const fakeJws = (claims) => `${b64uJson({ typ: "JWT" })}.${b64uJson(claims)}.c2ln`;
 const nowS = () => Math.floor(Date.now() / 1000);
 
 /** A gateway agent credential the DeviceAgent accepts (real keypair, canned cert). */
@@ -35,7 +35,7 @@ function gatewayCredential() {
   const cert = fakeJws({
     typ: "browserid-device-cert-v1",
     iss: new URL(BROKER).host, // the IdP that signed it: the only host the agent mints at (W4-41)
-    "public-key": { algorithm: "Ed25519", publicKey: kp.publicKeyB64 },
+    "public-key": kp.publicKey,
     holder: "svc.gate1",
     identities: [GATEWAY],
     purpose: "authentication",
@@ -43,7 +43,7 @@ function gatewayCredential() {
     exp: nowS() + 90 * 24 * 3600,
   });
   return {
-    device_key: Buffer.from(kp.seed).toString("base64url"),
+    device_key: kp.stored,
     agent_device_cert: cert,
     idp: BROKER,
     identity: GATEWAY,

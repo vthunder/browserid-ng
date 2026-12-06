@@ -7,10 +7,10 @@ import assert from "node:assert/strict";
 import { inspect } from "node:util";
 
 import { requestProvision, DeviceAgent } from "./src/device.mjs";
-import { KeyPair, publicKeyField, decodeJwtClaims, b64u } from "./src/crypto.mjs";
+import { KeyPair, decodeJwtClaims, b64u } from "./src/crypto.mjs";
 import { nowS, ASSERTION_VALIDITY_S } from "./src/protocol.mjs";
 
-const HDR = { alg: "EdDSA", typ: "JWT" };
+const HDR = { typ: "JWT" };
 const BROKER = "https://broker.test";
 const IDP = "https://idp.test";
 const IDP_DOMAIN = "idp.test";
@@ -30,7 +30,7 @@ function mockServer({ pollCredential = (dc) => ({ device_cert: dc, idp: IDP, ide
   const issueDeviceCert = (pubB64) =>
     idpKey.jws(HDR, {
       typ: "browserid-device-cert-v1", iss: IDP_DOMAIN, iat: nowS(), exp: nowS() + 99999,
-      purpose: "authentication", holder: HOLDER, identities: [EMAIL], "public-key": publicKeyField(pubB64),
+      purpose: "authentication", holder: HOLDER, identities: [EMAIL], "public-key": pubB64,
     });
   const issueWarrant = () =>
     idpKey.jws(HDR, {
@@ -40,7 +40,7 @@ function mockServer({ pollCredential = (dc) => ({ device_cert: dc, idp: IDP, ide
   const http = async (url, init) => {
     const body = JSON.parse(init.body);
     if (url === `${BROKER}/agent-provision/request`) {
-      state.deviceCert = issueDeviceCert(body.provisioning_pubkey.publicKey);
+      state.deviceCert = issueDeviceCert(body.provisioning_pubkey);
       return json({ success: true, code: "c", user_code: "U", verification_uri: `${BROKER}/a`,
         verification_uri_complete: `${BROKER}/a?code=c`, fingerprint: "00-00-00", interval: 0 });
     }
@@ -120,7 +120,7 @@ test("W4-41: a poll-supplied access_mint on another host or a cleartext scheme i
 test("the device cert must certify the held key and name the identity", async () => {
   const { credential, http } = await provisioned();
   const other = KeyPair.generate();
-  assert.throws(() => new DeviceAgent({ ...credential, device_key: b64u(other.seed) }, { http }), /does not certify/);
+  assert.throws(() => new DeviceAgent({ ...credential, device_key: other.stored }, { http }), /does not certify/);
   assert.throws(() => new DeviceAgent({ ...credential, identity: "mallory@idp.test" }, { http }), /does not authorize/);
 });
 

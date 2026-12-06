@@ -19,7 +19,7 @@
 // The device key never leaves the process; only signed requests cross the
 // wire. The assertion is signed with the ACCESS key (not the device key),
 // which is what binds a presentation to the cert the IdP just issued.
-import { KeyPair, fromB64u, b64u, b64uJson, publicKeyField, decodeJwtClaims } from "./crypto.mjs";
+import { KeyPair, b64u, b64uJson, proofKid, decodeJwtClaims } from "./crypto.mjs";
 import { createHash, randomBytes } from "node:crypto";
 import { accessRequest, assertion as makeAssertion, accessPresentation, nowS } from "./protocol.mjs";
 import { AgentError, RequestError, NoWarrantError } from "./errors.mjs";
@@ -45,7 +45,7 @@ const sha256b64u = (data) => createHash("sha256").update(data).digest("base64url
 
 /**
  * A registry-api-v1 §4.4 request proof, signed by `key`: a compact JWS
- * (`typ: browserid-registry-proof-v1`, `kid` = base64url(SHA-256(raw public
+ * (`typ: browserid-registry-proof-v1`, `kid` = base64url(SHA-256(typed public
  * key))) over `{ htm, htu, iat, jti, bh }`, `bh` the base64url SHA-256 of
  * the exact body bytes. `/warrant/request` requires one by the agent's
  * device key (audit 2026-11 D4): the device cert alone is public — every
@@ -53,10 +53,10 @@ const sha256b64u = (data) => createHash("sha256").update(data).digest("base64url
  * file consent requests in the agent's name.
  */
 export function requestProof(key, method, htu, bodyBytes) {
-  const kid = sha256b64u(Buffer.from(key.publicRaw));
+  const kid = proofKid(key.publicKey);
   const claims = { htm: method, htu, iat: nowS(), jti: randomBytes(12).toString("hex") };
   if (bodyBytes != null) claims.bh = sha256b64u(bodyBytes);
-  const signingInput = `${b64uJson({ alg: "EdDSA", typ: REQUEST_PROOF_TYP, kid })}.${b64uJson(claims)}`;
+  const signingInput = `${b64uJson({ alg: key.jwsAlg, typ: REQUEST_PROOF_TYP, kid })}.${b64uJson(claims)}`;
   return `${signingInput}.${key.sign(signingInput)}`;
 }
 
@@ -107,7 +107,7 @@ export async function requestProvision(
 ) {
   const deviceKey = KeyPair.generate();
   const body = {
-    provisioning_pubkey: publicKeyField(deviceKey.publicKeyB64),
+    provisioning_pubkey: deviceKey.publicKey,
     grants: grants.map((g) => ({ audience: g.audience, scopes: g.scopes ?? [] })),
   };
   if (handle) body.requested_handles = { names: [handle] };
@@ -167,7 +167,7 @@ export class PendingProvision {
             return cred[k];
           };
           const credential = {
-            device_key: b64u(this.deviceKey.seed),
+            device_key: this.deviceKey.stored,
             agent_device_cert: need("device_cert"),
             idp: need("idp"),
             ...(cred.access_mint ? { access_mint: cred.access_mint } : {}),
@@ -329,13 +329,17 @@ export class DeviceAgent {
   constructor(credential, { http = fetch } = {}) {
     this.#credential = credential;
     this.http = http;
-    this.#deviceKey = KeyPair.fromSeed(fromB64u(credential.device_key));
+    try {
+      this.#deviceKey = KeyPair.fromStored(credential.device_key);
+    } catch (e) {
+      throw new AgentError(e.message);
+    }
     this.deviceCert = credential.agent_device_cert;
     const claims = decodeJwtClaims(this.deviceCert);
     if (claims.typ !== "browserid-device-cert-v1") {
       throw new AgentError(`not a device cert: typ '${claims.typ}'`);
     }
-    if (claims["public-key"]?.publicKey !== this.#deviceKey.publicKeyB64) {
+    if (claims["public-key"] !== this.#deviceKey.publicKey) {
       throw new AgentError("device cert does not certify the held device key");
     }
     this.deviceCertClaims = claims;
@@ -437,7 +441,7 @@ export class DeviceAgent {
       domain: this.idpDomain,
       identity: this.email,
       holder: this.holder,
-      accessKeyB64: accessKey.publicKeyB64,
+      accessKey: accessKey.publicKey,
       jti,
       ...(this.isManaged && audience ? { audience } : {}),
     });

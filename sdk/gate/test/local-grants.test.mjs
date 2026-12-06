@@ -25,12 +25,12 @@ const ALICE = "alice@example.com"; // Readers: list_directory only
 const BOB = "bob@example.com"; // no role
 
 const b64uJson = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
-const fakeJws = (claims) => `${b64uJson({ alg: "EdDSA", typ: "JWT" })}.${b64uJson(claims)}.sig`;
+const fakeJws = (claims) => `${b64uJson({ typ: "JWT" })}.${b64uJson(claims)}.sig`;
 const nowS = () => Math.floor(Date.now() / 1000);
 const gatewayKp = KeyPair.generate();
 const credential = {
-  device_key: Buffer.from(gatewayKp.seed).toString("base64url"),
-  agent_device_cert: fakeJws({ typ: "browserid-device-cert-v1", iss: new URL(BROKER).host, "public-key": { algorithm: "Ed25519", publicKey: gatewayKp.publicKeyB64 }, holder: "svc.g", identities: ["gate@example.com"], iat: nowS(), exp: nowS() + 8.64e6 }),
+  device_key: gatewayKp.stored,
+  agent_device_cert: fakeJws({ typ: "browserid-device-cert-v1", iss: new URL(BROKER).host, "public-key": gatewayKp.publicKey, holder: "svc.g", identities: ["gate@example.com"], iat: nowS(), exp: nowS() + 8.64e6 }),
   idp: BROKER, identity: "gate@example.com",
 };
 
