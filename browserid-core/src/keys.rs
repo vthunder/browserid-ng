@@ -43,7 +43,7 @@ impl Algorithm {
         }
     }
 
-    fn from_name(name: &str) -> Option<Self> {
+    pub fn from_name(name: &str) -> Option<Self> {
         match name {
             "mldsa44" => Some(Algorithm::MlDsa44),
             "rsa3072-pss-sha256" => Some(Algorithm::Rsa3072PssSha256),
