@@ -64,8 +64,10 @@ Code and numbers: `prototypes/v2-spikes/README.md`.
 - Public append-only log.
 - DNS service over TCP and TLS.
 
-Needs deciding at build time: where the network locations are. We run two
-hosts today; "several" needs at least one more, outside our provider.
+Network locations: the two hosts we already run, as a configured list so
+more can be added without code changes. Both are with one provider, so the
+agreement check adds little until a third location elsewhere is added. This
+is accepted for the testing period.
 
 ## Stage 2. browserid-ng
 
