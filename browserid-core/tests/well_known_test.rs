@@ -76,7 +76,7 @@ mod public_key_retrieval {
 
         // Original test verified keysize and algorithm
         // Issuer keys are ML-DSA-44: 1312 bytes
-        assert_eq!(result.document.public_key.unwrap().raw().len(), 1312);
+        assert_eq!(result.document.issuer_keys.unwrap().keys()[0].raw().len(), 1312);
     }
 
     /// Test: Retrieving a public key should follow authority delegation
@@ -104,7 +104,7 @@ mod public_key_retrieval {
 
         // Should have followed delegation to get the key from example.domain
         assert_eq!(result.domain, "example.domain");
-        assert_eq!(result.document.public_key.unwrap().raw().len(), 1312);
+        assert_eq!(result.document.issuer_keys.unwrap().keys()[0].raw().len(), 1312);
     }
 }
 
@@ -316,7 +316,7 @@ mod support_document_format {
         let json = serde_json::to_string(&doc).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
 
-        assert!(parsed.get("public-key").is_some());
+        assert!(parsed.get("public-key").is_none() && parsed.get("issuer_keys").is_none());
         assert_eq!(
             parsed.get("authentication").and_then(|v| v.as_str()),
             Some("/sign_in.html")

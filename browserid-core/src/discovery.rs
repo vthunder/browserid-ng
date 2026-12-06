@@ -9,18 +9,19 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{PublicKey, Result};
+use crate::{IssuerKeys, PublicKey, Result};
 
 /// A domain's BrowserID support document
 ///
 /// Published at `https://<domain>/.well-known/browserid`
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SupportDocument {
-    /// The domain's public key for verifying certificates
-    ///
-    /// `None` for a delegation document, which carries no key of its own.
-    #[serde(rename = "public-key", skip_serializing_if = "Option::is_none")]
-    pub public_key: Option<PublicKey>,
+    /// The issuer's keys as RESOLVED: the served `keys` whose hashes are in
+    /// the authenticated `_browserid` record. Set only by a resolver, in
+    /// process. It is never read from or written to the wire, so a fetched
+    /// document cannot carry it.
+    #[serde(skip)]
+    pub issuer_keys: Option<IssuerKeys>,
 
     /// The issuer's typed keys (protocol v2 §3.1). Untrusted until matched
     /// against the authenticated `_browserid` record.
@@ -136,15 +137,14 @@ pub struct RegistrySupport {
 }
 
 impl SupportDocument {
-    /// Create a new support document. KEYLESS by construction: a support
-    /// document served over HTTP must never carry a key — the `_browserid`
-    /// DNSSEC record is the sole root of trust, and a TLS-served key is a
-    /// downgrade vector for any verifier that reads it (spec §3/§3.1, bean
-    /// zexp). The `public_key` field exists for the RESOLVER side only
-    /// ([`SupportDocument::with_discovered_key`]).
+    /// Create a new support document. The keys it serves (`keys`) are
+    /// untrusted: the authenticated `_browserid` record is the sole root of
+    /// trust, and a key counts only when its hash is there (spec §3.2, bean
+    /// zexp). The resolved set lives in `issuer_keys`, which never touches
+    /// the wire ([`SupportDocument::with_discovered_keys`]).
     pub fn new() -> Self {
         Self {
-            public_key: None,
+            issuer_keys: None,
             keys: Vec::new(),
             key_statement: None,
             contact: None,
@@ -162,12 +162,16 @@ impl SupportDocument {
         }
     }
 
-    /// Attach the DNSSEC-validated key to an in-process discovery RESULT.
-    /// Resolver/test use only — a document SERVED over HTTP must never carry
-    /// a key (see [`SupportDocument::new`]).
-    pub fn with_discovered_key(mut self, public_key: PublicKey) -> Self {
-        self.public_key = Some(public_key);
+    /// Attach the resolved issuer keys to an in-process discovery RESULT.
+    /// Resolver/test use only.
+    pub fn with_discovered_keys(mut self, keys: IssuerKeys) -> Self {
+        self.issuer_keys = Some(keys);
         self
+    }
+
+    /// [`Self::with_discovered_keys`] for a single key.
+    pub fn with_discovered_key(self, public_key: PublicKey) -> Self {
+        self.with_discovered_keys(public_key.into())
     }
 
     /// Set the keys this issuer serves.
@@ -251,7 +255,7 @@ impl SupportDocument {
     /// Create a delegation document
     pub fn delegate(authority: impl Into<String>) -> Self {
         Self {
-            public_key: None,
+            issuer_keys: None,
             keys: Vec::new(),
             key_statement: None,
             contact: None,

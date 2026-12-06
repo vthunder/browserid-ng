@@ -52,7 +52,10 @@ fn tag() -> impl Strategy<Value = String> {
 /// A-label) coincides with byte equality and the identity properties can
 /// compare strings directly.
 fn domain() -> impl Strategy<Value = String> {
-    "[a-z][a-z0-9-]{0,7}\\.(com|org|example)"
+    // A label starting `xn--` claims to be punycode. Random text after it
+    // is not valid punycode, and such a domain is (rightly) equal to
+    // nothing, itself included, so it cannot stand in for an ordinary one.
+    "[a-z][a-z0-9-]{0,7}\\.(com|org|example)".prop_filter("not a punycode label", |d: &String| !d.starts_with("xn--"))
 }
 fn email() -> impl Strategy<Value = String> {
     (local(), domain()).prop_map(|(l, d)| format!("{l}@{d}"))

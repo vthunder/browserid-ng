@@ -23,7 +23,7 @@ use crate::identity;
 use crate::jws::invalid;
 use crate::status::StatusRef;
 use crate::time::{check_window, CLOCK_SKEW_SECONDS};
-use crate::{PublicKey, Result};
+use crate::{IssuerKeys, Result};
 use chrono::Utc;
 
 /// The two-object record bundle: `warrant ~ config_cert`.
@@ -88,9 +88,10 @@ impl RecordBundle {
     /// accepted §8.1 fallback) — the same load-bearing caller obligation as
     /// [`crate::AccessPresentation::verify`]. Status (step 1e) is the caller's,
     /// against [`ValidatedRecord::status_refs`], fail-closed.
-    pub fn validate<F>(&self, audience: &str, get_idp_key: F) -> Result<ValidatedRecord>
+    pub fn validate<F, K>(&self, audience: &str, get_idp_key: F) -> Result<ValidatedRecord>
     where
-        F: Fn(&str) -> Result<PublicKey>,
+        F: Fn(&str) -> Result<K>,
+        K: Into<IssuerKeys>,
     {
         self.validate_at(audience, Utc::now().timestamp(), get_idp_key)
     }
@@ -99,17 +100,18 @@ impl RecordBundle {
     /// instant `at` instead of the wall clock — for deterministic validators
     /// (and tests). The §6.1 clock rule applies to both objects: `iat ≤ exp`,
     /// `iat ≤ at + skew`, unexpired at `at`.
-    pub fn validate_at<F>(&self, audience: &str, at: i64, get_idp_key: F) -> Result<ValidatedRecord>
+    pub fn validate_at<F, K>(&self, audience: &str, at: i64, get_idp_key: F) -> Result<ValidatedRecord>
     where
-        F: Fn(&str) -> Result<PublicKey>,
+        F: Fn(&str) -> Result<K>,
+        K: Into<IssuerKeys>,
     {
         let cc = self.config_cert.claims();
         let wc = self.warrant.claims();
 
         // 1b: config cert under its IdP key; within its time bounds; an
         // authorization cert whose identities cover the grantor.
-        let idp_key = get_idp_key(&cc.iss)?;
-        self.config_cert.verify(&idp_key)?;
+        let idp_keys: IssuerKeys = get_idp_key(&cc.iss)?.into();
+        self.config_cert.verify_issuer(&idp_keys)?;
         check_window("config cert", cc.iat, cc.exp, at, CLOCK_SKEW_SECONDS)?;
         if cc.purpose != Purpose::Authorization {
             return Err(invalid("config cert", "not an authorization cert"));

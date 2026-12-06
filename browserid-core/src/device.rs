@@ -37,7 +37,7 @@ use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::jws::{invalid, jws_decode, jws_sign, jws_sign_issuer, jws_verify, jws_verify_issuer};
-use crate::keys::Signer;
+use crate::keys::{IssuerKeys, Signer};
 use crate::status::StatusRef;
 use crate::time::{check_window, validity_width, CLOCK_SKEW_SECONDS};
 use crate::{Assertion, PublicKey, Result};
@@ -458,6 +458,11 @@ impl DeviceCert {
     pub fn verify(&self, idp_key: &PublicKey) -> Result<()> {
         jws_verify_issuer(&self.encoded, idp_key, "device cert")
     }
+
+    /// Verify under whichever of the issuer's keys the cert's `kid` names.
+    pub fn verify_issuer(&self, keys: &IssuerKeys) -> Result<()> {
+        self.verify(keys.select(&self.encoded)?)
+    }
     pub fn is_expired(&self) -> bool {
         expired(self.claims.exp)
     }
@@ -694,6 +699,11 @@ impl AccessCert {
 
     pub fn verify(&self, idp_key: &PublicKey) -> Result<()> {
         jws_verify_issuer(&self.encoded, idp_key, "access cert")
+    }
+
+    /// Verify under whichever of the issuer's keys the cert's `kid` names.
+    pub fn verify_issuer(&self, keys: &IssuerKeys) -> Result<()> {
+        self.verify(keys.select(&self.encoded)?)
     }
     pub fn is_expired(&self) -> bool {
         expired(self.claims.exp)
@@ -1569,9 +1579,10 @@ impl AccessPresentation {
     /// issuers it trusts (DNSSEC primary, or accepted fallback for no-primary).
     /// Expiries are evaluated at wall-clock now — the live-RP posture; a
     /// deterministic replayer uses [`AccessPresentation::verify_at`].
-    pub fn verify<F>(&self, expected_audience: &str, get_idp_key: F) -> Result<VerifiedAccess>
+    pub fn verify<F, K>(&self, expected_audience: &str, get_idp_key: F) -> Result<VerifiedAccess>
     where
-        F: Fn(&str) -> Result<PublicKey>,
+        F: Fn(&str) -> Result<K>,
+        K: Into<IssuerKeys>,
     {
         self.verify_at(expected_audience, Utc::now().timestamp(), get_idp_key)
     }
@@ -1584,14 +1595,15 @@ impl AccessPresentation {
     /// short-lived objects like the 5-minute assertion). Signatures, joins,
     /// constraints, and status-ref surfacing are identical; only the clock
     /// differs.
-    pub fn verify_at<F>(
+    pub fn verify_at<F, K>(
         &self,
         expected_audience: &str,
         at: i64,
         get_idp_key: F,
     ) -> Result<VerifiedAccess>
     where
-        F: Fn(&str) -> Result<PublicKey>,
+        F: Fn(&str) -> Result<K>,
+        K: Into<IssuerKeys>,
     {
         let ac = self.access_cert.claims();
         let cc = self.config_cert.claims();
@@ -1622,14 +1634,15 @@ impl AccessPresentation {
         // GRANTOR (the config cert's identity): a warrant signed by issuer X's
         // authorization cert can only ever attribute to an identity X vouches for,
         // so no cross-IdP privilege escalation is possible.
-        let access_idp_key = get_idp_key(&ac.iss)?;
-        self.access_cert.verify(&access_idp_key)?;
-        let config_idp_key = if cc.iss == ac.iss {
-            access_idp_key.clone()
+        // Each cert verifies under the issuer key its `kid` names (§6.1 step 3).
+        let access_idp_keys: IssuerKeys = get_idp_key(&ac.iss)?.into();
+        self.access_cert.verify_issuer(&access_idp_keys)?;
+        let config_idp_keys: IssuerKeys = if cc.iss == ac.iss {
+            access_idp_keys.clone()
         } else {
-            get_idp_key(&cc.iss)?
+            get_idp_key(&cc.iss)?.into()
         };
-        self.config_cert.verify(&config_idp_key)?;
+        self.config_cert.verify_issuer(&config_idp_keys)?;
         // §6.1 time bounds (the one clock rule): iat ≤ exp, iat ≤ at + skew,
         // unexpired at `at` — on both certs and, below, the warrant.
         check_window("access cert", ac.iat, ac.exp, at, CLOCK_SKEW_SECONDS)?;

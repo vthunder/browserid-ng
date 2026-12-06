@@ -79,8 +79,8 @@ mod primary_idp_discovery {
         let doc = &result.document;
         assert_eq!(doc.authentication, Some("/sign_in.html".to_string()));
         assert_eq!(doc.provisioning, Some("/provision.html".to_string()));
-        // public-key should be present
-        assert_eq!(doc.public_key.as_ref(), Some(&domain_key.public_key()));
+        // the resolved key should be present
+        assert_eq!(doc.issuer_keys.as_ref().map(|k| k.keys()), Some(&[domain_key.public_key()][..]));
     }
 }
 
@@ -168,12 +168,14 @@ mod support_document_format {
     #[test]
     fn test_support_document_has_public_key() {
         let key = KeyPair::generate();
-        let doc = SupportDocument::new().with_discovered_key(key.public_key());
+        let doc = SupportDocument::new().with_keys(vec![key.public_key()]).with_discovered_key(key.public_key());
 
         let json = serde_json::to_string(&doc).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
 
-        assert!(parsed.get("public-key").is_some(), "should have public-key field");
+        // Served keys are typed strings; the resolved set never reaches the wire.
+        assert_eq!(parsed["keys"][0], key.public_key().to_typed(), "should serve its keys");
+        assert!(parsed.get("public-key").is_none() && parsed.get("issuer_keys").is_none());
     }
 
     /// Test: support document serializes authentication and provisioning paths

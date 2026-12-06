@@ -350,6 +350,15 @@ impl IssuerKeys {
     }
 }
 
+/// One key as a key set, for callers that hold exactly one. Unlike
+/// [`IssuerKeys::new`] this does not check the algorithm; verifying an
+/// issuer-signed object under the key still does.
+impl From<PublicKey> for IssuerKeys {
+    fn from(key: PublicKey) -> Self {
+        Self(vec![key])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -446,5 +455,23 @@ mod tests {
         let keys = IssuerKeys::new(vec![a.clone(), b.clone()]).unwrap();
         assert_eq!(keys.by_kid(&b.key_id()), Some(&b));
         assert_eq!(keys.by_kid("0000000000000000"), None);
+    }
+
+    /// During a rotation overlap, a cert signed by either key verifies, and
+    /// one signed by a key outside the set does not.
+    #[test]
+    fn certs_verify_under_the_key_their_kid_names() {
+        use crate::device::{DeviceCert, Holder, Purpose};
+        let (old, new, rogue) = (KeyPair::generate(), KeyPair::generate(), KeyPair::generate());
+        let set = IssuerKeys::new(vec![old.public_key(), new.public_key()]).unwrap();
+        let device = KeyPair::generate().public_key();
+        let cert = |k: &KeyPair| DeviceCert::create(
+            "example.com", &device, Purpose::Authorization, Holder::new("br.main").unwrap(),
+            vec!["user@example.com".into()], chrono::Duration::days(1), k, None,
+        ).unwrap();
+        cert(&old).verify_issuer(&set).unwrap();
+        cert(&new).verify_issuer(&set).unwrap();
+        assert!(cert(&rogue).verify_issuer(&set).is_err());
+        assert!(cert(&old).verify_issuer(&IssuerKeys::single(new.public_key()).unwrap()).is_err());
     }
 }
