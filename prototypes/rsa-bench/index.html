@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RSA WebCrypto Phone Bench</title>
+<style>
+/* Layout: one narrow column, summary verdicts first, then dense result tables. */
+:root {
+  --bg: #f4f5f7;
+  --panel: #ffffff;
+  --ink: #17202b;
+  --muted: #5d6b7a;
+  --line: #d5dae1;
+  --accent: #1f5fbf;
+  --good: #1b7a43;
+  --warn: #a35c00;
+  --bad: #b3261e;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #11161c; --panel: #1a212a; --ink: #e6ebf1; --muted: #98a5b3;
+    --line: #2e3945; --accent: #7fb0ff; --good: #5fcf8d; --warn: #f0b354; --bad: #ff8a80;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #11161c; --panel: #1a212a; --ink: #e6ebf1; --muted: #98a5b3;
+  --line: #2e3945; --accent: #7fb0ff; --good: #5fcf8d; --warn: #f0b354; --bad: #ff8a80;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 var(--body); }
+main { max-width: 760px; margin: 0 auto; padding: 20px 16px 48px; display: flex; flex-direction: column; gap: 16px; }
+h1 { font-size: 20px; margin: 0; text-wrap: balance; }
+h2 { font-size: 13px; margin: 0 0 8px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+p { margin: 0; color: var(--muted); max-width: 65ch; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+button { font: inherit; font-weight: 600; padding: 10px 16px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--panel); cursor: pointer; }
+button.secondary { background: transparent; color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
+button:focus-visible { outline: 3px solid var(--warn); outline-offset: 2px; }
+#status { font-family: var(--mono); font-size: 13px; color: var(--muted); min-height: 1.4em; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--muted); font-weight: 600; }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 10px; border: 1px solid currentColor; font-size: 12px; }
+.ok { color: var(--good); } .no { color: var(--bad); } .na { color: var(--warn); }
+textarea { width: 100%; height: 160px; font-family: var(--mono); font-size: 12px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+.env { font-family: var(--mono); font-size: 12px; color: var(--muted); word-break: break-word; }
+</style>
+</head>
+<body>
+<main>
+  <h1>RSA WebCrypto phone bench</h1>
+  <p>Measures what moving BrowserID keys from Ed25519 to RSA costs in this browser: whether non-extractable RSA keys work and persist, how long key generation, signing and verifying take, and how much bigger keys, signatures and a full assertion chain get. Run it, then copy the JSON at the bottom back to the investigation.</p>
+
+  <section>
+    <div class="controls">
+      <button id="run-quick">Run quick (about 20 s)</button>
+      <button id="run-full" class="secondary">Run full (1 to 5 min)</button>
+    </div>
+    <p id="status" role="status">Not run yet.</p>
+    <p class="env" id="env"></p>
+  </section>
+
+  <section>
+    <h2>Support</h2>
+    <div class="scroll"><table id="t-support"><thead><tr><th>Algorithm</th><th>Non-extractable</th><th>Export blocked</th><th>IndexedDB round trip</th></tr></thead><tbody><tr><td colspan="4">Waiting for a run.</td></tr></tbody></table></div>
+  </section>
+
+  <section>
+    <h2>Key generation, ms</h2>
+    <div class="scroll"><table id="t-keygen"><thead><tr><th>Key</th><th>n</th><th>min</th><th>median</th><th>p90</th><th>max</th><th>UI stall</th></tr></thead><tbody><tr><td colspan="7">Waiting for a run.</td></tr></tbody></table></div>
+    <p>UI stall is the longest gap between 10 ms timer ticks while keys were generating. A large value means the page froze.</p>
+  </section>
+
+  <section>
+    <h2>Sign and verify, ms per operation</h2>
+    <div class="scroll"><table id="t-ops"><thead><tr><th>Scheme</th><th>sign</th><th>verify</th></tr></thead><tbody><tr><td colspan="3">Waiting for a run.</td></tr></tbody></table></div>
+  </section>
+
+  <section>
+    <h2>Sizes</h2>
+    <div class="scroll"><table id="t-size"><thead><tr><th>Scheme</th><th>public key, bytes</th><th>in a claim, chars</th><th>signature, bytes</th><th>JWS segment, chars</th><th>mock chain, chars</th></tr></thead><tbody><tr><td colspan="6">Waiting for a run.</td></tr></tbody></table></div>
+    <p>The mock chain is two certificates, a warrant and an assertion joined with "~": four signatures and two embedded public keys, with realistic claims. It approximates the string carried in the <code>#browserid=</code> fragment. For reference, a cookie tops out near 4096 bytes.</p>
+  </section>
+
+  <section>
+    <h2>Results to paste back</h2>
+    <div class="controls"><button id="copy" class="secondary" disabled>Copy JSON</button><span id="copied" class="env"></span></div>
+    <textarea id="out" readonly aria-label="Results JSON"></textarea>
+  </section>
+</main>
+
+<script id="core">
+// DOM-free benchmark core, so it also runs under Node for a sanity check.
+var Bench = (function () {
+  var subtle = (globalThis.crypto || {}).subtle;
+  var enc = new TextEncoder();
+  var now = function () { return performance.now(); };
+
+  function b64url(buf) {
+    var b = new Uint8Array(buf), s = "";
+    for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+    return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  function stats(xs) {
+    var s = xs.slice().sort(function (a, b) { return a - b; });
+    var q = function (p) { return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
+    var r = function (v) { return Math.round(v * 10) / 10; };
+    return { n: s.length, min: r(s[0]), median: r(q(0.5)), p90: r(q(0.9)), max: r(s[s.length - 1]) };
+  }
+
+  var RSA_E = new Uint8Array([1, 0, 1]);
+  function rsaGen(name, bits) {
+    return { name: name, modulusLength: bits, publicExponent: RSA_E, hash: "SHA-256" };
+  }
+  // Every scheme: how to generate, how to sign, and how the public key would
+  // be written into a JWT claim.
+  var SCHEMES = [
+    { id: "Ed25519", gen: { name: "Ed25519" }, sig: { name: "Ed25519" }, pub: "raw" },
+    { id: "ECDSA P-256", gen: { name: "ECDSA", namedCurve: "P-256" }, sig: { name: "ECDSA", hash: "SHA-256" }, pub: "raw" },
+    { id: "RSA-PKCS1 2048", bits: 2048, gen: rsaGen("RSASSA-PKCS1-v1_5", 2048), sig: { name: "RSASSA-PKCS1-v1_5" }, pub: "n" },
+    { id: "RSA-PSS 2048", bits: 2048, gen: rsaGen("RSA-PSS", 2048), sig: { name: "RSA-PSS", saltLength: 32 }, pub: "n" },
+    { id: "RSA-PKCS1 3072", bits: 3072, gen: rsaGen("RSASSA-PKCS1-v1_5", 3072), sig: { name: "RSASSA-PKCS1-v1_5" }, pub: "n" },
+    { id: "RSA-PSS 3072", bits: 3072, gen: rsaGen("RSA-PSS", 3072), sig: { name: "RSA-PSS", saltLength: 32 }, pub: "n" },
+    { id: "RSA-PKCS1 4096", bits: 4096, gen: rsaGen("RSASSA-PKCS1-v1_5", 4096), sig: { name: "RSASSA-PKCS1-v1_5" }, pub: "n" },
+    { id: "RSA-PSS 4096", bits: 4096, gen: rsaGen("RSA-PSS", 4096), sig: { name: "RSA-PSS", saltLength: 32 }, pub: "n" },
+    { id: "ML-DSA-44", gen: { name: "ML-DSA-44" }, sig: { name: "ML-DSA-44" }, pub: "raw-public" },
+    { id: "ML-DSA-65", gen: { name: "ML-DSA-65" }, sig: { name: "ML-DSA-65" }, pub: "raw-public" }
+  ];
+
+  function gen(s) { return subtle.generateKey(s.gen, false, ["sign", "verify"]); }
+
+  // Public key bytes as they would travel: raw for curves and ML-DSA, the bare
+  // modulus for RSA (exponent fixed at 65537 by the suite).
+  function pubBytes(s, kp) {
+    if (s.pub === "n") {
+      return subtle.exportKey("jwk", kp.publicKey).then(function (jwk) {
+        return { chars: jwk.n.length, bytes: Math.floor(jwk.n.length * 3 / 4), text: jwk.n };
+      });
+    }
+    return subtle.exportKey(s.pub, kp.publicKey).catch(function () {
+      return subtle.exportKey("spki", kp.publicKey);
+    }).then(function (raw) {
+      var t = b64url(raw);
+      return { chars: t.length, bytes: raw.byteLength, text: t };
+    });
+  }
+
+  function exportBlocked(kp) {
+    return subtle.exportKey("pkcs8", kp.privateKey).then(function () { return false; }, function () { return true; });
+  }
+
+  // Store the non-extractable private key in IndexedDB, read it back, sign.
+  function idbRoundTrip(s, kp) {
+    if (typeof indexedDB === "undefined") return Promise.resolve("unavailable");
+    return new Promise(function (res) {
+      var done = function (v) { try { indexedDB.deleteDatabase("rsa-bench"); } catch (e) {} res(v); };
+      var req;
+      try { req = indexedDB.open("rsa-bench", 1); } catch (e) { return res("unavailable"); }
+      req.onupgradeneeded = function () { req.result.createObjectStore("k"); };
+      req.onerror = function () { res("unavailable"); };
+      req.onsuccess = function () {
+        var db = req.result;
+        try {
+          var t = db.transaction("k", "readwrite");
+          t.objectStore("k").put({ privateKey: kp.privateKey, publicKey: kp.publicKey }, s.id);
+          t.onerror = t.onabort = function () { db.close(); done("failed: " + (t.error && t.error.name)); };
+          t.oncomplete = function () {
+            var g = db.transaction("k", "readonly").objectStore("k").get(s.id);
+            g.onerror = function () { db.close(); done("failed: read"); };
+            g.onsuccess = function () {
+              var rec = g.result; db.close();
+              var msg = enc.encode("round trip");
+              subtle.sign(s.sig, rec.privateKey, msg).then(function (sig) {
+                return subtle.verify(s.sig, rec.publicKey, sig, msg);
+              }).then(function (ok) { done(ok ? "ok" : "failed: verify"); }, function (e) { done("failed: " + e.name); });
+            };
+          };
+        } catch (e) { db.close(); done("failed: " + e.name); }
+      };
+    });
+  }
+
+  function timeOps(s, kp, n) {
+    var msg = enc.encode("eyJhbGciOiJYIiwidHlwIjoiSldUIn0." + "x".repeat(400));
+    var sig, t0 = now(), i = 0;
+    function signLoop() {
+      if (i++ >= n) return Promise.resolve();
+      return subtle.sign(s.sig, kp.privateKey, msg).then(function (v) { sig = v; return signLoop(); });
+    }
+    return signLoop().then(function () {
+      var signMs = (now() - t0) / n, j = 0, ok = true; t0 = now();
+      function verLoop() {
+        if (j++ >= n) return Promise.resolve();
+        return subtle.verify(s.sig, kp.publicKey, sig, msg).then(function (v) { ok = ok && v; return verLoop(); });
+      }
+      return verLoop().then(function () {
+        return { signMs: Math.round(signMs * 100) / 100, verifyMs: Math.round((now() - t0) / n * 100) / 100, sigBytes: sig.byteLength, ok: ok };
+      });
+    });
+  }
+
+  function jws(s, key, alg, claims) {
+    var m = b64url(enc.encode(JSON.stringify({ alg: alg, typ: "JWT" }))) + "." + b64url(enc.encode(JSON.stringify(claims)));
+    return subtle.sign(s.sig, key, enc.encode(m)).then(function (sig) { return m + "." + b64url(sig); });
+  }
+  // Two certs + warrant + assertion, shaped like protocol spec section 6.1.
+  function mockChain(s, pubText) {
+    return Promise.all([gen(s), gen(s), gen(s)]).then(function (k) {
+      var iat = 1796515200, base = { iss: "browserid.me", sub: "someone@example.com", iat: iat, exp: iat + 7776000 };
+      var cfg = Object.assign({ "public-key": pubText, kind: "config" }, base);
+      var acc = Object.assign({ "public-key": pubText, kind: "access" }, base, { exp: iat + 86400 });
+      var war = { aud: "https://relying-party.example.com", scope: ["email"], iat: iat, exp: iat + 2592000, jti: "0f3c9a1e7b5d4c2a" };
+      var asr = { aud: "https://relying-party.example.com", nonce: "pq8Zr1mYc0T2uVx7", iat: iat, exp: iat + 300 };
+      return Promise.all([jws(s, k[0].privateKey, "X", cfg), jws(s, k[0].privateKey, "X", acc), jws(s, k[1].privateKey, "X", war), jws(s, k[2].privateKey, "X", asr)]);
+    }).then(function (parts) { return parts.join("~").length; });
+  }
+
+  // Runs everything. `plan` = { keygen: {default, 2048, 3072, 4096}, ops }.
+  // `tick(label)` reports progress; `stall()` returns and resets the longest
+  // main-thread gap seen (supplied by the page, absent under Node).
+  function run(plan, tick, stall) {
+    var out = { support: [], keygen: [], ops: [], sizes: [] };
+    var keygenDone = {};
+    var chain = Promise.resolve();
+    SCHEMES.forEach(function (s) {
+      chain = chain.then(function () {
+        tick(s.id + ": probing");
+        return gen(s).then(function (kp) {
+          var row = { id: s.id, supported: true };
+          return exportBlocked(kp).then(function (b) { row.exportBlocked = b; return idbRoundTrip(s, kp); })
+            .then(function (r) { row.indexedDB = r; out.support.push(row); })
+            .then(function () {
+              // Keygen cost depends only on the modulus size, so time it once per size.
+              var kgKey = s.bits ? "RSA " + s.bits : s.id;
+              if (keygenDone[kgKey]) return;
+              keygenDone[kgKey] = true;
+              var n = (s.bits && plan.keygen[s.bits]) || plan.keygen.default, times = [], i = 0;
+              if (stall) stall();
+              function loop() {
+                if (i >= n) return Promise.resolve();
+                tick(kgKey + ": generating key " + (i + 1) + " of " + n);
+                var t0 = now();
+                return gen(s).then(function () { times.push(now() - t0); i++; return loop(); });
+              }
+              return loop().then(function () {
+                var st = stats(times); st.id = kgKey; st.stallMs = stall ? Math.round(stall()) : null;
+                out.keygen.push(st);
+              });
+            })
+            .then(function () { tick(s.id + ": signing and verifying"); return timeOps(s, kp, plan.ops); })
+            .then(function (o) {
+              out.ops.push({ id: s.id, signMs: o.signMs, verifyMs: o.verifyMs, ok: o.ok });
+              return pubBytes(s, kp).then(function (p) {
+                tick(s.id + ": building mock chain");
+                return mockChain(s, p.text).then(function (len) {
+                  out.sizes.push({ id: s.id, pubBytes: p.bytes, pubChars: p.chars, sigBytes: o.sigBytes, sigChars: Math.ceil(o.sigBytes * 4 / 3), chainChars: len });
+                });
+              });
+            });
+        }, function (e) {
+          out.support.push({ id: s.id, supported: false, error: e && e.name });
+        });
+      });
+    });
+    return chain.then(function () { return out; });
+  }
+
+  return { run: run, available: !!subtle };
+})();
+</script>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var env = {
+    userAgent: navigator.userAgent,
+    cores: navigator.hardwareConcurrency || null,
+    memoryGB: navigator.deviceMemory || null,
+    secureContext: window.isSecureContext
+  };
+  $("env").textContent = env.userAgent + " · cores " + (env.cores || "?") + (env.memoryGB ? " · " + env.memoryGB + " GB" : "");
+
+  // Longest gap between 10 ms timer ticks = how long the main thread stalled.
+  var last = performance.now(), worst = 0;
+  setInterval(function () { var t = performance.now(); worst = Math.max(worst, t - last - 10); last = t; }, 10);
+  function stall() { var w = worst; worst = 0; last = performance.now(); return w; }
+
+  function pill(text, cls) { return '<span class="pill ' + cls + '">' + text + "</span>"; }
+  function fill(id, rows, cols) {
+    $(id).tBodies[0].innerHTML = rows.map(function (r) {
+      return "<tr>" + r.map(function (c) { return "<td>" + c + "</td>"; }).join("") + "</tr>";
+    }).join("") || '<tr><td colspan="' + cols + '">Nothing to show.</td></tr>';
+  }
+  function render(r) {
+    fill("t-support", r.support.map(function (s) {
+      if (!s.supported) return [s.id, pill("not supported", "no"), "", ""];
+      var idb = s.indexedDB === "ok" ? pill("ok", "ok") : s.indexedDB === "unavailable" ? pill("no IndexedDB here", "na") : pill(s.indexedDB, "no");
+      return [s.id, pill("yes", "ok"), s.exportBlocked ? pill("yes", "ok") : pill("no", "no"), idb];
+    }), 4);
+    fill("t-keygen", r.keygen.map(function (k) { return [k.id, k.n, k.min, k.median, k.p90, k.max, k.stallMs]; }), 7);
+    fill("t-ops", r.ops.map(function (o) { return [o.id, o.signMs, o.verifyMs + (o.ok ? "" : " " + pill("verify failed", "no"))]; }), 3);
+    fill("t-size", r.sizes.map(function (s) { return [s.id, s.pubBytes, s.pubChars, s.sigBytes, s.sigChars, s.chainChars]; }), 6);
+  }
+
+  function go(mode) {
+    if (!Bench.available) { $("status").textContent = "WebCrypto is not available. Open this page over HTTPS."; return; }
+    var plan = mode === "full"
+      ? { keygen: { default: 20, 2048: 20, 3072: 10, 4096: 6 }, ops: 40 }
+      : { keygen: { default: 5, 2048: 5, 3072: 3, 4096: 2 }, ops: 15 };
+    $("run-quick").disabled = $("run-full").disabled = true;
+    var t0 = performance.now();
+    Bench.run(plan, function (label) { $("status").textContent = label + "…"; }, stall).then(function (r) {
+      render(r);
+      r.env = env; r.mode = mode; r.at = new Date().toISOString();
+      $("out").value = JSON.stringify(r);
+      $("copy").disabled = false;
+      $("status").textContent = "Done in " + Math.round((performance.now() - t0) / 1000) + " s.";
+    }, function (e) {
+      $("status").textContent = "Stopped: " + (e && e.message || e);
+    }).then(function () { $("run-quick").disabled = $("run-full").disabled = false; });
+  }
+  $("run-quick").addEventListener("click", function () { go("quick"); });
+  $("run-full").addEventListener("click", function () { go("full"); });
+  $("copy").addEventListener("click", function () {
+    var done = function (msg) { $("copied").textContent = msg; };
+    try {
+      navigator.clipboard.writeText($("out").value).then(function () { done("Copied."); }, function () {
+        $("out").select(); done("Copy was blocked. The text is selected; copy it by hand.");
+      });
+    } catch (e) { $("out").select(); done("Copy was blocked. The text is selected; copy it by hand."); }
+  });
+})();
+</script>
+</body>
+</html>
