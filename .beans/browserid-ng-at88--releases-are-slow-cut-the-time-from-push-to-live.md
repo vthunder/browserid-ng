@@ -5,7 +5,9 @@ status: todo
 type: task
 priority: high
 created_at: 2026-12-07T20:11:59Z
-updated_at: 2026-12-07T20:11:59Z
+updated_at: 2026-12-07T20:14:09Z
+blocked_by:
+    - browserid-ng-zjyw
 ---
 
 Dan, 2026-12-07 (during the v2 cutover): releases are very slow, look at what can speed them up.
@@ -23,3 +25,5 @@ Measured on mingo today:
 - [ ] Publish the daemon image from the sbo repo on its own release, so mingo deploys a prebuilt image by rev and never compiles sbo.
 - [ ] browserid-ng: see which checks dominate the 10 minutes (e2e, image builds) and whether they can run in parallel or be skipped by changed paths without weakening the gate (Dan to approve any check that would be skipped).
 - [ ] Record before/after timings per repo.
+
+Order (Dan, 2026-12-07): after the sign-in UX work (browserid-ng-zjyw), which is more urgent.
