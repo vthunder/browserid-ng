@@ -236,3 +236,32 @@ fn sqlite_set_password_flips_has_password() {
         "argon2-hash-placeholder"
     );
 }
+
+/// A session that proved ONE address of a passwordless account holding two
+/// has not met the account's add-a-device rule (two proofs), so it must not
+/// set the first password: that password would pass the rule for it, turning
+/// one proven address into the whole account.
+#[tokio::test]
+async fn one_proven_address_of_two_cannot_set_the_first_password() {
+    let ctx = create_test_context();
+    let user_id = ctx.user_store.create_user_no_password().unwrap();
+    ctx.user_store.add_email(user_id, "one@example.com", true).unwrap();
+    ctx.user_store.add_email(user_id, "two@example.com", true).unwrap();
+    let session = ctx
+        .session_store
+        .create(user_id, SessionLevel::Lightweight, vec!["one@example.com".to_string()])
+        .unwrap()
+        .id
+        .0;
+    let csrf = csrf_for(&ctx, &session).await;
+
+    let response = ctx
+        .server
+        .post("/wsapi/set_password")
+        .add_cookie(cookie::Cookie::new("browserid_session", session))
+        .json(&json!({ "pass": "chosen-password", "csrf": csrf }))
+        .await;
+    assert_eq!(response.status_code(), 403, "{}", response.text());
+    assert_eq!(response.json::<Value>()["reason"], "not_admitted");
+    assert!(!ctx.user_store.has_password(user_id).unwrap());
+}
