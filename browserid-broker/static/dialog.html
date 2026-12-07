@@ -404,24 +404,6 @@
       </div>
     </section>
 
-    <!-- A mailed code proved a plain mailbox, but the account holding the
-         address wants more than that to add a browser (it has a password,
-         or other addresses). Nothing is issued until this is passed, or
-         the address is moved to a new account (bean zjyw). -->
-    <section id="mailbox-enrol-screen" class="screen">
-      <div class="content">
-        <div class="brand-row"><div class="brand-mark"></div><span>browserid</span></div>
-        <h2 style="margin-bottom:6px">Add this browser to your account</h2>
-        <p class="email-display" style="margin-bottom:10px"></p>
-        <div class="consent-card" id="mailbox-enrol-lead" style="margin-bottom:10px"></div>
-        <div class="button-row">
-          <button type="button" id="mailbox-enrol-password" class="primary">Enter my password</button>
-          <button type="button" id="mailbox-enrol-cancel" class="secondary">Cancel</button>
-        </div>
-        <p class="link-row" style="margin:10px 0 0"><a href="#" id="mailbox-enrol-not-mine">Not your account?</a></p>
-      </div>
-    </section>
-
     <!-- The address is proven but the account it sits on is not the
          person's: transfer it to a new account (registry-api-v1 §4.1 rule 1).
          Reachable only from the enrol screen, never a default. -->

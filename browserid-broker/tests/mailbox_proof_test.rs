@@ -279,3 +279,64 @@ fn sqlite_mailbox_proof_pending_roundtrip() {
         .unwrap()
         .is_none());
 }
+
+/// The add-a-device step passed another way (here the password, through the
+/// same endpoint the add-this-browser screen uses; approval yields the same
+/// kind of token): the address is issued once, and a fresh token of the
+/// same method comes back for the registry login.
+#[tokio::test]
+async fn passing_the_add_a_device_step_lets_the_address_be_issued() {
+    let ctx = create_test_context();
+    let email = "admit@example.com";
+    create_user(&ctx.server, &ctx.email_sender, email, "originalpass").await;
+    let (body, session) = prove(&ctx, email).await;
+    assert_eq!(body["enrolled"], false, "{body}");
+    let account = body["account"].as_str().unwrap().to_string();
+
+    let token = |password: &'static str| {
+        let server = &ctx.server;
+        let account = account.clone();
+        async move {
+            server
+                .post("/wsapi/registry_login")
+                .json(&json!({ "account": account, "password": password, "return_origin": "http://localhost:3000" }))
+                .await
+        }
+    };
+    let r = token("originalpass").await;
+    assert_eq!(r.status_code(), 200, "{}", r.text());
+    let login = r.json::<Value>()["login"].as_str().unwrap().to_string();
+
+    let (status, admitted) = post(&ctx, &session, "/wsapi/mailbox_admit", json!({ "email": email, "login": login })).await;
+    assert_eq!(status, 200, "{admitted}");
+    assert!(admitted["login"].is_string() && admitted["login"] != login, "{admitted}");
+
+    let (status, issued) = device_issue(&ctx, &session, email).await;
+    assert_eq!(status, 200, "{issued}");
+
+    // The presented token was spent.
+    let (status, again) = post(&ctx, &session, "/wsapi/mailbox_admit", json!({ "email": email, "login": login })).await;
+    assert_eq!(status, 403, "{again}");
+}
+
+/// A token earned on another account admits nothing here.
+#[tokio::test]
+async fn a_token_for_another_account_is_refused() {
+    let ctx = create_test_context();
+    let email = "mine@example.com";
+    create_user(&ctx.server, &ctx.email_sender, email, "originalpass").await;
+    create_user(&ctx.server, &ctx.email_sender, "theirs@example.com", "theirpass123").await;
+    let (_, session) = prove(&ctx, email).await;
+    let (their, _) = prove(&ctx, "theirs@example.com").await;
+    let r = ctx
+        .server
+        .post("/wsapi/registry_login")
+        .json(&json!({ "account": their["account"], "password": "theirpass123", "return_origin": "http://localhost:3000" }))
+        .await;
+    assert_eq!(r.status_code(), 200, "{}", r.text());
+    let login = r.json::<Value>()["login"].as_str().unwrap().to_string();
+    let (status, body) = post(&ctx, &session, "/wsapi/mailbox_admit", json!({ "email": email, "login": login })).await;
+    assert_eq!(status, 403, "{body}");
+    let (status, _) = device_issue(&ctx, &session, email).await;
+    assert_eq!(status, 401);
+}

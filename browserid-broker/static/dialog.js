@@ -58,6 +58,7 @@
     stageMailboxCode: '/wsapi/stage_mailbox_code',
     completeMailboxCode: '/wsapi/complete_mailbox_code',
     mailboxTransfer: '/wsapi/mailbox_transfer',
+    mailboxAdmit: '/wsapi/mailbox_admit',
     authenticate: '/wsapi/authenticate_user',
     listEmails: '/wsapi/list_emails',
     deviceIssue: '/device/issue',
@@ -77,7 +78,6 @@
     password: document.getElementById('password-screen'),
     create: document.getElementById('create-screen'),
     verify: document.getElementById('verify-screen'),
-    mailboxEnrol: document.getElementById('mailbox-enrol-screen'),
     setPassword: document.getElementById('set-password-screen'),
     pickEmail: document.getElementById('pick-email-screen'),
     addEmail: document.getElementById('add-email-screen'),
@@ -198,7 +198,6 @@
   // what the proof is worth after the code is entered.
   async function startMailboxCode(email) {
     state.email = email;
-    state.mailboxEnrol = null;
     state.pendingCreatePass = null;
     document.querySelectorAll('.email-display').forEach(el => el.textContent = email);
     showScreen('loading');
@@ -211,16 +210,30 @@
   }
 
   // The mailbox is proven but that is not enough to add this browser to
-  // the account holding the address. Nothing has been issued.
-  function showMailboxEnrol() {
-    const m = state.mailboxEnrol || {};
-    const e = screens.mailboxEnrol.querySelector('.email-display');
-    if (e) e.textContent = state.email;
-    document.getElementById('mailbox-enrol-lead').textContent = m.hasPassword
-      ? 'This address is on a browserid account that has a password. Enter it to add this browser.'
-      : 'This address is on a browserid account with other addresses. Sign in here with one of those first, then come back to this one.';
-    document.getElementById('mailbox-enrol-password').hidden = !m.hasPassword;
-    showScreen('mailboxEnrol');
+  // the account holding the address, and nothing has been issued. The
+  // same add-this-browser step as every other sign-in (approval from a
+  // signed-in device, or the password); passing it releases the certs.
+  // "Not your account?" moves the address to a new account instead.
+  async function mailboxAddBrowser(email, account, hasPassword) {
+    try {
+      const login = await enrolStep(account, email, [], { noPassword: !hasPassword });
+      showScreen('loading', 'Finishing sign-in...');
+      const r = await apiCall(API.mailboxAdmit, 'POST', { email, login });
+      state.registryLoginToken = r.login || null;
+      await completeSignIn(email);
+    } catch (e) {
+      if (e && e.newAccount) {
+        try {
+          await apiCall(API.mailboxTransfer, 'POST', { email });
+          return await completeSignIn(email);
+        } catch (e2) {
+          return showError('Could not set up a new account: ' + e2.message);
+        }
+      }
+      try { await apiCall('/wsapi/logout', 'POST', {}); } catch (x) { /* best-effort */ }
+      if (/cancelled/i.test(String((e && e.message) || e))) return showScreen('email');
+      showError('This browser was not added to your account: ' + ((e && e.message) || e));
+    }
   }
 
   // The unified sign-in code screen (dw35/8gqm): choose a password, confirm
@@ -560,7 +573,7 @@
   // login-page token, or rejects when the person cancels. An approval is
   // opened at once and polled; the password is the other way in.
   let enrolPending = null;
-  function enrolStep(account, email, hints) {
+  function enrolStep(account, email, hints, opts) {
     return new Promise((resolve, reject) => {
       const post = async (path, body) => {
         const r = await fetch(path, { method: 'POST', credentials: 'same-origin',
@@ -595,7 +608,8 @@
       // proofs method covers native wallets, and a line about it in the
       // dialog is noise the person cannot act on.
       document.getElementById('enrol-password-form').hidden = true;
-      document.getElementById('enrol-other').parentElement.hidden = false;
+      // An account with no password has no "other way" here.
+      document.getElementById('enrol-other').parentElement.hidden = !!(opts && opts.noPassword);
       showScreen('enrol');
       // Approval by code.
       const poll = async () => {
@@ -3035,7 +3049,6 @@
         state.typedPassword = password;
         // Next time on this browser, lead with the password for this address.
         rememberPasswordUsed(state.email);
-        state.mailboxEnrol = null;
 
         // A bridge claim that was waiting on this password confirm (kts0):
         // re-run it under the fresh session — the attach leg links/upgrades
@@ -3126,8 +3139,7 @@
           const proof = await apiCall(API.completeMailboxCode, 'POST', { email: state.email, token: code });
           state.mailboxProof = false;
           if (proof.enrolled) return await completeSignIn(state.email);
-          state.mailboxEnrol = { account: proof.account || null, hasPassword: !!proof.has_password };
-          return showMailboxEnrol();
+          return await mailboxAddBrowser(state.email, proof.account, !!proof.has_password);
         }
         const done = await apiCall(API.completeSigninCode, 'POST', { email: state.email, token: code });
         // A reset on a multi-identity account waits for more proofs (bean
@@ -3199,21 +3211,7 @@
       state.mailboxProof = false;
       showPasswordScreen({ optimistic: true });
     });
-    // The mailbox is proven but the account wants more (bean zjyw).
-    document.getElementById('mailbox-enrol-password').addEventListener('click', () => {
-      showPasswordScreen();
-    });
-    document.getElementById('mailbox-enrol-cancel').addEventListener('click', async () => {
-      state.mailboxEnrol = null;
-      try { await apiCall('/wsapi/logout', 'POST', {}); } catch (e) { /* best-effort */ }
-      showScreen('email');
-    });
-    document.getElementById('mailbox-enrol-not-mine').addEventListener('click', (e) => {
-      e.preventDefault();
-      const em = screens.newAccount.querySelector('.email-display');
-      if (em) em.textContent = state.email;
-      showScreen('newAccount');
-    });
+
 
     // Pick email form
     document.getElementById('pick-email-form').addEventListener('submit', async (e) => {
@@ -3469,24 +3467,9 @@
       if (em && src) em.textContent = src.textContent;
       showScreen('newAccount');
     });
-    document.getElementById('new-account-back').addEventListener('click', () => {
-      if (state.mailboxEnrol) showMailboxEnrol(); else showScreen('enrol');
-    });
-    document.getElementById('new-account-go').addEventListener('click', async () => {
+    document.getElementById('new-account-back').addEventListener('click', () => showScreen('enrol'));
+    document.getElementById('new-account-go').addEventListener('click', () => {
       showScreen('loading', 'Setting up your account...');
-      // From the mailbox proof: no certs exist yet, so the broker moves
-      // the address to a new account under the proof just made, and the
-      // sign-in continues there.
-      if (state.mailboxEnrol) {
-        try {
-          await apiCall(API.mailboxTransfer, 'POST', { email: state.email });
-          state.mailboxEnrol = null;
-          await completeSignIn(state.email);
-        } catch (e) {
-          showError('Could not set up a new account: ' + e.message);
-        }
-        return;
-      }
       if (enrolPending) enrolPending.newAccount();
     });
     document.getElementById('prove-skip').addEventListener('click', () => {

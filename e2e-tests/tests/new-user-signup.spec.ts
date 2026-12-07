@@ -68,17 +68,62 @@ test.describe('New User Signup Flow', () => {
     await dialogPage.waitForScreen('verify');
     await dialogPage.enterVerificationCode(await code('mailbox_proof'));
 
-    // Nothing is issued: the person is asked to add the browser.
-    await dialogPage.page.waitForSelector('#mailbox-enrol-screen.active');
-    await expect(dialogPage.page.locator('#mailbox-enrol-password')).toBeVisible();
-    await expect(dialogPage.page.locator('#mailbox-enrol-not-mine')).toBeVisible();
+    // Nothing is issued: the same add-this-browser step as any sign-in,
+    // with a code to approve from another device and "Not your account?".
+    await dialogPage.page.waitForSelector('#enrol-screen.active');
+    await expect(dialogPage.page.locator('#enrol-code')).not.toHaveText('···-···');
+    await expect(dialogPage.page.locator('#enrol-not-mine')).toBeVisible();
 
-    // The password finishes the sign-in.
-    await dialogPage.page.click('#mailbox-enrol-password');
-    await dialogPage.waitForScreen('password');
-    await dialogPage.passwordInput.fill(password);
-    await dialogPage.signInButton.click();
+    // The password is the other way in, and finishes the sign-in.
+    await dialogPage.page.click('#enrol-other');
+    await dialogPage.page.fill('#enrol-password', password);
+    await dialogPage.page.click('#enrol-password-form button[type="submit"]');
     await dialogPage.waitForSuccess();
+  });
+
+  test('a mailed code plus approval from a signed-in browser adds the new browser', async ({ browser, request }) => {
+    const { DialogPage } = await import('../pages/dialog');
+    const email = generateTestEmail();
+    const password = generateTestPassword();
+    const baseUrl = process.env.BROKER_URL || 'http://localhost:3000';
+    const code = async (type: string) => (await (await request.get(
+      `${baseUrl}/wsapi/test/pending_verification?email=${encodeURIComponent(email)}&type=${type}`
+    )).json()).code;
+
+    // Browser A: signs up with a password through the dialog, so it is an
+    // enrolled device of the account.
+    const ctxA = await browser.newContext();
+    const a = new DialogPage(await ctxA.newPage());
+    await a.goto('http://example.com');
+    await a.signUpNewUser(email, password);
+    await a.waitForScreen('verify');
+    await a.enterVerificationCode(await code('signin_code'));
+    await a.waitForSuccess();
+
+    // Browser B: a new browser proves the mailbox by code. The account has
+    // a password, so nothing is issued and the approval code shows.
+    const ctxB = await browser.newContext();
+    const b = new DialogPage(await ctxB.newPage());
+    await b.goto('http://example.com');
+    await b.enterEmail(email);
+    await b.waitForScreen('verify');
+    await b.enterVerificationCode(await code('mailbox_proof'));
+    await b.page.waitForSelector('#enrol-screen.active');
+    await expect(b.page.locator('#enrol-code')).not.toHaveText('···-···');
+    const approvalCode = (await b.page.locator('#enrol-code').textContent())!.trim();
+
+    // Browser A approves it on the account page.
+    const account = await ctxA.newPage();
+    await account.goto(`${baseUrl}/account`);
+    const form = account.locator('form[data-approval]').first();
+    await form.waitFor({ timeout: 20000 });
+    await form.locator('input[name=code]').fill(approvalCode);
+    await form.locator('button[type=submit]').click();
+
+    // Browser B finishes signing in without ever typing the password.
+    await b.waitForSuccess();
+    await ctxA.close();
+    await ctxB.close();
   });
 
   test('password mismatch shows error', async ({ dialogPage }) => {

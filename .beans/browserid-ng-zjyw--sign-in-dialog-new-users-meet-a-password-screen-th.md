@@ -5,7 +5,7 @@ status: in-progress
 type: bug
 priority: high
 created_at: 2026-12-07T15:01:55Z
-updated_at: 2026-12-07T22:39:37Z
+updated_at: 2026-12-07T23:00:35Z
 ---
 
 Dan, 2026-12-07 (found on the v2 rehearsal broker, not caused by v2): signing in with an address the broker has never seen shows 'Enter your password'. He expected to be asked to make an account, prove the email, or go to his IdP, and tried saved passwords instead. 'Email me a code' is a small link under the field. Unacceptable; fix right after v2 ships (Dan's call: after, not before).
@@ -106,4 +106,12 @@ Note for Dan: the transfer lets a mailbox holder take a plain-mailbox address of
 - [x] dialog.js: cold plain mailbox -> code first, password secondary
 - [x] e2e for a never-seen address
 - [x] Device-local memory of 'signed in here with a password'
-- [ ] Passwordless account with several addresses: the add-this-browser screen can only say 'sign in with another address first' until approval works on this lane
+- [x] Passwordless account with several addresses: approval now works on this lane
+
+## 2026-12-07/08: approval on the mailbox path; first-password fix released
+
+- The mailbox path now uses the SAME add-this-browser step as every other sign-in (dialog.js enrolStep): approval code from a signed-in device, the password behind 'Other ways', 'Not your account?'. The separate screen built first is gone. Why it was not automatic: that step ran only after certs existed (the account was looked up with them and the token it earns was spent with them); on this path no certs exist yet, by design.
+- New POST /wsapi/mailbox_admit {email, login, csrf}: under the code-proven session, spends the login token the step earned (approval or password), records the one-time issuance grant, returns a fresh token of the same method for the registry login.
+- Tests: mailbox_proof_test.rs (12); e2e 'a mailed code plus approval from a signed-in browser adds the new browser' (two browser contexts, approval on /account). Full e2e 134 passed / 15 skipped; broker suite green.
+- The first-password fix was released on its own to main (c80e58d), with its own regression test in set_password_test.rs; Dan approved.
+- Open (Dan deciding): keep the transfer on this path, or return to 'reset only' for password accounts (epic shyj).
