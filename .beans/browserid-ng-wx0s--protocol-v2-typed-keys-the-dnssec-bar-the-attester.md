@@ -5,7 +5,7 @@ status: in-progress
 type: epic
 priority: normal
 created_at: 2026-12-06T21:30:24Z
-updated_at: 2026-12-07T12:39:15Z
+updated_at: 2026-12-07T13:01:51Z
 ---
 
 Build plan: docs/plans/2026-12-06-key-agility-build-plan.md. Design: docs/plans/2026-12-06-key-agility-and-attester-design-sketch.md. Specs: docs/specs/browserid-ng-protocol-v2-patch.md, sbo specs/proposals/typed-keys-and-attester.md (sbo-npn3). Supersedes the reminders hd63 and 1k25.
@@ -37,3 +37,5 @@ Draft until Dan has reviewed the specs and the plan. Child beans per stage are n
 First run of release-candidate.yml against v2 in all five repos (by hand, no deploy). Fixed: serde_json advisories (all), SDK versions (agent 2.0.0, gate 0.12.0, mcp-auth 0.7.0, wallet 0.7.0, bsky agent-cli 0.3.0), sbo audit list (hickory's unused validator, via browserid-dnssec), mingo SBO_REV by full sha, pay Cargo.lock (had local path overrides), bsky bridge boot panic (broker keys now resolved on demand and re-resolved every ten minutes).
 
 Order constraint for cutover: browserid-ng releases first (its release publishes agent 2.0.0); pay's and bsky's JS lockfiles can only then be regenerated, and their JS checks are red until that happens.
+
+Prereleases published 2026-12-07 under the npm tag next (Dan approved): agent 2.0.0-rc.1, gate 0.12.0-rc.1, mcp-auth 0.7.0-rc.1, wallet 0.7.0-rc.1. pay and bsky depend on ^2.0.0-rc.1 and pass all release checks on v2. At cutover: set the final versions (2.0.0 etc.) before merging; bsky agent-cli is 0.3.0-rc.1, unpublished.
