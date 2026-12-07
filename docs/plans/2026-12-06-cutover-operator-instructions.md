@@ -146,3 +146,32 @@ its own name the first time it is needed.
 - The record format above.
 - The attester's key, DNS address and log address.
 - The cutover date and expected length of the outage.
+
+## mingo rehearsal (2026-12-07): what it found
+
+Run on temporary apps: `mingo-v2.dsp.fyi` (IdP and web app), `da-v2.dsp.fyi`
+(sbo daemon on a local chain), broker `id.dsp.fyi`. A browser signed in,
+let mingo post for it, joined a community and posted, as an email identity
+and as a new handle; both confirmed on chain. The node refreshed
+`/sys/dnssec/id.dsp.fyi` as `sys-node@<domain>` and checkpoints were written
+as `sys-checkpointer@<domain>`. Script: `scripts/v2-rehearsal/mingo-post.mjs`.
+
+To do before or at cutover:
+
+- **The daemon's submit gate.** Production runs an sbo revision from before
+  the gate (sbo Q15). The v2 daemon refuses every `/v1/submit` that has
+  neither an allowlisted `Origin` nor a bearer token. Set on `sbo-daemon`:
+  `SBO_HTTP_ALLOWED_ORIGINS=https://mingo.place` and
+  `SBO_HTTP_BEARER_TOKENS=<token>`; set `MINGO_DAEMON_TOKEN=<token>` on
+  `mingo`. **Open:** browserid-pay's services, its JS SDK and any agent that
+  submits from outside a browser send no token today.
+- **`SBO_NODE_KEY`** on `sbo-daemon`, from the genesis's `node-key.json`.
+- **The first check of a new domain** by the attester starts when someone
+  asks it over DNS (`dig +tcp -p 5300 @attester.browserid.me
+  _browserid.<domain> TXT`), not from its status page.
+- **The operator's `~/.sbo` keyring** holds Ed25519 keys; the v2 CLIs cannot
+  open it. Move it aside and make new keys before building a genesis.
+- **Deploying a moving tag** (`:v2`) with `git:from-image` is a no-op when
+  the tag string is unchanged. Deploy by digest or by a sha tag.
+- mingo's `live-test` and `seed` commands are stale (they call an endpoint
+  the IdP no longer has, and sign as a bare key). Not used in the rehearsal.
