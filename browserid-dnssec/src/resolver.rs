@@ -29,24 +29,35 @@ pub trait ProofSource: Send + Sync {
 /// A DNS server reached over TCP: a recursive resolver for the real chain,
 /// or the attester.
 pub struct TcpProofSource {
-    addr: SocketAddr,
+    /// `ip:port`, or `host:port` resolved at each query.
+    target: String,
     timeout: Duration,
 }
 
 impl TcpProofSource {
     pub fn new(addr: SocketAddr) -> Self {
-        Self { addr, timeout: Duration::from_secs(5) }
+        Self { target: addr.to_string(), timeout: Duration::from_secs(5) }
     }
 
-    /// `host:port`, resolved once, now.
+    /// `host:port`. The name is resolved at each query, so a process can
+    /// start without DNS and follows the host when it moves.
     pub fn from_host(addr: &str) -> Result<Self, String> {
-        use std::net::ToSocketAddrs;
-        let addr = addr
-            .to_socket_addrs()
-            .map_err(|e| format!("cannot resolve {addr}: {e}"))?
+        let (host, port) = addr.rsplit_once(':').ok_or_else(|| format!("{addr}: expected host:port"))?;
+        if host.is_empty() || port.parse::<u16>().is_err() {
+            return Err(format!("{addr}: expected host:port"));
+        }
+        Ok(Self { target: addr.to_string(), timeout: Duration::from_secs(5) })
+    }
+
+    async fn addr(&self) -> Result<SocketAddr, String> {
+        if let Ok(a) = self.target.parse::<SocketAddr>() {
+            return Ok(a);
+        }
+        tokio::net::lookup_host(&self.target)
+            .await
+            .map_err(|e| format!("cannot resolve {}: {e}", self.target))?
             .next()
-            .ok_or_else(|| format!("{addr} has no address"))?;
-        Ok(Self::new(addr))
+            .ok_or_else(|| format!("{} has no address", self.target))
     }
 }
 
@@ -54,9 +65,13 @@ impl ProofSource for TcpProofSource {
     fn txt_proof<'a>(&'a self, domain: &'a str) -> BoxFuture<'a, Result<Vec<u8>, String>> {
         Box::pin(async move {
             let name = record_name(domain).map_err(|e| e.to_string())?;
-            match tokio::time::timeout(self.timeout, build_txt_proof_async(self.addr, &name)).await {
+            let fetch = async {
+                let addr = self.addr().await?;
+                build_txt_proof_async(addr, &name).await.map_err(|e| format!("{e:?}"))
+            };
+            match tokio::time::timeout(self.timeout, fetch).await {
                 Ok(Ok((proof, _ttl))) => Ok(proof),
-                Ok(Err(e)) => Err(format!("{e:?}")),
+                Ok(Err(e)) => Err(e),
                 Err(_) => Err("timed out".to_string()),
             }
         })

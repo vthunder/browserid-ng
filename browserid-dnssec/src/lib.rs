@@ -15,7 +15,10 @@ pub mod resolver;
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
 
-pub use dns::{offline_for_tests, DnsFetcher, ATTESTER_ADDR_ENV, ATTESTER_KEYS_ENV, OFFLINE_DNS_ENV};
+pub use dns::{
+    attester_addr, attester_key_list, offline_for_tests, DnsFetcher, ATTESTER_ADDR_ENV, ATTESTER_KEYS_ENV, OFFLINE_DNS_ENV,
+    REFERENCE_ATTESTER_ADDR, REFERENCE_ATTESTER_KEY,
+};
 pub use proof::{issuer_keys, verify_proof, Anchor, ProofError, Proven, TrustConfig};
 pub use resolver::{ProofSource, Resolved, Resolver, TcpProofSource};
 

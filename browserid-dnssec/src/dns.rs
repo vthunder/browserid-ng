@@ -84,10 +84,30 @@ fn tls_client_config() -> Arc<rustls::ClientConfig> {
         .clone()
 }
 
-/// Environment variable: the attester's DNS address, `host:port`.
+/// Environment variable: the attester's DNS address, `host:port`. Overrides
+/// [`REFERENCE_ATTESTER_ADDR`].
 pub const ATTESTER_ADDR_ENV: &str = "BROWSERID_ATTESTER_ADDR";
-/// Environment variable: the pinned attester keys, comma-separated typed keys.
+/// Environment variable: the pinned attester keys, comma-separated typed
+/// keys. Overrides [`REFERENCE_ATTESTER_KEY`]; set it empty to pin none.
 pub const ATTESTER_KEYS_ENV: &str = "BROWSERID_ATTESTER_KEYS";
+/// The reference attester's DNS address, plain DNS over TCP (protocol spec,
+/// Appendix B).
+pub const REFERENCE_ATTESTER_ADDR: &str = "attester.browserid.me:5300";
+/// The reference attester's key (protocol spec, Appendix B). DNSKEY tag
+/// 63056, DS SHA-256 digest `3ca33a0a6e93a810f59d54cdc5636f60ba16147734d06fb140cfb70c9a3489e7`.
+pub const REFERENCE_ATTESTER_KEY: &str = "mldsa44:BOPO1VGvJZlZJ6g1JICWB-FVRTHN6fZfvu2D3nDcIRE0JD2ZbpHGaOzARkiIPfB8ojZVZXqg8XvInn0zEUSxKl1u4RZVblBOlXRasrBD8Jp_1aBmh2E4uNjH1343liKcRh6d4Uz1lFSBDzKohLmVriV2WWkSutx09v5BIlk6NyVyz3GLt18f-p3UkA_97J06X-YhV1drCR0MwkFiXqNAN1ugV_m5JBKcMjQpFHXupoUIT7s3BcaMQ5oZDn42WhNaN7GQayaZ2s9XcfCryGmck6Yd6TcCMQCnpTfv0KkIfzCZPncCnpk6orkBJ3zLj7L1ZoIasiFYaqJT0UIPP03INlw7r3gKmNsUf6Ugj_a5jk1NvheUXw5WsO7SHibxrc9pDZBE1AMa8bxhwssZNvZ79tWC-dO8nwu5uhs6fMy9XehGLyRvhjjuaBAlSv89B5UHM8_uwVIHdNKVR7_qehY4FvRpiAj0YOU64KEcdcfmHTvWRn17uAWQ4HKBC2Vwv83IBoYiNq-Ip0hivRAtuwkqjsy5KHLFuTz1-3YKpYVZp9i4lBd9WaXBchIxKLajqZAd_G24AbMQvMMygXCnhWMyNJQ-bgv7Z8j04EdwBBRHUhJdTwt2z7fGij8TxG3QdE60BTRtUNxjLmZI3NgenQHOYACV8IHjOD81Gn2CpUWb8sq2I-TLbEgcw51jc9a8XUj00c0bHzk_Y6ALm1WXCD1vD0I9eFZG9k8zdBIs2tETMEsgbsBuV-koI2U7O06vdhNBe-lJkkdz-B-FHH9NFAqlvum8fuJCodqHbArkhMARWw0wjqvRAz4tnH1wCmhhfKR0_V9pyIEAuguRhUoXUtBFUEqvOwuH6Yw8HtOde3WaLGqSvm8AGJyXB-5svbk9NP0zxVJo9Hk8F51BT_6VkzxirKpSBDDe5Z_0F-yfvTyvX9uihChqlcnmYt4af0GRJ16PYq9320T0bFZWv084fCCUQheRkbWyQ_gRzjYn8WBa07LvTWpAfn41pjDFFrQIFf_hpjsaMAmL9EbBWMWTwpyQiExsOkUsQ1zTg8OdSt8gSravVIloBauQUHPs-EVf7eHiPOfSRNLf6TZRr-QiROjIhJ89R3VSPeTvFbRrRQUFGI94RL-GkXE6B3DT_TbaXPVIoi6Y4u-0cRO9QGqplkOF8cJVudN5HccgVULmHiGyihfdWL9QIt3GOBRjj23TfF_GfhZoCWfm2Z4McPkbON848HcqrFHWdh7R6zAcdjSsHxFSzx4D2PcrVq6-dnP3CnKTbsJVBP114BXG_BON9tdXq7FaiaolwwhF5azqeh1SHNCwBa05a7_Tk_shqeGiFCXrDMJOntLfzrdfD1RSHaXfEW0kWsUamrofp1UV-y0Rm5nJP5X6vkIeoBJsxC7uTm8-g5JdS4Pp3nPXD1M5QoZgn_O3Bis3L7XPAXrX8WNYf7XguAAXcj85wPHd88KYLIZmW8AFcqHaM_qxTV1Ob0nVQY0Pd_-KOHI4FgBj_W-CUmxNzdRh8lAxQJpMNspivsR3sdRJ7U9XfnYPhcrO6TlzuOwzDu4MKmJUf1HqVT_DUFd3aiGAg86a7LLXfA-n4al5bz6BjsTlAWZXc2HYnjhlOLUeSItXTYwAq7sJZLFzOV53j5vuEsf-ZuYILTDptiWmcXisAil6qCAk7AtmB93ezF4V5PFEJ9goMHaGnGpCsexx9z_Q663W9sWXWgsBng2aZ2_PR5I-vi1VUQaOQF-PYw";
+
+/// The attester address in use: [`ATTESTER_ADDR_ENV`], else the reference
+/// attester.
+pub fn attester_addr() -> String {
+    std::env::var(ATTESTER_ADDR_ENV).unwrap_or_else(|_| REFERENCE_ATTESTER_ADDR.to_string())
+}
+
+/// The pinned attester keys in use, as a comma-separated list:
+/// [`ATTESTER_KEYS_ENV`], else the reference attester's key.
+pub fn attester_key_list() -> String {
+    std::env::var(ATTESTER_KEYS_ENV).unwrap_or_else(|_| REFERENCE_ATTESTER_KEY.to_string())
+}
 /// Environment variable: the recursive resolver real DNSSEC chains are
 /// fetched from, `ip:port` over TCP.
 pub const RECURSIVE_ADDR_ENV: &str = "BROWSERID_DNS_RECURSIVE";
@@ -109,26 +129,16 @@ pub struct DnsFetcher {
 impl DnsFetcher {
     /// Create a new DNS fetcher using Google Public DNS over TLS
     ///
-    /// The attester comes from [`ATTESTER_ADDR_ENV`] and [`ATTESTER_KEYS_ENV`].
-    /// With neither set, every issuer lookup is a hard reject: there is no
-    /// built-in attester yet (spec Appendix B).
+    /// The attester is the reference attester (spec Appendix B) unless
+    /// [`ATTESTER_ADDR_ENV`] and [`ATTESTER_KEYS_ENV`] say otherwise.
     pub fn new() -> Result<Self, String> {
         let mut f = Self::with_resolver(DEFAULT_RESOLVER, DEFAULT_TLS_NAME)?;
         f.honor_offline_switch = true;
         if offline_for_tests() {
             return Ok(f);
         }
-        let trust = match std::env::var(ATTESTER_KEYS_ENV) {
-            Ok(list) => TrustConfig::from_key_list(&list).map_err(|e| e.to_string())?,
-            Err(_) => TrustConfig::default(),
-        };
-        let attester: Option<Arc<dyn ProofSource>> = match std::env::var(ATTESTER_ADDR_ENV) {
-            Ok(addr) => Some(Arc::new(TcpProofSource::from_host(&addr)?)),
-            Err(_) => {
-                tracing::warn!("{ATTESTER_ADDR_ENV} is not set: every issuer lookup will be rejected");
-                None
-            }
-        };
+        let trust = TrustConfig::from_key_list(&attester_key_list()).map_err(|e| e.to_string())?;
+        let attester: Option<Arc<dyn ProofSource>> = Some(Arc::new(TcpProofSource::from_host(&attester_addr())?));
         let recursive = std::env::var(RECURSIVE_ADDR_ENV).unwrap_or_else(|_| DEFAULT_RECURSIVE.to_string());
         let real: Arc<dyn ProofSource> = Arc::new(TcpProofSource::from_host(&recursive)?);
         f.resolver = Arc::new(Resolver::new(trust, attester, Some(real)));
