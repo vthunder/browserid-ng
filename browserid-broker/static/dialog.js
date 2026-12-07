@@ -343,7 +343,11 @@
     const key = 'browserid:holder:' + prefix;
     try {
       const cached = localStorage.getItem(key);
-      if (cached) return cached;
+      // Only a holder inside this account's namespace is this browser's
+      // holder. Anything else under the key is stale (an issuer-assigned
+      // holder was once cached here) and the broker refuses it.
+      if (cached && cached.startsWith(prefix + '.')) return cached;
+      if (cached) localStorage.removeItem(key);
     } catch (e) { /* fall through */ }
     const holder = prefix + '.' + rndHex().slice(0, 10);
     try { localStorage.setItem(key, holder); } catch (e) { /* best-effort */ }
@@ -654,7 +658,7 @@
     if (holder && issuedHolder && issuedHolder !== holder) {
       try {
         const r = await apiCall(API.browserHolder, 'GET');
-        if (r && r.prefix) localStorage.setItem('browserid:holder:' + r.prefix, issuedHolder);
+        if (r && r.prefix && issuedHolder.startsWith(r.prefix + '.')) localStorage.setItem('browserid:holder:' + r.prefix, issuedHolder);
       } catch (e) { /* best-effort */ }
     }
     // No holder was known (first contact): the broker assigned one in the
@@ -1508,7 +1512,7 @@
     if (!holder) return;
     try {
       const r = await apiCall(API.browserHolder, 'GET');
-      if (r && r.prefix) localStorage.setItem('browserid:holder:' + r.prefix, holder);
+      if (r && r.prefix && holder.startsWith(r.prefix + '.')) localStorage.setItem('browserid:holder:' + r.prefix, holder);
     } catch (e) { /* best-effort */ }
   }
 
