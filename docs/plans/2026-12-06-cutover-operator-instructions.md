@@ -158,13 +158,15 @@ as `sys-checkpointer@<domain>`. Script: `scripts/v2-rehearsal/mingo-post.mjs`.
 
 To do before or at cutover:
 
-- **The daemon's submit gate.** Production runs an sbo revision from before
-  the gate (sbo Q15). The v2 daemon refuses every `/v1/submit` that has
-  neither an allowlisted `Origin` nor a bearer token. Set on `sbo-daemon`:
-  `SBO_HTTP_ALLOWED_ORIGINS=https://mingo.place` and
-  `SBO_HTTP_BEARER_TOKENS=<token>`; set `MINGO_DAEMON_TOKEN=<token>` on
-  `mingo`. **Open:** browserid-pay's services, its JS SDK and any agent that
-  submits from outside a browser send no token today.
+- **The daemon is rate limits only.** Production runs an sbo revision from
+  before the audit's submit gate. That gate (allowlisted origin or bearer
+  token) would have stopped every write at cutover, and it shut out agents;
+  Dan revised the decision on 2026-12-07 (sbo decisions, Q15). The v2
+  daemon admits any caller and limits per source. mingo's daemon config
+  sets `[http] forwarded_for = true` so the limit counts the caller and not
+  dokku's nginx. Nothing to set by hand. Note: mingo's poster submits from
+  one address, so everyone posting through it shares one submit budget
+  (60 a minute by default; `spends_per_minute`).
 - **`SBO_NODE_KEY`** on `sbo-daemon`, from the genesis's `node-key.json`.
 - **The first check of a new domain** by the attester starts when someone
   asks it over DNS (`dig +tcp -p 5300 @attester.browserid.me
