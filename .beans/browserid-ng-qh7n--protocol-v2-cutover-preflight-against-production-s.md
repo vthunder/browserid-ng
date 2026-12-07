@@ -12,13 +12,24 @@ parent: browserid-ng-wx0s
 Dan said ship (2026-12-07). Before pushing main, the upgrade was rehearsed against production's real state (a copy of the broker database; surveys of mingo, pay, bsky). Gaps found and their fixes:
 
 - [x] Broker: v1 tenant rows kept an untyped key, so /domains showed a wrong record. Startup now replaces such keys and puts the domain back to pending DNS (replace_v1_tenant_keys, sqlite test).
-- [ ] Broker host: move /data/broker-key.json aside before the deploy (v2 refuses a v1 key file).
-- [ ] mingo: new MINGO_IDP_SECRET and MINGO_POSTER_SECRET (v1 seeds are silently reused as ML-DSA seeds); clear poster_warrants.
+- [x] Broker host: move /data/broker-key.json aside before the deploy (v2 refuses a v1 key file).
+- [x] mingo: new MINGO_IDP_SECRET and MINGO_POSTER_SECRET (v1 seeds are silently reused as ML-DSA seeds); clear poster_warrants.
 - [x] sbo-daemon: the anchor is a setting (SBO_GENESIS_BLOCK / SBO_GENESIS_HASH), a change wipes state and snapshots, [attest] off (mingo v2).
 - [x] Rehearsed: genesis through TurboDA to Avail and a v2 daemon syncing it; pay's policy layer and contribution on that chain.
 - [x] Runbook: cutover notes, 'Production runbook'.
-- [ ] bsky-bridge: new IDP_SECRET (same silent reuse).
+- [x] bsky-bridge: new IDP_SECRET (same silent reuse).
 - [ ] pay, judge: delete v1 credential files; decide what happens to custodian.db / cases.db; re-apply the pay policy layer on the new genesis; Dan approves each service again.
 - [x] Final SDK versions (agent 2.0.0, gate 0.12.0, mcp-auth 0.7.0, wallet 0.7.0; dependency ranges still say -rc.1, tidy after).
-- [ ] mcp-demo BROWSERID_CREDENTIAL re-provision.
-- [ ] Dan's ~/.sbo keyring and ~/secure-backup sys key are Ed25519: new sys key.
+- [x] mcp-demo BROWSERID_CREDENTIAL re-provision.
+- [x] Dan's ~/.sbo keyring and ~/secure-backup sys key are Ed25519: new sys key.
+
+## Cutover done 2026-12-07
+
+Production is on v2 (broker, wallet, mcp-demo, mingo on the new genesis at block 4244059, pay layer, bsky bridge); all four DNS records attester-signed. The broker key lives at /data/broker-key-v2.json (the v1 file was left in place and is refused); mcp-demo runs without a credential.
+
+Left:
+- [ ] pay and judge approved (under sandmill.org addresses) and writing to the chain
+- [ ] Remove rehearsal apps (id-v2, mingo-v2, da-v2), v2-image workflows, deploy/rehearsal-daemon, dsp.fyi records
+- [ ] Tidy `-rc.1` dependency ranges and pay lockfiles
+- [ ] Verify the guestbook and python MCP demos against v2
+- [ ] Follow-up beans: release.yml npm publish 404; tenant admin locked out when every address is at the tenant domain; hosted sign-in through the proxy not covered by e2e; stale mingo live-test/seed; agents provisioned before v2 re-provision (github-mcp)
