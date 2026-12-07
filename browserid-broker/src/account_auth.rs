@@ -47,13 +47,29 @@ pub fn account_policy<U: UserStore>(store: &U, user_id: UserId) -> Result<Accoun
     Ok(policy::parse(store.get_account_policy(user_id)?.as_deref()))
 }
 
-/// How many identities the account holds (active, verified addresses that
-/// are identities of their own — the roster the registry sees).
-pub fn identity_count<U: UserStore>(store: &U, user_id: UserId) -> Result<u32, BrokerError> {
+/// The account's addresses that can be proven on their own: the active
+/// roster minus derived identities. A derived identity (one with a parent
+/// on the account, such as a handle a site issues on the strength of the
+/// parent) is obtained by signing in as its parent, so it is neither a
+/// second thing to prove nor a second proof.
+pub fn independent_identities<U: UserStore>(store: &U, user_id: UserId) -> Result<Vec<String>, BrokerError> {
+    let derived: Vec<String> = store
+        .list_emails(user_id)?
+        .into_iter()
+        .filter(|e| e.parent_email.is_some())
+        .map(|e| e.email.to_lowercase())
+        .collect();
     Ok(crate::membership::roster(store, user_id)?
-        .iter()
-        .filter(|(_, s)| *s == "active")
-        .count() as u32)
+        .into_iter()
+        .filter(|(i, s)| *s == "active" && !derived.contains(&i.to_lowercase()))
+        .map(|(i, _)| i.to_lowercase())
+        .collect())
+}
+
+/// How many identities the account holds for the add-a-device and mint
+/// rules: those that can be proven on their own.
+pub fn identity_count<U: UserStore>(store: &U, user_id: UserId) -> Result<u32, BrokerError> {
+    Ok(independent_identities(store, user_id)?.len() as u32)
 }
 
 fn facts_of(proofs: &[Proof], identities: u32) -> Facts {
@@ -71,7 +87,18 @@ fn facts_of(proofs: &[Proof], identities: u32) -> Facts {
 /// Apply the account's enrol rule to what the ceremony collected.
 pub fn evaluate<U: UserStore>(store: &U, user_id: UserId, proofs: &[Proof]) -> Result<Outcome, BrokerError> {
     let p = account_policy(store, user_id)?;
-    let f = facts_of(proofs, identity_count(store, user_id)?);
+    // Only proofs of independently provable addresses count.
+    let independent = independent_identities(store, user_id)?;
+    let proofs: Vec<Proof> = proofs
+        .iter()
+        .filter(|p| match p {
+            Proof::Identity(i) => independent.contains(&i.to_lowercase()),
+            _ => true,
+        })
+        .cloned()
+        .collect();
+    let proofs = &proofs[..];
+    let f = facts_of(proofs, independent.len() as u32);
     let req = p.enrol();
     let met = req.met(&f);
     let method = req.enrolled_by(&f).unwrap_or(policy::ENROLLED_BY_PASSWORD).to_string();

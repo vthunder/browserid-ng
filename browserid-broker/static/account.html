@@ -1500,7 +1500,20 @@ function toggleForm(id) {
   for (const f of ['pass-form', 'del-form', 'policy-form']) $(f).hidden = (f === id) ? !$(id).hidden : true;
   $('set-status').textContent = '';
 }
-$('set-pass').onclick = () => { toggleForm('pass-form'); if (!$('pass-form').hidden) $('cp-old').focus(); };
+// One form, two jobs: an account with no password sets its first one (no
+// current password to ask for); otherwise it changes it.
+function syncPassForm() {
+  const none = account && account.hasPassword === false;
+  $('set-pass').textContent = none ? 'Set a password' : 'Change password';
+  $('cp-old').hidden = none;
+  $('cp-new').placeholder = none ? 'Password (8+ characters)' : 'New password (8+ characters)';
+  $('cp-go').textContent = none ? 'Set password' : 'Change';
+}
+$('set-pass').onclick = () => {
+  syncPassForm();
+  toggleForm('pass-form');
+  if (!$('pass-form').hidden) (account.hasPassword === false ? $('cp-new') : $('cp-old')).focus();
+};
 // -------- how devices get in (registry-api-v1 §5.2.7, bean svs7) --------
 async function loadPolicyForm() {
   $('pol-status').textContent = '';
@@ -1532,11 +1545,21 @@ $('pol-go').onclick = async () => {
 };
 $('cp-cancel').onclick = () => { $('pass-form').hidden = true; };
 $('cp-go').onclick = async () => {
-  const status = $('cp-status'); status.className = 'status muted'; status.textContent = 'Changing…';
+  const status = $('cp-status'); status.className = 'status muted';
+  const none = account.hasPassword === false;
+  if ($('cp-new').value.length < 8) { status.className = 'status err'; status.textContent = 'Password must be at least 8 characters.'; return; }
+  status.textContent = none ? 'Setting…' : 'Changing…';
   try {
-    await post('/wsapi/update_password', { oldpass: $('cp-old').value, newpass: $('cp-new').value });
-    $('cp-old').value = ''; $('cp-new').value = '';
-    status.className = 'status ok'; status.textContent = '✓ Password changed (other sessions were signed out).';
+    if (none) {
+      await post('/wsapi/set_password', { pass: $('cp-new').value });
+      $('cp-new').value = '';
+      await reloadAccount(); renderMain(); syncPassForm();
+      status.className = 'status ok'; status.textContent = '✓ Password set.';
+    } else {
+      await post('/wsapi/update_password', { oldpass: $('cp-old').value, newpass: $('cp-new').value });
+      $('cp-old').value = ''; $('cp-new').value = '';
+      status.className = 'status ok'; status.textContent = '✓ Password changed (other sessions were signed out).';
+    }
   } catch (e) { status.className = 'status err'; status.textContent = e.message; }
 };
 // Open a foreign issuer's device-revoke page (discovered from its support
@@ -1908,6 +1931,7 @@ async function reloadAccount() {
   account.managedOf = Object.fromEntries((resp.managed || []).map(m => [m.email, m.domain]));
   // Drives the first-password prompt after an SMTP add (browserid-ng-iudv).
   account.hasPassword = resp.has_password !== false;
+  try { syncPassForm(); } catch (e) { /* label only */ }
   account.proofs = resp.proofs || [];
   // Keystore hygiene (y9vr): both passes on every /account load — the data
   // is already in hand, so this costs no extra requests.

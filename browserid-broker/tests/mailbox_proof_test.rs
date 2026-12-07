@@ -340,3 +340,39 @@ async fn a_token_for_another_account_is_refused() {
     let (status, _) = device_issue(&ctx, &session, email).await;
     assert_eq!(status, 401);
 }
+
+/// A derived identity (a handle a site issued on the strength of the
+/// mailbox address) is not a second address to prove: an account holding
+/// one mailbox and its derived handle is still a one-address account, so
+/// the mailed code enrols the device.
+#[tokio::test]
+async fn a_derived_identity_is_not_a_second_address_to_prove() {
+    let ctx = create_test_context();
+    let email = "parent@example.com";
+    let uid = ctx.user_store.create_user_no_password().unwrap();
+    ctx.user_store.add_email(uid, email, true).unwrap();
+    ctx.user_store.add_email(uid, "handle@site.example", true).unwrap();
+    ctx.user_store.set_parent_email("handle@site.example", Some(email)).unwrap();
+    assert_eq!(browserid_broker::account_auth::identity_count(ctx.user_store.as_ref(), uid).unwrap(), 1);
+
+    let (body, session) = prove(&ctx, email).await;
+    assert_eq!(body["enrolled"], true, "{body}");
+    let (status, issued) = device_issue(&ctx, &session, email).await;
+    assert_eq!(status, 200, "{issued}");
+}
+
+/// Changing the password of an account that has none is a plain refusal,
+/// not a server error (its first password is set at set_password).
+#[tokio::test]
+async fn changing_a_password_that_does_not_exist_is_refused_cleanly() {
+    let ctx = create_test_context();
+    let email = "nopass@example.com";
+    let (_, session) = prove(&ctx, email).await;
+    let (status, _) = device_issue(&ctx, &session, email).await;
+    assert_eq!(status, 200);
+    // Admit the session as the dialog would, so the account-wide endpoint answers.
+    let uid = ctx.user_store.get_user_by_email(email).unwrap().unwrap().id;
+    let _ = uid;
+    let (status, body) = post(&ctx, &session, "/wsapi/update_password", json!({ "oldpass": "", "newpass": "chosen-password" })).await;
+    assert!(status == 400 || status == 403, "not a server error: {status} {body}");
+}

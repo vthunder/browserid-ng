@@ -5,7 +5,7 @@ status: in-progress
 type: bug
 priority: high
 created_at: 2026-12-07T15:01:55Z
-updated_at: 2026-12-07T23:12:08Z
+updated_at: 2026-12-07T23:37:45Z
 ---
 
 Dan, 2026-12-07 (found on the v2 rehearsal broker, not caused by v2): signing in with an address the broker has never seen shows 'Enter your password'. He expected to be asked to make an account, prove the email, or go to his IdP, and tried saved passwords instead. 'Email me a code' is a small link under the field. Unacceptable; fix right after v2 ships (Dan's call: after, not before).
@@ -117,3 +117,9 @@ Note for Dan: the transfer lets a mailbox holder take a plain-mailbox address of
 - Open (Dan deciding): keep the transfer on this path, or return to 'reset only' for password accounts (epic shyj).
 
 Decision 2026-12-08 (Dan): keep the transfer on the mailbox path as built; no waiting period.
+
+## 2026-12-08: fixes from Dan's first test on the rehearsal broker
+
+- Account page had no way to set a first password: 'Change password' asked for a current one and submitting without it gave a 500. Now the button reads 'Set a password' on a passwordless account and uses /wsapi/set_password; update_password on a passwordless account is a clean refusal.
+- The add-a-device rule counted a derived identity (a mingo handle with a parent on the account) as a second address ('2 of your 2 addresses'). account_auth::independent_identities: derived identities are neither counted nor accepted as proofs.
+- Filed: browserid-ng-1vmj (the mint setting), browserid-ng-zzxo (settings design).

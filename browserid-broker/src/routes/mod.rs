@@ -441,7 +441,7 @@ where
 /// if you edit one of those inline scripts, that test fails and prints the new
 /// hash to paste here.
 const INLINE_SCRIPT_HASHES: &[&str] = &[
-    "'sha256-yPHucKYYWG0GBAOEhIRSHCANNYyeTJOvyHwxJ/0EUHY='", // account.html
+    "'sha256-dJ1mZHgcyJGTgkMS6tQ+zxe5AtKXHXIuYwXrE0ZqTRU='", // account.html
     "'sha256-3ItskFjbjhSp4FRZnBQU7Hygo9UePVrXEDHBZy5nBkY='", // authorize.html
     "'sha256-aP/pbfUI7zGR0SGXqrCMVuNUxv00LdkEXHJWwKonSKY='", // consent.html
     "'sha256-BsrrX7K7ju9+1BRkiBPUrOiGM3NRGzylCP/gwg5h22Y='", // /sign_in (SIGN_IN_HTML)

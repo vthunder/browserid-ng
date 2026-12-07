@@ -331,6 +331,14 @@ where
         .get_user(session.user_id)?
         .ok_or(BrokerError::UserNotFound)?;
 
+    // An account with no password yet has nothing to change: its first
+    // password is set at `set_password`.
+    if user.password_hash.is_empty() {
+        return Err(BrokerError::ValidationError(
+            "this account has no password yet; set one instead".to_string(),
+        ));
+    }
+
     // Verify old password
     let valid = verify_password(&req.oldpass, &user.password_hash)
         .map_err(|e| BrokerError::Internal(e.to_string()))?;
