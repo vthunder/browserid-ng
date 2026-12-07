@@ -121,9 +121,17 @@ cutover:
 - browserid-pay and mingo built a genesis the daemon refuses (root policy
   last; sys writes with no owner). Fixed in both.
 - The daemon refused its own evidence refresh, so no email-rooted write could
-  land on a fresh repository. Fixed in sbo (`sbo-5exx` there).
-- Open: the checkpoint authority cannot write on a domain-certified
-  repository (`sbo-bu4o`). Needs a decision before mingo's genesis.
+  land on a fresh repository. Fixed in sbo by giving the daemon an identity
+  (`sbo-5exx` there): it signs with a node key and writes under a name.
+- The checkpoint authority could not write on a domain-certified repository.
+  Fixed the same way (`sbo-bu4o`).
+- The name-claim grant in both root policies matched nothing. Fixed.
+
+At cutover the sbo daemon needs a node key as well as the checkpoint key:
+`mingo genesis` writes `node-key.json` and names it `sys-node`; set
+`SBO_NODE_KEY` on the `sbo-daemon` app beside `SBO_CHECKPOINT_KEY` (mingo
+`deploy/GENESIS.md`, Machine names). On the pay ledger the same key claims
+its own name the first time it is needed.
 
 ## Relying parties, users, agents
 
