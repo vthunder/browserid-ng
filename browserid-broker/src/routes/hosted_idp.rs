@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tower_cookies::cookie::time::Duration as CookieDuration;
 use tower_cookies::cookie::SameSite;
+use hmac::Mac as _;
 use tower_cookies::{Cookie, Cookies};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -133,8 +134,12 @@ fn assigned_holder(keypair: &browserid_core::KeyPair, tenant_id: u64, local: &st
     format!("{}.{}", clean(&ns, 8), clean(&dev, 10))
 }
 
-// --- Tenant-user session cookie: stateless, signed by the broker key ------
-// Value: b64url(json{typ, email, exp, mc, pe}) + "." + b64url(sig).
+// --- Tenant-user session cookie: stateless, authenticated by the broker ----
+// Value: b64url(json{typ, email, exp, mc, pe}) + "." + b64url(mac).
+// The MAC is HMAC-SHA256 under a key derived from the broker's signing
+// secret. It was a signature by that key until protocol v2: an ML-DSA
+// signature makes the cookie larger than the 4096 bytes a browser keeps (and
+// than the proxy's header buffer), so sign-in failed at the first response.
 // `typ` = "idp-session": the signed payload names what it is, so no other
 // root-key signature (every other one is a JWS) can be confused with it
 // (audit 2026-11 W4-32). `mc` = must-change-password: the session exists (so
@@ -150,6 +155,19 @@ const IDP_COOKIE_TYP: &str = "idp-session";
 /// hash does. A hash prefix, never the hash itself.
 fn password_epoch(password_hash: &str) -> String {
     browserid_registrar::session::b64url_sha256_pub(password_hash.as_bytes())[..16].to_string()
+}
+
+/// The cookie MAC, keyed from the broker's signing secret under its own
+/// label so the key serves nothing else.
+fn idp_cookie_mac(keypair: &browserid_core::KeyPair, payload: &[u8]) -> hmac::Hmac<sha2::Sha256> {
+    use hmac::Mac;
+    use sha2::Digest;
+    let mut h = sha2::Sha256::new();
+    h.update(b"browserid-idp-session-cookie\0");
+    h.update(keypair.secret_bytes());
+    let mut mac = <hmac::Hmac<sha2::Sha256> as Mac>::new_from_slice(&h.finalize()).expect("any key length");
+    mac.update(payload);
+    mac
 }
 
 fn issue_idp_cookie<U: UserStore, S: SessionStore, E: EmailSender>(
@@ -168,7 +186,7 @@ fn issue_idp_cookie<U: UserStore, S: SessionStore, E: EmailSender>(
     })
     .to_string();
     let payload = URL_SAFE_NO_PAD.encode(claims.as_bytes());
-    let sig = URL_SAFE_NO_PAD.encode(state.keypair.sign(payload.as_bytes()));
+    let sig = URL_SAFE_NO_PAD.encode(idp_cookie_mac(&state.keypair, payload.as_bytes()).finalize().into_bytes());
     let mut cookie = Cookie::new(IDP_COOKIE, format!("{payload}.{sig}"));
     cookie.set_http_only(true);
     cookie.set_same_site(SameSite::Lax);
@@ -187,11 +205,8 @@ fn idp_session<U: UserStore, S: SessionStore, E: EmailSender>(
     let raw = cookies.get(IDP_COOKIE)?.value().to_string();
     let (payload, sig) = raw.rsplit_once('.')?;
     let sig = URL_SAFE_NO_PAD.decode(sig).ok()?;
-    state
-        .keypair
-        .public_key()
-        .verify(payload.as_bytes(), &sig)
-        .ok()?;
+    // Constant-time comparison.
+    idp_cookie_mac(&state.keypair, payload.as_bytes()).verify_slice(&sig).ok()?;
     let claims: serde_json::Value =
         serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()?;
     if claims.get("typ")?.as_str()? != IDP_COOKIE_TYP {

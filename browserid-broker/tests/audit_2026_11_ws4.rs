@@ -910,3 +910,34 @@ async fn pin_session_admit_requires_the_same_account_and_unbinds_on_revoke() {
         .json();
     assert_eq!(after["admitted"], false);
 }
+
+/// Protocol v2 cutover (2026-12-07): the cookie was signed by the broker
+/// key, and an ML-DSA signature made it larger than a browser keeps (4096
+/// bytes) and than the proxy's header buffer, so hosted sign-in failed. It
+/// is a MAC now; a tampered cookie is still refused.
+#[tokio::test]
+async fn the_idp_session_cookie_fits_in_a_browser_and_cannot_be_forged() {
+    let (server, store) = tenant_server();
+    seed_active_tenant(&store, TENANT_A);
+    add_roster_ready(&store, TENANT_A, "alice", "correcthorse");
+    let email = format!("alice@{TENANT_A}");
+    let cookie = idp_login(&server, &email, "correcthorse").await;
+    assert!(cookie.len() < 1024, "idp_session is {} bytes", cookie.len());
+
+    let who = |c: String| {
+        let server = &server;
+        async move {
+            let r = server.get("/idp/whoami").add_cookie(cookie::Cookie::new("idp_session", c)).await;
+            r.json::<Value>()["email"].clone()
+        }
+    };
+    assert_eq!(who(cookie.clone()).await, json!(email));
+    // Another user's claims under this cookie's MAC.
+    let (_, mac) = cookie.rsplit_once('.').unwrap();
+    let forged_claims = {
+        use base64::Engine;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(json!({"typ":"idp-session","email":format!("bob@{TENANT_A}"),"exp":i64::MAX,"mc":false,"pe":"x"}).to_string())
+    };
+    assert_eq!(who(format!("{forged_claims}.{mac}")).await, Value::Null);
+}
