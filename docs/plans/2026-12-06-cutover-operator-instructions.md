@@ -177,3 +177,67 @@ To do before or at cutover:
   the tag string is unchanged. Deploy by digest or by a sha tag.
 - mingo's `live-test` and `seed` commands are stale (they call an endpoint
   the IdP no longer has, and sign as a bare key). Not used in the rehearsal.
+
+## Production runbook (written 2026-12-07 after rehearsing against production state)
+
+Rehearsed first: the v2 broker on a copy of the production database (new
+sign-up works; the v1 tenant key is replaced at startup); a genesis through
+TurboDA to Avail and a v2 daemon syncing it from there (196 KB accepted);
+pay's policy layer and `/sys/contribution` on that chain.
+
+Back up every app's `/data` before its step. Stage a setting with
+`dokku config:set --no-restart` only minutes before the deploy that reads
+it: an app that restarts on v1 code with v2 settings breaks early.
+
+**1. browserid-ng** (broker, www, wallet, MCP demos; publishes the SDKs)
+- `id`: `BROKER_KEY_FILE=/data/broker-key-v2.json` (v2 refuses the v1 file;
+  a new key is generated at the new path).
+- `mcp-demo`: unset `BROWSERID_CREDENTIAL` (a v1 credential; the lane works
+  without one).
+- `browserid-wallet`: delete the rows of `agents` and `grants` (v1
+  credentials); accounts stay.
+- Merge `v2` to `main`, push, watch the release.
+- DNS (Dan): `_browserid.browserid.me` from `/.well-known/browserid`;
+  `_browserid.sandmill.org` from `/domains` (the tenant key is new).
+- Ask the attester once per domain; sign in end to end.
+
+**2. mingo** (IdP + web app, and the daemon)
+- `mingo`: new `MINGO_IDP_SECRET` and `MINGO_POSTER_SECRET` (32 random
+  bytes, base64url, no padding). The v1 values would be accepted silently as
+  ML-DSA seeds. Delete the rows of `poster_warrants`.
+- `sbo-daemon`: unset `SBO_ATTEST_KEY`, `SBO_CHECKPOINT_KEY` and
+  `SBO_TURBO_DA_API_KEY_530`. With no `SBO_GENESIS_BLOCK` the new image
+  wipes v1 state and follows nothing.
+- Merge, push, watch. DNS (Dan): `_browserid.mingo.place` (keep
+  `host=mingo.place`); attester.
+- Genesis, in an isolated `HOME` (the operator's `~/.sbo` keyring is v1):
+  new sys key; `sbo domain evidence mingo.place` and take the body of the
+  wire as the evidence file; `mingo genesis --domain mingo.place --broker
+  browserid.me --key sys --domain-key-file <IdP seed as hex> --dnssec-evidence
+  … --attester-key <reference key> --out …`; `sbo debug da submit --file
+  genesis.wire --turbo`; `sbo debug da status <id>` gives the block; the
+  genesis hash is the sha256 of the wire.
+- `sbo-daemon`: set `SBO_GENESIS_BLOCK`, `SBO_GENESIS_HASH`, `SBO_NODE_KEY`,
+  `SBO_CHECKPOINT_KEY` (the hex inside the two key files). Check
+  `/data/repos.json` and the log for the genesis being accepted.
+- Back up the sys key; record the identity in mingo `deploy/GENESIS.md`;
+  DNS (Dan): `_sbo.mingo.place`.
+
+**3. browserid-pay** (after the mingo genesis)
+- `mingo add-policy-layer` with `dsp-genesis policy-layer`, then
+  `dsp-genesis contribution-update`, both signed by the new sys key.
+- `pay`, `judge`: delete `/data/custodian-credential.json` and
+  `/data/judge-credential.json` (v1; the services start "healthy" and never
+  write otherwise). What happens to `custodian.db` and `cases.db` is Dan's
+  decision.
+- Merge, push, watch. Dan approves each service once at its `/api/setup`.
+
+**4. browserid-bsky**
+- `bsky-bridge`: new `IDP_SECRET` (bare base64url seed, no prefix).
+- Final `agent-cli` version and the agent dependency; merge, push, watch.
+- DNS (Dan): `_browserid.bsky.browserid.me` from the boot log; attester.
+
+**5. sbo**: merge `v2` to `main` (no deploy).
+
+Afterwards: remove the rehearsal apps and records, tidy the `-rc.1`
+dependency ranges, re-provision agents.
