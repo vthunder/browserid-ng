@@ -5,7 +5,7 @@ status: todo
 type: bug
 priority: high
 created_at: 2026-12-07T15:01:55Z
-updated_at: 2026-12-07T21:44:42Z
+updated_at: 2026-12-07T22:13:33Z
 ---
 
 Dan, 2026-12-07 (found on the v2 rehearsal broker, not caused by v2): signing in with an address the broker has never seen shows 'Enter your password'. He expected to be asked to make an account, prove the email, or go to his IdP, and tried saved passwords instead. 'Email me a code' is a small link under the field. Unacceptable; fix right after v2 ships (Dan's call: after, not before).
@@ -53,3 +53,24 @@ So the work is one server step plus three broker surfaces:
 - [ ] Keep the pick-a-password code lane as 'forgot password' only
 
 Not yet traced: what authenticate_user does for an unknown address on /device-authorize; the wallet mediator and e2e details.
+
+## Decisions 2026-12-07 (Dan), second round
+
+- Password optional. Accounts made by a mailed code start without one.
+- Nothing is usable before enrolment. After an address is proven on a new device (mailed code, bridge, or a primary's cert), our hosted pages and the native wallet block until the device is enrolled on the account holding it: enrol (password / approval / other address), reset, or transfer to a new account. No 'use the exact address in the meantime'. Rationale: simpler to understand; the account's contents stay closed; today a password already protects a mailbox address.
+- Broker as issuer (mailbox, and as a separate tightening step Google/Bluesky): issues nothing until enrolled; exact address and +tag wildcard arrive together. The earlier 'wildcard' todo is void.
+- Primaries: the domain's IdP issues its cert regardless; not illegal in the protocol for some other wallet to use it at once. Product behaviour, not a protocol MUST. No new wallet requirement in the spec.
+- Stuck user (one address, no other device, forgot password): reset or transfer.
+- A typed code, not a link.
+
+Verified by reading:
+
+- Transfer (membership.rs transfer_out -> identity_leaves): the old account's agents derived from the address are suspended, their certs and the warrants they or the address granted are suspended, held for a period so a return restores them.
+- Native wallet does NOT block today: bootstrap.js persists the certs before attachAtRegistry, and registry.js ensure() says the wallet 'keeps working unattached until setup runs'. Needs changing.
+- Web dialog already blocks (enrol step is part of the sign-in; cancel drops the certs).
+
+Added work:
+
+- [ ] Native wallet: do not keep or use the pair when enrolment is abandoned
+- [ ] Reset from the add-this-browser step reuses the mailbox proof just made (no second mail); multi-address accounts still need their further proofs
+- [ ] Confirm with Dan: an account whose ONLY address is the one just proven, with no password, is enrolled by that single proof (rule capped by address count), for a primary as for a mailbox
