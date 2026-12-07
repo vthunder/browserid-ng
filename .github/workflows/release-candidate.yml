@@ -164,14 +164,34 @@ jobs:
   # under the production-shaped config (it must refuse to start on a
   # production domain without SMTP), then run in test mode for the
   # Playwright suite. The e2e therefore exercises the image that ships.
+  #
+  # The suite is split into shards, each with its own broker, so the wall
+  # time is the slowest shard. The build shares its layer cache with
+  # deploy-broker (same Dockerfile, context and cache), so the deploy's
+  # own build is a cache hit and the image is compiled once per release.
   broker:
-    name: rc / broker image + e2e
+    name: rc / broker image + e2e (${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04 # Playwright has no chromium build for 26.04 (ubuntu-latest since 2026-11)
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: build the broker image
-        run: docker build -f Dockerfile -t rc-broker .
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: rc-broker
+          provenance: false
+          cache-from: type=gha
+          # One writer: the shards build the same thing.
+          cache-to: ${{ matrix.shard == 1 && 'type=gha,mode=max' || '' }}
       - name: production config without SMTP refuses to start
         run: |
           set +e
@@ -210,11 +230,17 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('e2e-tests/package-lock.json') }}
       - name: install the e2e suite and the SDKs it imports
         run: |
+          pids=()
           for d in sdk/js sdk/agent sdk/mcp-auth sdk/gate e2e-tests; do
-            (cd "$d" && npm ci --ignore-scripts --no-audit --no-fund)
+            (cd "$d" && npm ci --ignore-scripts --no-audit --no-fund) & pids+=($!)
           done
+          for p in "${pids[@]}"; do wait "$p" || { echo "::error::an npm ci failed"; exit 1; }; done
           cd e2e-tests && npx playwright install --with-deps chromium
       - name: playwright (no retries)
         working-directory: e2e-tests
@@ -222,13 +248,13 @@ jobs:
           E2E_EXTERNAL_BROKER: "1"
           E2E_RETRIES: "0"
           E2E_BROKER_BIN: ${{ runner.temp }}/browserid-broker
-        run: npx playwright test --reporter=line
+        run: npx playwright test --reporter=line --shard=${{ matrix.shard }}/3
       - name: broker log on failure
         if: failure()
         run: docker logs broker 2>&1 | tail -200
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: e2e-tests/test-results
           retention-days: 7

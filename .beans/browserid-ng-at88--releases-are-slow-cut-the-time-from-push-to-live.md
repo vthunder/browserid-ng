@@ -1,11 +1,11 @@
 ---
 # browserid-ng-at88
 title: 'Releases are slow: cut the time from push to live'
-status: todo
+status: in-progress
 type: task
 priority: high
 created_at: 2026-12-07T20:11:59Z
-updated_at: 2026-12-07T21:20:05Z
+updated_at: 2026-12-07T23:55:49Z
 blocked_by:
     - browserid-ng-zjyw
 ---
