@@ -2,7 +2,7 @@
 //
 // Exercises the agent's signing logic the same way the browser will: bind the
 // envelope to the identity, build canonical bytes via sbo-wasm, sign with
-// WebCrypto Ed25519, then VERIFY the detached signature against the public key
+// WebCrypto RSA-PSS (a non-extractable key, as the keystore holds), then VERIFY the detached signature against the public key
 // (Node's crypto.subtle ≈ the browser's). Also checks identity-binding rejects
 // an Owner mismatch and that the cert/pubkey round-trip into assembleWire.
 //
@@ -33,7 +33,7 @@ function loadSboWasmPath() {
   }
   const buildScript = join(
     dirname(fileURLToPath(import.meta.url)),
-    "..", "..", "..", "..", "..", "sbo", "reference_impl", "sbo-wasm", "build-web.sh"
+    "..", "..", "..", "..", "..", "sbo", "crates", "sbo-wasm", "build-web.sh"
   );
   if (!existsSync(buildScript)) {
     throw new Error("set SBO_WASM_NODE to a nodejs-target sbo-wasm dir (build-web.sh not found at " + buildScript + ")");
@@ -45,17 +45,20 @@ function loadSboWasmPath() {
 
 const sbo = await import(join(loadSboWasmPath(), "sbo_wasm.js"));
 
-// 1. A fresh Ed25519 identity, exported to the JWK shape browserid stores.
-const kp = await subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-const privJwk = await subtle.exportKey("jwk", kp.privateKey);
+// 1. A fresh device key as the browser keystore makes it: RSA-PSS 3072,
+//    private half non-extractable. Its typed key is the modulus.
+const PSS = { name: "RSA-PSS", modulusLength: 3072, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" };
+const kp = await subtle.generateKey(PSS, false, ["sign", "verify"]);
 const pubJwk = await subtle.exportKey("jwk", kp.publicKey);
+const typedKey = "rsa3072-pss-sha256:" + pubJwk.n;
 
-const email = "alice@mingo.place";
+const email = "alice@example.com";
 const identity = {
   email,
-  pubkeyHex: sboSign.pubkeyHexFromJwkX(pubJwk.x),
+  pubkeyHex: sboSign.chainKey(typedKey),
   cert: "FAKE.CERT.JWT" // the agent's Auth-Cert (opaque here)
 };
+assert(/^rsa3072-pss-sha256:[0-9a-f]{768}$/.test(identity.pubkeyHex), "chain key is the 384-byte modulus in hex");
 
 // 2. A caller-built post envelope (sbo-wasm shape).
 const payload = sbo.payloadPost("first post via the agent", undefined, undefined);
@@ -63,7 +66,7 @@ const spec = {
   action: "",
   path: "/communities/cooks/spaces/general/",
   id: "p1",
-  public_key: "ed25519:" + "00".repeat(32), // caller's guess; agent overrides
+  public_key: "mldsa44:" + "00".repeat(1312), // caller's guess; agent overrides
   content_schema: "post.v1",
   owner: email,
   payload: Array.from(payload),
@@ -71,24 +74,34 @@ const spec = {
 };
 
 // 3. The agent signs.
-const res = await sboSign.signEnvelope(sbo, spec, identity, privJwk);
+const res = await sboSign.signEnvelope(sbo, spec, identity, kp.privateKey, subtle);
 assert(res.pubkey === identity.pubkeyHex, "agent returns its own pubkey");
 assert(res.cert === identity.cert, "agent returns its own cert");
 assert(res.bound.public_key === identity.pubkeyHex, "Public-Key overridden to agent key");
 assert(res.bound.auth_cert === identity.cert, "Auth-Cert overridden to agent cert");
-assert(/^[0-9a-f]{128}$/.test(res.signature), "signature is 64-byte hex");
+assert(/^[0-9a-f]{768}$/.test(res.signature), "signature is 384-byte hex");
 
 // 4. The signature verifies over the exact canonical bytes the kit produced.
 const signingBytes = sbo.signingBytes(res.bound);
 const sigBytes = Uint8Array.from(res.signature.match(/../g).map((h) => parseInt(h, 16)));
-const ok = await subtle.verify({ name: "Ed25519" }, kp.publicKey, sigBytes, signingBytes);
+const ok = await subtle.verify({ name: "RSA-PSS", saltLength: 32 }, kp.publicKey, sigBytes, signingBytes);
 assert(ok, "detached signature verifies against the identity public key");
 
 // 5. assembleWire with the returned signature yields a Signature-bearing wire.
 const wire = sbo.assembleWire(res.bound, res.signature);
 const wireText = new TextDecoder().decode(wire);
 assert(wireText.includes("Signature:"), "assembled wire carries the signature");
-assert(wireText.startsWith("SBO-Version:"), "wire is a well-formed SBO envelope");
+assert(wireText.startsWith("SBO-Version: 0.6\n"), "wire is a v0.6 SBO envelope");
+assert(wireText.includes("Public-Key: " + identity.pubkeyHex + "\n"), "wire carries the device key");
+
+// 5b. A signature of the wrong length for the key's algorithm is refused.
+let badLength = false;
+try {
+  sbo.assembleWire(res.bound, "00".repeat(64));
+} catch {
+  badLength = true;
+}
+assert(badLength, "assembleWire refuses a signature of the wrong length");
 
 // 6. Identity binding rejects an Owner that is not the signing email.
 let rejected = false;

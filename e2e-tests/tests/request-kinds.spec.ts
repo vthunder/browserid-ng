@@ -30,7 +30,7 @@ function envelope(action: string, owner?: string) {
     owner,
     path: '/communities/cooks/spaces/general/',
     id: 'e2e-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
-    public_key: 'ed25519:' + '00'.repeat(32),
+    public_key: 'mldsa44:' + '00'.repeat(1312),
     content_schema: 'post.v1',
     payload: Array.from(new TextEncoder().encode(JSON.stringify({ body: 'hi' }))),
     hlc: `${Date.now()}.0`,
@@ -56,9 +56,7 @@ test.describe('request(kind, args)', () => {
     expect(done.ok()).toBeTruthy();
   });
 
-  // Protocol v2 stage 3: needs sbo-wasm built from the sbo v2 branch (typed keys,
-  // wire 0.6). The bundled v0.5 module rejects every v2 key.
-  test.fixme('warrant then signature, one signer, promise results', async ({ page }) => {
+  test('warrant then signature, one signer, promise results', async ({ page }) => {
     test.setTimeout(120000);
     await page.goto('/');
     await page.addScriptTag({ url: `${BROKER}/include.js` });
@@ -110,8 +108,8 @@ test.describe('request(kind, args)', () => {
     await start('signature', { audience: AUDIENCE, object: envelope('post', email) }, '__s1');
     const s1 = await outcome('__s1');
     expect(s1.ok, JSON.stringify(s1)).toBeTruthy();
-    expect(s1.ok.signature).toMatch(/^[0-9a-f]+$/);
-    expect(s1.ok.pubkey).toMatch(/^ed25519:[0-9a-f]{64}$/);
+    expect(s1.ok.signature).toMatch(/^[0-9a-f]{768}$/);
+    expect(s1.ok.pubkey).toMatch(/^rsa3072-pss-sha256:[0-9a-f]{768}$/);
     const parts = String(s1.ok.presentation).split('~');
     expect(parts).toHaveLength(4);
     expect(parts[2]).toBe(w.ok.warrants[0]);

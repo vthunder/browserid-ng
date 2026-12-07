@@ -13,7 +13,7 @@ so the typed signing extension never has to reimplement SBO's wire format.
 From the SBO repo:
 
 ```sh
-cd reference_impl/sbo-wasm
+cd crates/sbo-wasm
 ./build-web.sh                      # → pkg/
 cp pkg/sbo_wasm.js pkg/sbo_wasm_bg.wasm \
    <browserid-ng>/browserid-broker/static/common/js/sbo-wasm/

@@ -28,7 +28,7 @@ function envelope(action: string, owner?: string) {
     owner,
     path: '/communities/cooks/spaces/general/',
     id: 'e2e-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
-    public_key: 'ed25519:' + '00'.repeat(32),
+    public_key: 'mldsa44:' + '00'.repeat(1312),
     content_schema: 'post.v1',
     payload: Array.from(new TextEncoder().encode(JSON.stringify({ body: 'hi' }))),
     hlc: `${Date.now()}.0`,
@@ -55,9 +55,7 @@ test.describe('SBO signing grants', () => {
     expect(done.ok()).toBeTruthy();
   });
 
-  // Protocol v2 stage 3: needs sbo-wasm built from the sbo v2 branch (typed keys,
-  // wire 0.6). The bundled v0.5 module rejects every v2 key.
-  test.fixme('consent mints the record; the popup enforces it end to end', async ({ page, dialogPage }) => {
+  test('consent mints the record; the popup enforces it end to end', async ({ page, dialogPage }) => {
     test.setTimeout(120000);
 
     // ---- 1. Consent: dialog with a declared grant request ----
