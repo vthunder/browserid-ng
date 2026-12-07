@@ -164,6 +164,15 @@ async fn main() -> Result<()> {
         Ok(v) if !v.trim().is_empty() => {
             match browserid_broker::tenant_keys::KeystoreKey::from_env_value(&v) {
                 Ok(k) => {
+                    // Protocol v2 cutover: tenants onboarded under v1 get new keys.
+                    match store.replace_v1_tenant_keys(|domain| k.generate_sealed(domain)) {
+                        Ok(domains) if !domains.is_empty() => tracing::warn!(
+                            ?domains,
+                            "Replaced protocol v1 tenant keys; each domain must publish its new record (see /domains)"
+                        ),
+                        Ok(_) => {}
+                        Err(e) => tracing::error!("replacing protocol v1 tenant keys: {e}"),
+                    }
                     state.tenant_keystore = Some(k);
                     tracing::info!(idp_host = %state.idp_host, "Hosted-primary tenancy enabled");
                 }

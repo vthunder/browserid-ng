@@ -24,6 +24,37 @@ pub struct SqliteStore {
 }
 
 impl SqliteStore {
+    /// Protocol v2 cutover: a tenant row written by protocol v1 holds an
+    /// untyped Ed25519 key. Keys are replaced, not converted, so each such
+    /// row gets a new key from `make` (public typed key, sealed secret) and
+    /// goes back to waiting for DNS: the domain's record still names the old
+    /// key. Returns the domains changed. Rows with a typed key are left alone,
+    /// so this runs on every start.
+    pub fn replace_v1_tenant_keys(
+        &self,
+        mut make: impl FnMut(&str) -> Result<(String, String), String>,
+    ) -> StoreResult<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let domains: Vec<String> = {
+            let mut stmt = conn
+                .prepare("SELECT domain FROM tenants WHERE instr(public_key, ':') = 0")
+                .map_err(|e| BrokerError::Internal(e.to_string()))?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|e| BrokerError::Internal(e.to_string()))?;
+            rows.collect::<Result<_, _>>().map_err(|e| BrokerError::Internal(e.to_string()))?
+        };
+        for domain in &domains {
+            let (public, sealed) = make(domain).map_err(BrokerError::Internal)?;
+            conn.execute(
+                "UPDATE tenants SET public_key = ?1, private_key_sealed = ?2, status = 'pending_dns' WHERE domain = ?3",
+                params![public, sealed, domain],
+            )
+            .map_err(|e| BrokerError::Internal(e.to_string()))?;
+        }
+        Ok(domains)
+    }
+
     /// Open or create a SQLite database at the given path
     pub fn open(path: &str) -> Result<Self, BrokerError> {
         let conn = Connection::open(path).map_err(|e| BrokerError::Internal(e.to_string()))?;
@@ -4387,6 +4418,30 @@ mod tests {
     /// Audit 2026-11 W4-30: a pending tenant row is replaced by deleting it
     /// and creating afresh (the squat path in `tenant_create`); the sqlite
     /// row, its roster and admins go with it and the new row gets its own id.
+    #[test]
+    fn a_v1_tenant_key_is_replaced_and_the_domain_waits_for_dns_again() {
+        let (store, _dir) = create_test_store();
+        let owner = store.create_user("hash").unwrap();
+        // A protocol v1 row: an untyped key, active.
+        store.create_tenant("old.example.com", "EzZwk1X_untyped", "sealed-v1", Some(owner), "a@example.com").unwrap();
+        store.set_tenant_status("old.example.com", TenantStatus::Active).unwrap();
+        store.create_tenant("new.example.com", "mldsa44:AAAA", "sealed-v2", Some(owner), "a@example.com").unwrap();
+        store.set_tenant_status("new.example.com", TenantStatus::Active).unwrap();
+
+        let changed = store
+            .replace_v1_tenant_keys(|d| Ok((format!("mldsa44:for-{d}"), "sealed-new".into())))
+            .unwrap();
+        assert_eq!(changed, vec!["old.example.com".to_string()]);
+        let old = store.get_tenant("old.example.com").unwrap().unwrap();
+        assert_eq!(old.public_key, "mldsa44:for-old.example.com");
+        assert_eq!(old.private_key_sealed, "sealed-new");
+        assert_eq!(old.status, TenantStatus::PendingDns);
+        let new = store.get_tenant("new.example.com").unwrap().unwrap();
+        assert_eq!((new.public_key.as_str(), new.status), ("mldsa44:AAAA", TenantStatus::Active));
+        // A second start changes nothing.
+        assert!(store.replace_v1_tenant_keys(|_| Err("must not be called".into())).unwrap().is_empty());
+    }
+
     #[test]
     fn pending_tenant_row_can_be_replaced() {
         let (store, _dir) = create_test_store();
