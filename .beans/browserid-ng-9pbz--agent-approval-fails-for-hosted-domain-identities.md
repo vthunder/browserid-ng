@@ -1,7 +1,7 @@
 ---
 # browserid-ng-9pbz
 title: 'Agent approval fails for hosted-domain identities: two audit rules conflict over who assigns the holder'
-status: in-progress
+status: completed
 type: bug
 priority: high
 created_at: 2026-12-07T17:58:00Z
@@ -27,5 +27,9 @@ Also fixed the same day on the way here: the hosted sign-in page logged in with 
 The second option was already the rule: hosted_idp.rs honours a supplied holder iff it equals the one the registry prepared for the device key (prepared_holder_for_pubkey, bean 0246). Commit 843e283 also made the sign-in page drop the fragment's holder, so the hint never reached the server. Fix: the page passes it along (idp-device-authorize.js); guard test in audit_2026_11_ws4.rs. No rule change.
 
 - [x] Page passes the holder hint
-- [ ] Dan approves pay and judge under sandmill.org addresses in production
+- [x] Dan approves pay and judge under sandmill.org addresses in production
 - [x] External primaries that assign their own holder still fail: browserid-ng-e6s2
+
+## Summary of Changes
+
+The hosted sign-in page passes the fragment's holder to /idp/device_cert, so the existing rule (honour it iff it equals the registry's prepared holder for the key) applies again. Released as c5910f8. Verified in production 2026-12-07: Dan approved pay and judge as +tag identities at sandmill.org. The external-IdP case is browserid-ng-e6s2.

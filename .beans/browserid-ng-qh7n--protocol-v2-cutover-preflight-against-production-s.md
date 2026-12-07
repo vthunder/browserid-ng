@@ -28,7 +28,7 @@ Dan said ship (2026-12-07). Before pushing main, the upgrade was rehearsed again
 Production is on v2 (broker, wallet, mcp-demo, mingo on the new genesis at block 4244059, pay layer, bsky bridge); all four DNS records attester-signed. The broker key lives at /data/broker-key-v2.json (the v1 file was left in place and is refused); mcp-demo runs without a credential.
 
 Left:
-- [ ] pay and judge approved (under sandmill.org addresses) and writing to the chain
+- [x] pay and judge approved (under sandmill.org addresses) and writing to the chain
 - [ ] Remove rehearsal apps (id-v2, mingo-v2, da-v2), v2-image workflows, deploy/rehearsal-daemon, dsp.fyi records
 - [ ] Tidy `-rc.1` dependency ranges and pay lockfiles
 - [ ] Verify the guestbook and python MCP demos against v2
