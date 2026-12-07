@@ -436,10 +436,10 @@ pub struct IdpDeviceCertRequest {
     pub email: String,
     pub device_pubkey: String,
     pub config_pubkey: String,
-    /// Accepted and ignored (older dialogs send the browser's holder): the
-    /// issuer assigns the holder (fb §3.2 / §7.4; audit 2026-11 D3).
+    /// A hint, never an instruction: the issuer assigns the holder (fb §3.2
+    /// / §7.4; audit 2026-11 D3). It is used only when it equals the holder
+    /// the registry prepared for this device key (agent approval).
     #[serde(default)]
-    #[allow(dead_code)]
     pub holder: Option<String>,
     /// The wallet's `return_origin` (fallback-idp-api-v1 §3.1); see
     /// `DeviceIssueRequest::return_origin`.

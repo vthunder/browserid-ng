@@ -20,7 +20,11 @@
   var email = params.get("email") || "";
   var devicePubkey = params.get("device_pubkey") || "";
   var configPubkey = params.get("config_pubkey") || "";
-  // `holder` in the fragment is ignored: the issuer assigns it (fb §3.2).
+  // The issuer assigns the holder (fb §3.2). The fragment's `holder` is
+  // passed along only so the issuer can match it against the one the
+  // co-located registry prepared for this key when an agent is being
+  // approved; any other value is ignored server-side.
+  var holderHint = params.get("holder") || "";
   var hold = params.get("hold") === "1";
   var returnUrl = params.get("return_url") || "";
   var returnOriginRaw = params.get("return_origin") || "";
@@ -139,6 +143,7 @@
       email: email,
       device_pubkey: devicePubkey,
       config_pubkey: configPubkey,
+      holder: holderHint,
       return_origin: returnOriginRaw,
     }).then(function (res) {
       if (!res.ok || !res.body.success) {

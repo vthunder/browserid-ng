@@ -941,3 +941,17 @@ async fn the_idp_session_cookie_fits_in_a_browser_and_cannot_be_forged() {
     };
     assert_eq!(who(format!("{forged_claims}.{mac}")).await, Value::Null);
 }
+
+/// The hosted issuer honours a holder only when it equals the one the
+/// registry prepared for the key (agent approval), so the sign-in page has
+/// to pass the fragment's `holder` along. When it dropped it, no agent could
+/// be approved under a hosted-domain identity ("supplied device cert does
+/// not carry the prepared holder", bean 9pbz).
+#[test]
+fn the_hosted_sign_in_page_passes_the_holder_hint_to_the_issuer() {
+    let js = include_str!("../static/common/js/idp-device-authorize.js");
+    assert!(js.contains(r#"params.get("holder")"#), "the page reads the fragment's holder");
+    let issue = js.split("function issueCerts()").nth(1).expect("issueCerts");
+    let body = issue.split("}).then").next().unwrap();
+    assert!(body.contains("holder: holderHint"), "issueCerts sends it: {body}");
+}
