@@ -5,18 +5,18 @@ status: in-progress
 type: epic
 priority: normal
 created_at: 2026-12-06T21:30:24Z
-updated_at: 2026-12-07T11:13:08Z
+updated_at: 2026-12-07T12:21:19Z
 ---
 
 Build plan: docs/plans/2026-12-06-key-agility-build-plan.md. Design: docs/plans/2026-12-06-key-agility-and-attester-design-sketch.md. Specs: docs/specs/browserid-ng-protocol-v2-patch.md, sbo specs/proposals/typed-keys-and-attester.md (sbo-npn3). Supersedes the reminders hd63 and 1k25.
 
 Draft until Dan has reviewed the specs and the plan. Child beans per stage are not created yet.
 
-- [ ] Stage 0: spikes (ML-DSA end to end, RSA-PSS from the browser, algorithm 18 DNSSEC answer, real sizes)
-- [ ] Stage 1: attester
-- [ ] Stage 2: browserid-ng
-- [ ] Stage 3: sbo
-- [ ] Stage 4: mingo, browserid-pay, browserid-bsky
+- [x] Stage 0: spikes (ML-DSA end to end, RSA-PSS from the browser, algorithm 18 DNSSEC answer, real sizes)
+- [x] Stage 1: attester
+- [x] Stage 2: browserid-ng
+- [x] Stage 3: sbo
+- [x] Stage 4: mingo, browserid-pay, browserid-bsky
 - [ ] Stage 5: rehearsal and cutover
 
 ## State 2026-12-07 (after Dan's go-ahead)
