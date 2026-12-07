@@ -39,6 +39,11 @@ as they are. A domain without DNSSEC can now be an issuer.
 - **No overlap.** Old software cannot read the new record and new software
   ignores the old one. The domain is down for sign-in from the DNS change
   until the new software is live and the attester has signed the record.
+- **A wildcard stops covering the host.** If `<domain>` has no address
+  record of its own and resolves through a wildcard (`*.example.org`), adding
+  `_browserid.<domain>` makes `<domain>` exist as a name with no address, and
+  the wildcard no longer applies to it. Add an explicit address record for
+  `<domain>` first. (Seen in the rehearsal with `id.dsp.fyi`.)
 - **Everything issued before the change is void.** Device certs, access
   certs, warrants and status lists signed by the old key stop verifying.
 
