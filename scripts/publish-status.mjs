@@ -128,7 +128,7 @@ async function checkNpm(pkg, work) {
   await fetchToFile(published.dist.tarball, remoteTar);
   const diff = diffTarballs(localTar, remoteTar, join(work, "cmp"));
   if (diff === "") {
-    return latest === pkg.version
+    return latest === pkg.version || pkg.version.includes("-") // a prerelease is never `latest`
       ? { status: "OK", detail: `${pkg.version} published, content matches` }
       : { status: "BEHIND", detail: `local ${pkg.version} matches its publish, but npm latest is ${latest}` };
   }
@@ -199,6 +199,8 @@ if (args.has("--publish")) {
     if (row.status !== "NEEDS PUBLISH" || row.kind !== "npm") continue;
     const publishArgs = ["publish", "--access", "public"];
     if (process.env.CI) publishArgs.push("--provenance");
+    // A prerelease never becomes `latest`: it goes out under `next`.
+    if (row.version.includes("-")) publishArgs.push("--tag", "next");
     console.log(`publishing ${row.name}@${row.version} …`);
     execFileSync("npm", publishArgs, { cwd: row.dir, stdio: "inherit" });
     row.status = "PUBLISHED";
