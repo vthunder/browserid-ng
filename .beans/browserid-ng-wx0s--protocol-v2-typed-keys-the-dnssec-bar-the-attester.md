@@ -5,7 +5,7 @@ status: in-progress
 type: epic
 priority: normal
 created_at: 2026-12-06T21:30:24Z
-updated_at: 2026-12-07T12:21:19Z
+updated_at: 2026-12-07T12:39:15Z
 ---
 
 Build plan: docs/plans/2026-12-06-key-agility-build-plan.md. Design: docs/plans/2026-12-06-key-agility-and-attester-design-sketch.md. Specs: docs/specs/browserid-ng-protocol-v2-patch.md, sbo specs/proposals/typed-keys-and-attester.md (sbo-npn3). Supersedes the reminders hd63 and 1k25.
@@ -31,3 +31,9 @@ Draft until Dan has reviewed the specs and the plan. Child beans per stage are n
 - Rotation on id.dsp.fyi: two keys published, statement accepted by the attester (after a fix: it had stored no typed key for the first record and denied the domain for an hour), broker switched to the second key, first key retired from the support document. Browser sign-in and the independent verifier pass at each step. Left: Dan removes the first key= from the TXT record.
 - sbo local chain mode built. On it: pay and mingo genesis order fixed; the daemon's evidence refresh fixed (sbo-5exx); an agent issued by id.dsp.fyi posted end to end (scripts/v2-rehearsal/chain-post.mjs).
 - Open for Dan: sbo-bu4o (checkpoint authority on a domain-certified repo), sbo-5exx review (relaxes an audit rule).
+
+## Release checks on v2 (2026-12-07)
+
+First run of release-candidate.yml against v2 in all five repos (by hand, no deploy). Fixed: serde_json advisories (all), SDK versions (agent 2.0.0, gate 0.12.0, mcp-auth 0.7.0, wallet 0.7.0, bsky agent-cli 0.3.0), sbo audit list (hickory's unused validator, via browserid-dnssec), mingo SBO_REV by full sha, pay Cargo.lock (had local path overrides), bsky bridge boot panic (broker keys now resolved on demand and re-resolved every ten minutes).
+
+Order constraint for cutover: browserid-ng releases first (its release publishes agent 2.0.0); pay's and bsky's JS lockfiles can only then be regenerated, and their JS checks are red until that happens.
