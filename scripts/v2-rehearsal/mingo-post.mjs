@@ -120,10 +120,13 @@ try {
   }
   if (STOP === "consent") process.exit(0);
 
+  log("poster status:", await page.evaluate(async () => (await fetch("/poster/status", { credentials: "include" })).text()).catch((e) => String(e)));
   const text = `v2 rehearsal post ${new Date().toISOString()}`;
   await page.click("#newpost");
   await page.fill("#post-body", text);
+  page.on("response", (r) => { if (r.request().method() === "POST") log("POST", r.status(), r.url().slice(0, 90)); });
   await page.click("#post-submit");
+  page.locator("#toast").innerText({ timeout: 15000 }).then((t) => log("toast:", t), () => {});
   await page.waitForFunction((t) => document.querySelector("#posts")?.innerText.includes(t), text, { timeout: 90000 });
   await shot(page, "posted");
   log("post visible in the feed:", text);
