@@ -5,7 +5,7 @@ status: in-progress
 type: bug
 priority: high
 created_at: 2026-12-07T17:58:00Z
-updated_at: 2026-12-07T19:05:47Z
+updated_at: 2026-12-07T19:15:45Z
 ---
 
 Found at the v2 cutover (2026-12-07), not caused by it: Dan approved the pay service as danmills+escrow2@sandmill.org (hosted tenant) and got 'supplied device cert does not carry the prepared holder'.
@@ -28,4 +28,4 @@ The second option was already the rule: hosted_idp.rs honours a supplied holder 
 
 - [x] Page passes the holder hint
 - [ ] Dan approves pay and judge under sandmill.org addresses in production
-- [ ] Decide separately: external primaries that assign their own holder still fail (follow-up bean)
+- [x] External primaries that assign their own holder still fail: browserid-ng-e6s2
