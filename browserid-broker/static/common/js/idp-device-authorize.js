@@ -85,7 +85,19 @@
     $("password").placeholder = tenantDomain + " password";
     $("password-label").textContent = tenantDomain + " password";
   }
-  $("subtitle").textContent = email || "";
+  // The person who signs in is the roster user: for a `+tag` sub-identity
+  // (an agent's `base+name@domain`) that is `base@domain`, whose password
+  // this is. The certs are still issued for `email` as asked.
+  var accountEmail = (function () {
+    var at = email.lastIndexOf("@");
+    if (at < 1) return email;
+    var local = email.slice(0, at);
+    var plus = local.indexOf("+");
+    return plus < 1 ? email : local.slice(0, plus) + email.slice(at);
+  })();
+  $("subtitle").textContent = accountEmail === email
+    ? (email || "")
+    : accountEmail + " (for " + email + ")";
 
   function post(type, extra) {
     // postMessage needs an http(s) target; a custom-scheme wallet only has
@@ -174,7 +186,7 @@
     $("forgot").classList.add("hidden");
     $("change-form").classList.remove("hidden");
     $("title").textContent = "Choose your password";
-    $("subtitle").textContent = "Set a password for " + email + " to finish signing in.";
+    $("subtitle").textContent = "Set a password for " + accountEmail + " to finish signing in.";
     $("cur").focus();
   }
 
@@ -199,7 +211,7 @@
       return fetch("/idp/whoami", { credentials: "same-origin" })
         .then(function (r) { return r.json(); })
         .then(function (j) {
-          if (j && j.email && j.email.toLowerCase() === email.toLowerCase()) {
+          if (j && j.email && j.email.toLowerCase() === accountEmail.toLowerCase()) {
             proceed(!!j.must_change_password);
           }
         })
@@ -218,7 +230,7 @@
     var btn = $("login-btn");
     btn.disabled = true;
     $("login-err").textContent = "";
-    api("/idp/login", { email: email, password: $("password").value })
+    api("/idp/login", { email: accountEmail, password: $("password").value })
       .then(function (res) {
         if (!res.ok || !res.body.success) throw new Error(res.body.reason || "sign-in failed");
         proceed(!!res.body.must_change_password);
@@ -238,7 +250,7 @@
     if (n1.length < 8) { $("change-err").textContent = "New password must be at least 8 characters."; return; }
     var btn = $("change-btn");
     btn.disabled = true;
-    api("/idp/password", { email: email, current_password: $("cur").value, new_password: n1 })
+    api("/idp/password", { email: accountEmail, current_password: $("cur").value, new_password: n1 })
       .then(function (res) {
         if (!res.ok || !res.body.success) throw new Error(res.body.reason || "could not set password");
         issueCerts().then(deliver).catch(function (er) { fail(String(er.message || er)); });
