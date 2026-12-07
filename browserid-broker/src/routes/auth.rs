@@ -432,6 +432,22 @@ where
         ));
     }
 
+    // A first password lets a device pass the add-a-device bar, so a
+    // session not yet admitted may set one only when what it proved already
+    // meets that bar (an account with one address, typically). Otherwise
+    // one proven address would stand in for the two the account's rule
+    // wants (bean zjyw).
+    if !session.admitted() {
+        let proofs: Vec<crate::account_auth::Proof> = session
+            .proved_emails
+            .iter()
+            .map(|e| crate::account_auth::Proof::Identity(e.to_lowercase()))
+            .collect();
+        if !crate::account_auth::evaluate(state.user_store.as_ref(), session.user_id, &proofs)?.met {
+            return Err(BrokerError::NotAdmitted);
+        }
+    }
+
     let hash = hash_password(&req.pass).map_err(|e| BrokerError::Internal(e.to_string()))?;
     state.user_store.set_password(session.user_id, &hash)?;
 

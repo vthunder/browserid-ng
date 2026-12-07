@@ -119,9 +119,11 @@ async fn set_password_upgrades_session_to_full() {
     ctx.user_store
         .add_email(user_id, "upgrade@example.com", true)
         .unwrap();
+    // The session proved the account's one address: that meets the
+    // add-a-device bar, which an unadmitted session needs to set a password.
     let session = ctx
         .session_store
-        .create(user_id, SessionLevel::Lightweight, vec![])
+        .create(user_id, SessionLevel::Lightweight, vec!["upgrade@example.com".to_string()])
         .unwrap()
         .id
         .0;
