@@ -295,7 +295,7 @@ impl Verifier {
         let cache = self.status_cache.as_ref().ok_or_else(|| {
             RpError::WellKnown("no status cache configured (Verifier::with_status_cache)".into())
         })?;
-        let token = fetch_status_list(uri).await?;
+        let token = fetch_status_list(uri, self.allow_private_status_hosts).await?;
         let key = self.issuer_keys.get(&token.claims().iss).ok_or_else(|| {
             RpError::WellKnown(format!(
                 "status list at {uri} is signed by '{}', not a trusted issuer",
@@ -706,6 +706,7 @@ pub struct StatusCache {
     fail_closed: bool,
     /// Extra seconds a list stays usable past its advertised `ttl`
     grace_seconds: i64,
+    allow_private_hosts: bool,
 }
 
 /// A cached list plus when we obtained it. The token's own `iat`/`ttl` bound
@@ -732,7 +733,17 @@ impl StatusCache {
             // A short grace beyond the advertised ttl before entries go
             // Unknown (then policy applies) — absorbs refresh jitter.
             grace_seconds: 600,
+            allow_private_hosts: false,
         }
+    }
+
+    /// Let [`Self::refresh`] and [`Self::refresh_with_keys`] fetch lists
+    /// from `http` and from loopback or private addresses. For a local
+    /// development broker and for tests; never in production, where a
+    /// status URI is attacker-authored.
+    pub fn allow_private_hosts(mut self) -> Self {
+        self.allow_private_hosts = true;
+        self
     }
 
     /// Treat `Unknown` (missing/stale list) as a rejection — the default.
@@ -762,9 +773,24 @@ impl StatusCache {
         note = "pinned-table status path (audit 2026-11 D15): use Verifier::verify_dnssec, whose status fetches run the hosted verifier's guarded path"
     )]
     pub async fn refresh(&self, uri: &str, issuer_key: &PublicKey) -> Result<(), RpError> {
-        let token = fetch_status_list(uri).await?;
+        let token = fetch_status_list(uri, self.allow_private_hosts).await?;
         token
             .verify(issuer_key, uri)
+            .map_err(|e| RpError::WellKnown(format!("status list: {e}")))?;
+        self.insert(uri, token);
+        Ok(())
+    }
+
+    /// As [`StatusCache::refresh`], for an issuer with a key set: the list
+    /// verifies under the key its `kid` names.
+    pub async fn refresh_with_keys(
+        &self,
+        uri: &str,
+        issuer_keys: &browserid_core::IssuerKeys,
+    ) -> Result<(), RpError> {
+        let token = fetch_status_list(uri, self.allow_private_hosts).await?;
+        token
+            .verify_issuer(issuer_keys, uri)
             .map_err(|e| RpError::WellKnown(format!("status list: {e}")))?;
         self.insert(uri, token);
         Ok(())
@@ -846,8 +872,8 @@ const MAX_STATUS_BODY: usize = 4 * 1024 * 1024;
 /// hosted path — `https` only, no redirects, no private/loopback/link-local
 /// address (`browserid_verifier::verify::validate_status_url`), bounded body
 /// and time — and the list's `iss` must be the URI's host (§6.3).
-async fn fetch_status_list(uri: &str) -> Result<StatusListToken, RpError> {
-    browserid_verifier::verify::validate_status_url(uri, false)
+async fn fetch_status_list(uri: &str, allow_private: bool) -> Result<StatusListToken, RpError> {
+    browserid_verifier::verify::validate_status_url(uri, allow_private)
         .await
         .map_err(RpError::WellKnown)?;
     let client = reqwest::Client::builder()
