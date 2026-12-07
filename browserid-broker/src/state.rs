@@ -319,6 +319,32 @@ impl<U: UserStore, S: SessionStore, E: EmailSender> AppState<U, S, E> {
         self.insert_bridge_grant(user_id, email, ttl, Some(session_id.to_string()));
     }
 
+    /// A mailed code proved a plain mailbox in `session_id` and that proof
+    /// meets the account's add-a-device rule (bean zjyw): the one issuance
+    /// `/device/issue` may make for it without a password. Same one-time,
+    /// short-lived, session-bound record as a bridge grant; the two never
+    /// meet, since an address is mailbox-proven or bridge-proven, not both.
+    pub fn record_mailbox_grant_for_session(
+        &self,
+        user_id: crate::store::UserId,
+        email: &str,
+        session_id: &str,
+    ) {
+        // The cert lifetime is the issuer's for a broker-vouched address;
+        // the grant's own ttl field is not read on this lane.
+        self.insert_bridge_grant(user_id, email, chrono::Duration::zero(), Some(session_id.to_string()));
+    }
+
+    /// Redeem (consume) the mailbox grant `session_id` earned for `email`.
+    pub fn take_mailbox_grant_for_session(
+        &self,
+        user_id: crate::store::UserId,
+        email: &str,
+        session_id: &str,
+    ) -> bool {
+        self.remove_bridge_grant(user_id, email, Some(session_id)).is_some()
+    }
+
     fn insert_bridge_grant(
         &self,
         user_id: crate::store::UserId,

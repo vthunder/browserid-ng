@@ -1432,6 +1432,7 @@ impl VerificationType {
             VerificationType::AddEmail => "add_email",
             VerificationType::PasswordReset => "password_reset",
             VerificationType::SigninCode => "signin_code",
+            VerificationType::MailboxProof => "mailbox_proof",
         }
     }
 
@@ -1441,6 +1442,7 @@ impl VerificationType {
             "add_email" => Some(VerificationType::AddEmail),
             "password_reset" => Some(VerificationType::PasswordReset),
             "signin_code" => Some(VerificationType::SigninCode),
+            "mailbox_proof" => Some(VerificationType::MailboxProof),
             _ => None,
         }
     }

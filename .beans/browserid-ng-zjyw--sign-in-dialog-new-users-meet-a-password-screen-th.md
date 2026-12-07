@@ -1,11 +1,11 @@
 ---
 # browserid-ng-zjyw
 title: 'Sign-in dialog: new users meet a password screen they cannot pass'
-status: todo
+status: in-progress
 type: bug
 priority: high
 created_at: 2026-12-07T15:01:55Z
-updated_at: 2026-12-07T22:13:33Z
+updated_at: 2026-12-07T22:30:11Z
 ---
 
 Dan, 2026-12-07 (found on the v2 rehearsal broker, not caused by v2): signing in with an address the broker has never seen shows 'Enter your password'. He expected to be asked to make an account, prove the email, or go to his IdP, and tried saved passwords instead. 'Email me a code' is a small link under the field. Unacceptable; fix right after v2 ships (Dan's call: after, not before).
@@ -73,4 +73,22 @@ Added work:
 
 - [ ] Native wallet: do not keep or use the pair when enrolment is abandoned
 - [ ] Reset from the add-this-browser step reuses the mailbox proof just made (no second mail); multi-address accounts still need their further proofs
-- [ ] Confirm with Dan: an account whose ONLY address is the one just proven, with no password, is enrolled by that single proof (rule capped by address count), for a primary as for a mailbox
+- [x] Confirmed (Dan): an account whose ONLY address is the one just proven, with no password, is enrolled by that single proof, for a primary as for a mailbox
+- [ ] Copy for the secondary choice on the code screen: something like a link 'I have a password' (Dan; needs workshopping). New users without a password must not feel lost; users with one must see what to do
+
+## Built 2026-12-07: server step (v2 branch, not released)
+
+Design note: enrolment today is built on certs (the registry counts a presentation made with the just-issued pair as the identity proof), so 'issue nothing until enrolled' cannot simply reorder the flow. Instead the broker issues for a plain mailbox on a code-proven session only when that one proof already meets the account's add-a-device rule; the existing flow then enrols the device with the login token from /device/issue. When the rule is not met nothing is issued, and the client offers the password, approval, reset or transfer.
+
+- POST /wsapi/stage_mailbox_code {email}: mails a code, same answer whether or not an account exists; shares the per-IP window and per-address cooldown with the other code lane.
+- POST /wsapi/complete_mailbox_code {email, token}: new address -> passwordless account; opens a Lightweight identity session for the address; answers {enrolled, account?, has_password?}. When enrolled it records a one-time, session-bound grant (the bridge-grant mechanism).
+- /device/issue (cookie form): a plain mailbox on a Lightweight session issues only by redeeming that grant.
+- POST /wsapi/mailbox_transfer {email, csrf}: 'Not your account?' under a mailbox proof made in this session within 30 minutes; moves the address to a new passwordless account (membership::transfer_out, old certs revoked), new session, grant.
+- Security fix found on the way: /wsapi/set_password let ANY unadmitted session set a passwordless account's first password, which then passes the add-a-device bar. On an account with two or more addresses that turned one proven address (Google, Bluesky, a primary, and now a mailed code) into the whole account. Now an unadmitted session may set it only when what it proved already meets the bar.
+- Tests: browserid-broker/tests/mailbox_proof_test.rs (9), fixture fix in session_level_test.rs; whole broker suite green.
+
+Note for Dan: the transfer lets a mailbox holder take a plain-mailbox address off a password-backed account without the password. That is what he asked for today, and it reverses an older decision recorded in oidc.rs (epic shyj / 7ww7: 'a genuinely new mailbox holder's channel into a password-backed account stays the reset flow'). The old account is told, its agents under the address are suspended and held.
+
+- [x] Server: mailed code as proof of a plain mailbox; issuance only when the rule is met; transfer
+- [ ] Approval from another device on this lane (needs the account id from complete, then a way for the resulting login token to allow issuance)
+- [ ] Reset reusing the proof

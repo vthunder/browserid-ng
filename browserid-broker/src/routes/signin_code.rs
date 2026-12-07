@@ -381,3 +381,224 @@ where
     Ok(Json(RecoveryProofsResponse { success: true, reset: false, hints, proven, needed }))
 }
 
+
+// ---------------------------------------------------------------------------
+// A mailed code as proof of a plain mailbox (bean zjyw)
+// ---------------------------------------------------------------------------
+//
+// The cold dialog's first step for a plain-mailbox address: no password is
+// chosen. A correct code proves the mailbox, and what happens next is
+// decided server-side, after the proof:
+//
+// - no account holds the address: a passwordless account is made;
+// - the account's add-a-device rule is met by this one proof (its only
+//   address, no password; or a policy asking for one proof): the device may
+//   be enrolled;
+// - otherwise nothing is issued. The person enrols another way (password,
+//   approval from an enrolled device), resets, or moves the address to a
+//   new account (`mailbox_transfer`).
+//
+// The session opened here is an identity session for the one address. The
+// broker issues certs for the address on it only through the one-time grant
+// recorded when the rule is met (`/device/issue`).
+
+/// How long a mailbox proof stays good for `mailbox_transfer`.
+const MAILBOX_PROOF_SECONDS: i64 = 30 * 60;
+
+#[derive(Deserialize)]
+pub struct StageMailboxCodeRequest {
+    pub email: String,
+}
+
+#[derive(Serialize)]
+pub struct MailboxProofResponse {
+    pub success: bool,
+    /// Whether this proof met the account's add-a-device rule: certs for
+    /// the address may now be issued to this browser.
+    pub enrolled: bool,
+    /// The account holding the address, when `enrolled` is false: what the
+    /// add-a-device step names (`/api/v1/approvals`, `/wsapi/registry_login`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// Whether that account has a password (so the client offers it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_password: Option<bool>,
+}
+
+/// The per-client-IP staging window shared by both code lanes.
+fn stage_ip_window<U: UserStore, S: SessionStore, E: EmailSender>(
+    state: &AppState<U, S, E>,
+    headers: &axum::http::HeaderMap,
+) -> Result<(), BrokerError> {
+    if state.test_endpoints_enabled {
+        return Ok(());
+    }
+    let mut attempts = state.signin_code_attempts.write().unwrap();
+    let now = std::time::Instant::now();
+    attempts.retain(|_, (start, _)| now.duration_since(*start) < STAGE_WINDOW);
+    let ip = super::auth::client_ip(headers);
+    let entry = attempts.entry(ip).or_insert((now, 0));
+    if entry.1 >= STAGE_MAX_PER_IP {
+        return Err(BrokerError::EmailRateLimited(
+            STAGE_WINDOW.as_secs() as i64 - now.duration_since(entry.0).as_secs() as i64,
+        ));
+    }
+    entry.1 += 1;
+    Ok(())
+}
+
+/// POST /wsapi/stage_mailbox_code
+/// Mail a code to a plain-mailbox address. The response is the same whether
+/// or not an account holds it.
+pub async fn stage_mailbox_code<U, S, E>(
+    State(state): State<Arc<AppState<U, S, E>>>,
+    headers: axum::http::HeaderMap,
+    Json(req): Json<StageMailboxCodeRequest>,
+) -> Result<Json<SigninCodeResponse>, BrokerError>
+where
+    U: UserStore,
+    S: SessionStore,
+    E: EmailSender,
+{
+    stage_ip_window(&state, &headers)?;
+    super::email::require_smtp_authority(&state, &req.email).await?;
+    if let Err(secs) = state.throttle_email(&req.email, "signin_code").await {
+        return Err(BrokerError::EmailRateLimited(secs));
+    }
+    let code = generate_verification_code();
+    state.user_store.create_pending(PendingVerification {
+        secret: code.clone(),
+        email: req.email.clone(),
+        user_id: None,
+        password_hash: None,
+        verification_type: VerificationType::MailboxProof,
+        created_at: Utc::now(),
+    })?;
+    state
+        .email_sender
+        .send_verification(&req.email, &code)
+        .map_err(BrokerError::Internal)?;
+    Ok(Json(SigninCodeResponse { success: true, recovery: None }))
+}
+
+/// The address's record must be a plain mailbox (not an agent identity, not
+/// a bridged or primary address) for a mailed code to speak for it.
+fn plain_mailbox<U: UserStore>(store: &U, user_id: UserId, email: &str) -> Result<bool, BrokerError> {
+    Ok(store.list_emails(user_id)?.iter().any(|e| {
+        e.email.eq_ignore_ascii_case(email) && e.email_type == EmailType::Secondary && e.proof == ProofMethod::Smtp
+    }))
+}
+
+/// POST /wsapi/complete_mailbox_code
+/// The code proves the mailbox. Opens an identity session for the address
+/// (replacing any session this browser had) and says whether the proof
+/// enrols the device.
+pub async fn complete_mailbox_code<U, S, E>(
+    State(state): State<Arc<AppState<U, S, E>>>,
+    cookies: tower_cookies::Cookies,
+    headers: axum::http::HeaderMap,
+    Json(req): Json<CompleteSigninCodeRequest>,
+) -> Result<Json<MailboxProofResponse>, BrokerError>
+where
+    U: UserStore,
+    S: SessionStore,
+    E: EmailSender,
+{
+    let pending = super::code_guard::complete_from_ip(
+        &state,
+        &headers,
+        &req.email,
+        VerificationType::MailboxProof,
+        &req.token,
+    )?;
+    state.user_store.delete_pending(&pending.secret)?;
+    state.clear_email_throttle(&pending.email).await;
+    let email = pending.email.to_lowercase();
+    let store = state.user_store.as_ref();
+
+    let (user_id, enrolled) = match store.get_user_by_email(&email)? {
+        None => {
+            let user_id = store.create_user_no_password()?;
+            store.add_email(user_id, &email, true)?;
+            (user_id, true)
+        }
+        Some(user) => {
+            if !plain_mailbox(store, user.id, &email)? {
+                return Err(BrokerError::PolicyRefused("a mailed code does not prove this address".into()));
+            }
+            let met = crate::account_auth::evaluate(store, user.id, &[crate::account_auth::Proof::Identity(email.clone())])?.met;
+            if met {
+                // The proof that enrols the device is also a fresh
+                // verification of the address.
+                store.verify_email(&email)?;
+            }
+            (user.id, met)
+        }
+    };
+
+    let session = state
+        .session_store
+        .create(user_id, crate::store::SessionLevel::Lightweight, vec![email.clone()])?;
+    super::session::set_session_cookie(&cookies, &session.id.0, super::session::cookie_secure(&state.domain));
+    if enrolled {
+        state.record_mailbox_grant_for_session(user_id, &email, &session.id.0);
+    }
+    tracing::info!(enrolled, identity = %crate::crypto::log_id(&email), "mailbox proof");
+    let (account, has_password) = if enrolled {
+        (None, None)
+    } else {
+        (Some(store.account_public_id(user_id)?), Some(store.has_password(user_id)?))
+    };
+    Ok(Json(MailboxProofResponse { success: true, enrolled, account, has_password }))
+}
+
+#[derive(Deserialize)]
+pub struct MailboxTransferRequest {
+    pub email: String,
+    pub csrf: String,
+}
+
+/// POST /wsapi/mailbox_transfer
+/// "Not your account?": the person proved the mailbox moments ago in this
+/// session and says the account holding the address is not theirs. The
+/// address moves to a new passwordless account (registry-api-v1 §4.1 rule
+/// 1): the old account's certs for it stop working, its derived agents and
+/// their grants are suspended and held, and the old account is told.
+pub async fn mailbox_transfer<U, S, E>(
+    State(state): State<Arc<AppState<U, S, E>>>,
+    cookies: tower_cookies::Cookies,
+    Json(req): Json<MailboxTransferRequest>,
+) -> Result<Json<MailboxProofResponse>, BrokerError>
+where
+    U: UserStore,
+    S: SessionStore,
+    E: EmailSender,
+{
+    let session = super::session::get_session_from_cookies(&cookies, state.session_store.as_ref())
+        .ok_or(BrokerError::NotAuthenticated)?;
+    super::session::require_csrf(&session, &req.csrf)?;
+    let email = req.email.to_lowercase();
+    let store = state.user_store.as_ref();
+    // Only the identity session a mailbox proof just opened: unadmitted,
+    // no password shown, this address proven, and recently.
+    let fresh_proof = !session.admitted()
+        && session.level == crate::store::SessionLevel::Lightweight
+        && session.proved(&email)
+        && Utc::now() - session.created_at <= chrono::Duration::seconds(MAILBOX_PROOF_SECONDS);
+    if !fresh_proof || !plain_mailbox(store, session.user_id, &email)? {
+        return Err(BrokerError::PolicyRefused("prove the mailbox again to move this address".into()));
+    }
+    let from = session.user_id;
+    let to = store.create_user_no_password()?;
+    store.revoke_user_certs_for_email(from, &email)?;
+    crate::membership::transfer_out(store, from, to, &email, crate::membership::LeaveReason::TakenOver)?;
+    store.verify_email(&email)?;
+    state.session_store.delete(&session.id)?;
+    let new_session = state
+        .session_store
+        .create(to, crate::store::SessionLevel::Lightweight, vec![email.clone()])?;
+    super::session::set_session_cookie(&cookies, &new_session.id.0, super::session::cookie_secure(&state.domain));
+    state.record_mailbox_grant_for_session(to, &email, &new_session.id.0);
+    tracing::info!(identity = %crate::crypto::log_id(&email), "mailbox proof: address moved to a new account");
+    Ok(Json(MailboxProofResponse { success: true, enrolled: true, account: None, has_password: None }))
+}

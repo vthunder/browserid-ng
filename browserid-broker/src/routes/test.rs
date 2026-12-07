@@ -46,6 +46,7 @@ where
         Some("add_email") => VerificationType::AddEmail,
         Some("password_reset") => VerificationType::PasswordReset,
         Some("signin_code") => VerificationType::SigninCode,
+        Some("mailbox_proof") => VerificationType::MailboxProof,
         Some(_) => VerificationType::NewAccount,
     };
 

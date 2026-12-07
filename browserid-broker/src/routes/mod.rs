@@ -285,6 +285,11 @@ where
         // account-enumeration oracle, and all their consumers moved here).
         .route("/wsapi/stage_signin_code", post(signin_code::stage_signin_code))
         .route("/wsapi/complete_signin_code", post(signin_code::complete_signin_code))
+        // A mailed code as proof of a plain mailbox, no password chosen
+        // (bean zjyw): the cold dialog's first step for such an address.
+        .route("/wsapi/stage_mailbox_code", post(signin_code::stage_mailbox_code))
+        .route("/wsapi/complete_mailbox_code", post(signin_code::complete_mailbox_code))
+        .route("/wsapi/mailbox_transfer", post(signin_code::mailbox_transfer))
         // The agent guestbook demo (a public RP only agents can sign).
         .route("/guestbook", get(guestbook::page).post(guestbook::sign))
         .route("/public-name", get(guestbook::public_name))

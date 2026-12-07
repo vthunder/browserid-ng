@@ -1,0 +1,267 @@
+//! A mailed code as proof of a plain mailbox (bean zjyw): the cold dialog's
+//! first step for such an address, with no password chosen. The proof opens
+//! an identity session; the broker issues certs for the address only when
+//! that one proof meets the account's add-a-device rule. Otherwise the
+//! person enrols another way or moves the address to a new account.
+
+mod common;
+
+use browserid_broker::store::{SessionLevel, SessionStore, SqliteStore, UserStore, VerificationType};
+use browserid_core::KeyPair;
+use common::{create_test_context, create_user, get_csrf, TestContext};
+use serde_json::{json, Value};
+
+async fn stage(ctx: &TestContext, email: &str) -> axum_test::TestResponse {
+    ctx.server.post("/wsapi/stage_mailbox_code").json(&json!({ "email": email })).await
+}
+
+/// Stage and complete: the response body and the session cookie it set.
+async fn prove(ctx: &TestContext, email: &str) -> (Value, String) {
+    assert_eq!(stage(ctx, email).await.status_code(), 200);
+    let code = ctx.email_sender.get_code(email).expect("a code was mailed");
+    let r = ctx
+        .server
+        .post("/wsapi/complete_mailbox_code")
+        .json(&json!({ "email": email, "token": code }))
+        .await;
+    assert_eq!(r.status_code(), 200, "{}", r.text());
+    let cookie = r.maybe_cookie("browserid_session").expect("a session cookie").value().to_string();
+    (r.json(), cookie)
+}
+
+async fn post(ctx: &TestContext, session: &str, path: &str, mut body: Value) -> (u16, Value) {
+    body["csrf"] = json!(get_csrf(&ctx.server, session).await);
+    let r = ctx
+        .server
+        .post(path)
+        .add_cookie(cookie::Cookie::new("browserid_session", session.to_string()))
+        .json(&body)
+        .await;
+    (r.status_code().as_u16(), r.json())
+}
+
+async fn device_issue(ctx: &TestContext, session: &str, email: &str) -> (u16, Value) {
+    post(
+        ctx,
+        session,
+        "/device/issue",
+        json!({
+            "email": email,
+            "device_pubkey": KeyPair::generate().public_key().to_typed(),
+            "config_pubkey": KeyPair::generate().public_key().to_typed(),
+            "want_login": true,
+        }),
+    )
+    .await
+}
+
+/// Staging answers the same whether or not an account holds the address.
+#[tokio::test]
+async fn staging_does_not_say_whether_an_account_exists() {
+    let ctx = create_test_context();
+    create_user(&ctx.server, &ctx.email_sender, "exists@example.com", "originalpass").await;
+    let a = stage(&ctx, "exists@example.com").await;
+    let b = stage(&ctx, "missing@example.com").await;
+    assert_eq!(a.status_code(), 200);
+    assert_eq!(b.status_code(), 200);
+    assert_eq!(a.text(), b.text());
+    assert!(a.maybe_cookie("browserid_session").is_none());
+}
+
+/// A new address: a passwordless account, the device enrolled by the proof,
+/// certs issued once with a login token for the registry.
+#[tokio::test]
+async fn a_new_address_gets_a_passwordless_account_and_its_certs() {
+    let ctx = create_test_context();
+    let email = "newbie@example.com";
+    let (body, session) = prove(&ctx, email).await;
+    assert_eq!(body["enrolled"], true, "{body}");
+    assert!(body.get("account").is_none(), "{body}");
+
+    let user = ctx.user_store.get_user_by_email(email).unwrap().expect("account made");
+    assert!(!ctx.user_store.has_password(user.id).unwrap());
+
+    let (status, issued) = device_issue(&ctx, &session, email).await;
+    assert_eq!(status, 200, "{issued}");
+    assert!(issued["device_cert"].is_string() && issued["config_cert"].is_string());
+    assert!(issued["login"].is_string(), "the proof meets the add-a-device rule: {issued}");
+
+    // The grant is one issuance: the session alone mints nothing more.
+    let (status, again) = device_issue(&ctx, &session, email).await;
+    assert_eq!(status, 401, "{again}");
+}
+
+/// An account whose only address is this one, with no password: the proof
+/// is all there is to prove, so it enrols the device.
+#[tokio::test]
+async fn a_one_address_passwordless_account_is_enrolled_by_the_proof() {
+    let ctx = create_test_context();
+    let email = "solo@example.com";
+    let uid = ctx.user_store.create_user_no_password().unwrap();
+    ctx.user_store.add_email(uid, email, true).unwrap();
+
+    let (body, session) = prove(&ctx, email).await;
+    assert_eq!(body["enrolled"], true, "{body}");
+    assert_eq!(ctx.user_store.get_user_by_email(email).unwrap().unwrap().id, uid, "same account");
+    let (status, issued) = device_issue(&ctx, &session, email).await;
+    assert_eq!(status, 200, "{issued}");
+}
+
+/// An account with a password: the mailbox alone issues nothing. The client
+/// is told which account to enrol on and that it has a password.
+#[tokio::test]
+async fn a_password_account_is_not_opened_by_the_mailbox_alone() {
+    let ctx = create_test_context();
+    let email = "owner@example.com";
+    create_user(&ctx.server, &ctx.email_sender, email, "originalpass").await;
+    // Two addresses, so one proof is short of the baseline rule.
+    let uid = ctx.user_store.get_user_by_email(email).unwrap().unwrap().id;
+    ctx.user_store.add_email(uid, "second@example.com", true).unwrap();
+
+    let (body, session) = prove(&ctx, email).await;
+    assert_eq!(body["enrolled"], false, "{body}");
+    assert!(body["account"].is_string(), "{body}");
+    assert_eq!(body["has_password"], true, "{body}");
+
+    let (status, refused) = device_issue(&ctx, &session, email).await;
+    assert_eq!(status, 401, "no certs without the password: {refused}");
+    let (status, refused) = device_issue(&ctx, &session, "second@example.com").await;
+    assert_eq!(status, 403, "nor for a sibling: {refused}");
+}
+
+/// A passwordless account with two addresses wants two proofs. One mailed
+/// code issues nothing, and cannot set the account's first password to get
+/// past the rule that way.
+#[tokio::test]
+async fn one_proof_of_two_cannot_set_a_first_password() {
+    let ctx = create_test_context();
+    let email = "a@example.com";
+    let uid = ctx.user_store.create_user_no_password().unwrap();
+    ctx.user_store.add_email(uid, email, true).unwrap();
+    ctx.user_store.add_email(uid, "b@example.com", true).unwrap();
+
+    let (body, session) = prove(&ctx, email).await;
+    assert_eq!(body["enrolled"], false, "{body}");
+    assert_eq!(body["has_password"], false, "{body}");
+    let (status, refused) = device_issue(&ctx, &session, email).await;
+    assert_eq!(status, 401, "{refused}");
+
+    let (status, refused) = post(&ctx, &session, "/wsapi/set_password", json!({ "pass": "chosen-password" })).await;
+    assert_eq!(status, 403, "{refused}");
+    assert_eq!(refused["reason"], "not_admitted", "{refused}");
+    assert!(!ctx.user_store.has_password(uid).unwrap());
+}
+
+/// "Not your account?": the address moves to a new passwordless account,
+/// which the proof enrols. The old account keeps its other address.
+#[tokio::test]
+async fn the_address_can_move_to_a_new_account() {
+    let ctx = create_test_context();
+    let email = "moved@example.com";
+    create_user(&ctx.server, &ctx.email_sender, email, "originalpass").await;
+    let old = ctx.user_store.get_user_by_email(email).unwrap().unwrap().id;
+    ctx.user_store.add_email(old, "stays@example.com", true).unwrap();
+
+    let (body, session) = prove(&ctx, email).await;
+    assert_eq!(body["enrolled"], false, "{body}");
+
+    let csrf = get_csrf(&ctx.server, &session).await;
+    let r = ctx
+        .server
+        .post("/wsapi/mailbox_transfer")
+        .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
+        .json(&json!({ "email": email, "csrf": csrf }))
+        .await;
+    assert_eq!(r.status_code(), 200, "{}", r.text());
+    assert_eq!(r.json::<Value>()["enrolled"], true);
+    let new_session = r.maybe_cookie("browserid_session").expect("a new session").value().to_string();
+    assert_ne!(new_session, session);
+
+    let now = ctx.user_store.get_user_by_email(email).unwrap().unwrap().id;
+    assert_ne!(now, old, "a new account holds the address");
+    assert!(!ctx.user_store.has_password(now).unwrap());
+    assert_eq!(ctx.user_store.get_user_by_email("stays@example.com").unwrap().unwrap().id, old);
+
+    let (status, issued) = device_issue(&ctx, &new_session, email).await;
+    assert_eq!(status, 200, "{issued}");
+    // The old session is gone.
+    use browserid_broker::store::SessionId;
+    assert!(ctx.session_store.get(&SessionId(session)).unwrap().is_none());
+}
+
+/// The move is only for the session a mailbox proof just opened: not a
+/// password session, not a session that proved some other address, and not
+/// a proof made long ago.
+#[tokio::test]
+async fn the_move_needs_a_fresh_mailbox_proof_of_that_address() {
+    let ctx = create_test_context();
+    let email = "owner2@example.com";
+    let password_session = create_user(&ctx.server, &ctx.email_sender, email, "originalpass").await;
+    let uid = ctx.user_store.get_user_by_email(email).unwrap().unwrap().id;
+    ctx.user_store.add_email(uid, "other@example.com", true).unwrap();
+
+    let (status, body) = post(&ctx, &password_session, "/wsapi/mailbox_transfer", json!({ "email": email })).await;
+    assert_eq!(status, 403, "a password session: {body}");
+
+    let (_, session) = prove(&ctx, email).await;
+    let (status, body) = post(&ctx, &session, "/wsapi/mailbox_transfer", json!({ "email": "other@example.com" })).await;
+    assert_eq!(status, 403, "an address this session did not prove: {body}");
+    assert_eq!(ctx.user_store.get_user_by_email("other@example.com").unwrap().unwrap().id, uid);
+
+    // A lightweight session that proved the address, but not just now.
+    let old = ctx.session_store.create(uid, SessionLevel::Lightweight, vec![email.to_string()]).unwrap();
+    ctx.session_store.backdate_for_tests(&old.id, chrono::Duration::hours(2));
+    let (status, body) = post(&ctx, &old.id.0, "/wsapi/mailbox_transfer", json!({ "email": email })).await;
+    assert_eq!(status, 403, "a stale proof: {body}");
+    assert_eq!(ctx.user_store.get_user_by_email(email).unwrap().unwrap().id, uid);
+}
+
+/// The two code lanes do not redeem each other's codes.
+#[tokio::test]
+async fn a_mailbox_code_is_not_a_reset_code() {
+    let ctx = create_test_context();
+    let email = "lanes@example.com";
+    create_user(&ctx.server, &ctx.email_sender, email, "originalpass").await;
+    assert_eq!(stage(&ctx, email).await.status_code(), 200);
+    let code = ctx.email_sender.get_code(email).unwrap();
+    let r = ctx
+        .server
+        .post("/wsapi/complete_signin_code")
+        .json(&json!({ "email": email, "token": code }))
+        .await;
+    assert_ne!(r.status_code(), 200, "{}", r.text());
+    // The password is unchanged.
+    let r = ctx
+        .server
+        .post("/wsapi/authenticate_user")
+        .json(&json!({ "email": email, "pass": "originalpass" }))
+        .await;
+    assert_eq!(r.status_code(), 200);
+}
+
+/// The new pending type survives the SQLite store (its type column is text).
+#[test]
+fn sqlite_mailbox_proof_pending_roundtrip() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("test.db");
+    let store = SqliteStore::open(path.to_str().unwrap()).unwrap();
+    store
+        .create_pending(browserid_broker::store::PendingVerification {
+            secret: "654321".to_string(),
+            email: "sqlite@example.com".to_string(),
+            user_id: None,
+            password_hash: None,
+            verification_type: VerificationType::MailboxProof,
+            created_at: chrono::Utc::now(),
+        })
+        .unwrap();
+    let pending = store
+        .get_pending_by_email("sqlite@example.com", VerificationType::MailboxProof)
+        .unwrap()
+        .expect("mailbox_proof pending must round-trip through sqlite");
+    assert_eq!(pending.verification_type, VerificationType::MailboxProof);
+    assert!(store
+        .get_pending_by_email("sqlite@example.com", VerificationType::SigninCode)
+        .unwrap()
+        .is_none());
+}

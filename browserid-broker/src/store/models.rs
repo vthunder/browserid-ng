@@ -18,6 +18,11 @@ pub enum VerificationType {
     /// Deliberately its own type so the creation/reset status oracles never
     /// see these records.
     SigninCode,
+    /// A mailed code that proves a plain mailbox and nothing else (bean
+    /// zjyw): no password is chosen. Completion opens an identity session
+    /// for the address; whether that enrols the device is the account's
+    /// add-a-device rule.
+    MailboxProof,
 }
 
 /// Type of email (how it was added to the account)

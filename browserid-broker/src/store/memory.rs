@@ -1524,6 +1524,13 @@ impl InMemorySessionStore {
             sessions: RwLock::new(HashMap::new()),
         }
     }
+
+    /// Test support: make a session look `by` older than it is.
+    pub fn backdate_for_tests(&self, session_id: &SessionId, by: chrono::Duration) {
+        if let Some(s) = self.sessions.write().unwrap().get_mut(session_id) {
+            s.created_at -= by;
+        }
+    }
 }
 
 impl Default for InMemorySessionStore {

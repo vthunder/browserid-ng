@@ -126,21 +126,6 @@ fn mintable_email<U: UserStore, S: SessionStore, E: EmailSender>(
     }
 }
 
-/// The cookie-session form of [`mintable_email`]: the session's account,
-/// CSRF-bound, judged by the session's level.
-fn owned_mintable_email<U: UserStore, S: SessionStore, E: EmailSender>(
-    state: &AppState<U, S, E>,
-    cookies: &Cookies,
-    csrf: &str,
-    email: &str,
-) -> Result<(String, Duration, &'static str), BrokerError> {
-    let session = super::session::get_session_from_cookies(cookies, state.session_store.as_ref())
-        .ok_or(BrokerError::NotAuthenticated)?;
-    super::session::require_csrf(&session, csrf)?;
-    let level = session.level;
-    mintable_email(state, session.user_id, Some(&session.id.0), email, |rec| Ok(crate::mint::authorize_mint(rec, level)))
-}
-
 fn device_status<U: UserStore, S: SessionStore, E: EmailSender>(
     state: &AppState<U, S, E>,
     device_pub: &PublicKey,
@@ -276,7 +261,23 @@ where
                 return Err(BrokerError::NotAdmitted);
             }
             let csrf = req.csrf.as_deref().unwrap_or("");
-            let (email, ttl, prov) = owned_mintable_email(&state, &cookies, csrf, &req.email)?;
+            super::session::require_csrf(session, csrf)?;
+            let level = session.level;
+            let (email, ttl, prov) = mintable_email(&state, session.user_id, Some(&session.id.0), &req.email, |rec| {
+                let decision = crate::mint::authorize_mint(rec, level);
+                // A plain mailbox without the password: only on the grant a
+                // mailed code earned in THIS session when that proof met the
+                // account's add-a-device rule (bean zjyw). One issuance.
+                let mailbox = rec.email_type == crate::store::EmailType::Secondary
+                    && rec.proof == crate::store::ProofMethod::Smtp;
+                if decision == crate::mint::MintDecision::NeedPassword
+                    && mailbox
+                    && state.take_mailbox_grant_for_session(session.user_id, &rec.email, &session.id.0)
+                {
+                    return Ok(crate::mint::MintDecision::Allow);
+                }
+                Ok(decision)
+            })?;
             if let Some(ro) = req.return_origin.as_deref().filter(|s| !s.trim().is_empty()) {
                 if !state.return_origin_accepted(ro, &state.domain) {
                     return Err(BrokerError::PolicyRefused(crate::return_origin::REFUSAL.into()));
