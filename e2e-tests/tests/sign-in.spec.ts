@@ -49,7 +49,7 @@ test.describe('Sign In Flow', () => {
     await dialogPage.enterEmail(testEmail);
 
     // Should show password screen for existing user
-    await dialogPage.waitForScreen('password');
+    await dialogPage.coldToPassword();
 
     // Password input should be visible
     await expect(dialogPage.passwordInput).toBeVisible();
@@ -104,9 +104,9 @@ test.describe('Sign In Flow', () => {
     const newEmail = generateTestEmail();
     await dialogPage.enterEmail(newEmail);
 
-    await dialogPage.waitForScreen('password');
+    await dialogPage.coldToPassword();
     await expect(dialogPage.emailCodeLink).toBeVisible();
-    await dialogPage.emailCodeLink.click();
+    await dialogPage.page.click('#forgot-password-link');
     await dialogPage.waitForScreen('create');
     await expect(dialogPage.createPasswordInput).toBeVisible();
   });
@@ -116,7 +116,7 @@ test.describe('Sign In Flow', () => {
 
     // Enter email to get to password screen
     await dialogPage.enterEmail(testEmail);
-    await dialogPage.waitForScreen('password');
+    await dialogPage.coldToPassword();
 
     // Click back
     await dialogPage.backButton.first().click();

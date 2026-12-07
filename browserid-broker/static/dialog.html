@@ -88,7 +88,7 @@
             <a href="#" id="forgot-password-link">Forgot your password?</a>
           </p>
           <p class="link-row" id="email-code-row" style="margin-bottom:0" hidden>
-            <a href="#" id="email-code-link">No password, forgot it, or new here? Email me a code</a>
+            <a href="#" id="email-code-link">No password, or new here? Email me a code</a>
           </p>
         </form>
       </div>
@@ -139,9 +139,16 @@
       <div class="content">
         <div class="brand-row"><div class="brand-mark"></div><span>browserid</span></div>
         <h2>Check your email</h2>
-        <p>Your address has no email provider that vouches for it directly, so we
+        <!-- Two leads: the code that confirms a chosen password (reset or
+             sign-up with a password), and the cold first step for a plain
+             mailbox (bean zjyw), where the code is the whole sign-in for a
+             new person and the password is one link away for the rest. -->
+        <p id="verify-lead-classic">Your address has no email provider that vouches for it directly, so we
            verify it the classic way — we sent a code to
            <span class="email-display"></span>.</p>
+        <p id="verify-lead-mailbox" hidden>We sent a 6-digit code to
+           <span class="email-display"></span>. Enter it to sign in.
+           New here? That's all you need.</p>
 
         <form id="verify-form">
           <div class="form-group">
@@ -160,6 +167,9 @@
             <button type="submit" class="primary">Verify</button>
             <button type="button" class="back">Back</button>
           </div>
+          <p class="link-row" id="verify-password-row" style="margin-bottom:0" hidden>
+            <a href="#" id="verify-password-link">I have a password</a>
+          </p>
         </form>
       </div>
     </section>
@@ -391,6 +401,24 @@
           <button type="button" id="enrol-cancel" class="secondary">Cancel</button>
         </div>
         <p class="link-row" style="margin:10px 0 0"><a href="#" id="enrol-not-mine">Not your account?</a></p>
+      </div>
+    </section>
+
+    <!-- A mailed code proved a plain mailbox, but the account holding the
+         address wants more than that to add a browser (it has a password,
+         or other addresses). Nothing is issued until this is passed, or
+         the address is moved to a new account (bean zjyw). -->
+    <section id="mailbox-enrol-screen" class="screen">
+      <div class="content">
+        <div class="brand-row"><div class="brand-mark"></div><span>browserid</span></div>
+        <h2 style="margin-bottom:6px">Add this browser to your account</h2>
+        <p class="email-display" style="margin-bottom:10px"></p>
+        <div class="consent-card" id="mailbox-enrol-lead" style="margin-bottom:10px"></div>
+        <div class="button-row">
+          <button type="button" id="mailbox-enrol-password" class="primary">Enter my password</button>
+          <button type="button" id="mailbox-enrol-cancel" class="secondary">Cancel</button>
+        </div>
+        <p class="link-row" style="margin:10px 0 0"><a href="#" id="mailbox-enrol-not-mine">Not your account?</a></p>
       </div>
     </section>
 

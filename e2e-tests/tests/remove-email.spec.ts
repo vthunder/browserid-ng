@@ -279,8 +279,10 @@ test.describe('Remove Email Flow', () => {
     await newPage.fill('#email', secondaryEmail);
     await newPage.click('#email-form button[type="submit"]');
 
+    await newPage.waitForSelector('#verify-screen.active, #password-screen.active');
+    if (await newPage.locator('#verify-password-link').isVisible()) await newPage.click('#verify-password-link');
     await newPage.waitForSelector('#password-screen.active');
-    await newPage.click('#email-code-link');
+    await newPage.click('#forgot-password-link');
     await newPage.waitForSelector('#create-screen.active');
     await expect(newPage.locator('#create-password')).toBeVisible();
 

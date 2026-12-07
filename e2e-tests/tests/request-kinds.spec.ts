@@ -229,7 +229,7 @@ test.describe('request(kind, args)', () => {
     const popup = await popupP;
     // The identity hint skips the chooser: straight to that identity's sign-in.
     const dlg = new DialogPage(popup);
-    await dlg.waitForScreen('password');
+    await dlg.coldToPassword();
     await dlg.passwordInput.fill(password);
     await dlg.signInButton.click();
     // The dialog embeds the approval card (same session, present mode).

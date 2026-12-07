@@ -120,6 +120,8 @@ test.describe('Change Password Flow', () => {
 
     await newPage.fill('#email', testEmail);
     await newPage.click('#email-form button[type="submit"]');
+    await newPage.waitForSelector('#verify-screen.active, #password-screen.active');
+    if (await newPage.locator('#verify-password-link').isVisible()) await newPage.click('#verify-password-link');
     await newPage.waitForSelector('#password-screen.active');
 
     await newPage.fill('#password', oldPassword);

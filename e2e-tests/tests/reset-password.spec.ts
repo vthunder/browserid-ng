@@ -40,18 +40,18 @@ async function getSigninCode(request: any, email: string): Promise<string> {
 }
 
 test.describe('Reset Password Flow (unified sign-in code)', () => {
-  test('code hatch leads to the sign-in-code screen', async ({ dialogPage, request }) => {
+  test('"Forgot your password?" leads to the choose-a-password code screen', async ({ dialogPage, request }) => {
     const testEmail = generateTestEmail();
     await createUser(request, testEmail, generateTestPassword());
 
-    // Go to dialog and enter email — an existing account gets the SAME
-    // optimistic password screen as an unknown one (no enumeration).
+    // An existing account gets the SAME screens as an unknown address (no
+    // enumeration): the code first, then the neutral password screen.
     await dialogPage.goto('http://example.com');
     await dialogPage.enterEmail(testEmail);
-    await dialogPage.waitForScreen('password');
-    await expect(dialogPage.emailCodeLink).toBeVisible();
+    await dialogPage.coldToPassword();
+    await expect(dialogPage.page.locator('#forgot-password-link')).toBeVisible();
 
-    await dialogPage.emailCodeLink.click();
+    await dialogPage.page.click('#forgot-password-link');
     await dialogPage.waitForScreen('create');
     await expect(dialogPage.createPasswordInput).toBeVisible();
     await expect(dialogPage.confirmPasswordInput).toBeVisible();
@@ -103,6 +103,8 @@ test.describe('Reset Password Flow (unified sign-in code)', () => {
 
     await newPage.fill('#email', testEmail);
     await newPage.click('#email-form button[type="submit"]');
+    await newPage.waitForSelector('#verify-screen.active, #password-screen.active');
+    if (await newPage.locator('#verify-password-link').isVisible()) await newPage.click('#verify-password-link');
     await newPage.waitForSelector('#password-screen.active');
 
     await newPage.fill('#password', newPassword);
@@ -159,6 +161,8 @@ test.describe('Reset Password Flow (unified sign-in code)', () => {
 
     await newPage.fill('#email', testEmail);
     await newPage.click('#email-form button[type="submit"]');
+    await newPage.waitForSelector('#verify-screen.active, #password-screen.active');
+    if (await newPage.locator('#verify-password-link').isVisible()) await newPage.click('#verify-password-link');
     await newPage.waitForSelector('#password-screen.active');
 
     await newPage.fill('#password', oldPassword);

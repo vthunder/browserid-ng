@@ -114,12 +114,26 @@ export class DialogPage {
   /**
    * Sign in as existing user (from email screen)
    */
+  /**
+   * After entering a plain-mailbox address on a browser that has not used a
+   * password for it: the dialog mails a code and shows the code screen
+   * (bean zjyw). "I have a password" leads to the password screen. Also
+   * tolerates landing on the password screen directly.
+   */
+  async coldToPassword() {
+    await this.page.waitForSelector('#verify-screen.active, #password-screen.active');
+    if (await this.page.locator('#verify-password-link').isVisible()) {
+      await this.page.click('#verify-password-link');
+    }
+    await this.waitForScreen('password');
+  }
+
   async signInExistingUser(email: string, password: string) {
     // Enter email
     await this.enterEmail(email);
 
-    // Wait for password screen
-    await this.waitForScreen('password');
+    // Code screen first; the password is one link away
+    await this.coldToPassword();
 
     // Enter password and sign in
     await this.passwordInput.fill(password);
@@ -127,15 +141,14 @@ export class DialogPage {
   }
 
   /**
-   * From the email screen, reach the sign-in-code screen (audit M7: the
-   * dialog shows the enumeration-safe optimistic password screen first —
-   * the "email me a code" hatch is the path for new users, password-less
-   * accounts, and forgotten passwords alike).
+   * From the email screen, reach the choose-a-password code screen: the
+   * reset lane, which also makes an account with a password for a new
+   * address. Reached by "I have a password" then "Forgot your password?".
    */
   async openSigninCodeScreen(email: string) {
     await this.enterEmail(email);
-    await this.waitForScreen('password');
-    await this.emailCodeLink.click();
+    await this.coldToPassword();
+    await this.page.click('#forgot-password-link');
     await this.waitForScreen('create');
   }
 

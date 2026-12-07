@@ -5,7 +5,7 @@ status: in-progress
 type: bug
 priority: high
 created_at: 2026-12-07T15:01:55Z
-updated_at: 2026-12-07T22:30:11Z
+updated_at: 2026-12-07T22:39:37Z
 ---
 
 Dan, 2026-12-07 (found on the v2 rehearsal broker, not caused by v2): signing in with an address the broker has never seen shows 'Enter your password'. He expected to be asked to make an account, prove the email, or go to his IdP, and tried saved passwords instead. 'Email me a code' is a small link under the field. Unacceptable; fix right after v2 ships (Dan's call: after, not before).
@@ -92,3 +92,18 @@ Note for Dan: the transfer lets a mailbox holder take a plain-mailbox address of
 - [x] Server: mailed code as proof of a plain mailbox; issuance only when the rule is met; transfer
 - [ ] Approval from another device on this lane (needs the account id from complete, then a way for the resulting login token to allow issuance)
 - [ ] Reset reusing the proof
+
+## Built 2026-12-07: web dialog (v2 branch, not released)
+
+- Cold plain mailbox: the dialog mails a code and shows the code screen ('We sent a 6-digit code... New here? That's all you need.') with the link 'I have a password'. Password first only where this browser has signed in to the address with a password before (localStorage browserid:pw:<email>).
+- Code accepted and enrolled -> the normal sign-in continues (certs, registry admission with the login token).
+- Code accepted, not enrolled -> new screen 'Add this browser to your account': 'Enter my password' (when the account has one), 'Not your account?' -> the existing transfer screen -> /wsapi/mailbox_transfer, Cancel.
+- The neutral password screen keeps 'Forgot your password?' (the choose-a-password lane) and 'No password, or new here? Email me a code' (the mailbox code).
+- Stricter than first built: an account WITH a password is never enrolled by the mailbox alone, even with one address (Dan: 'has a password or more addresses' -> add this browser).
+- The mailbox code has its own per-address cooldown scope so it does not block a following 'forgot my password'.
+- e2e: page object and 7 specs follow the new first screen; new tests for a never-seen address (code only) and for a password account (add-this-browser, then password). Whole suite: 133 passed, 15 skipped. Broker suite green.
+
+- [x] dialog.js: cold plain mailbox -> code first, password secondary
+- [x] e2e for a never-seen address
+- [x] Device-local memory of 'signed in here with a password'
+- [ ] Passwordless account with several addresses: the add-this-browser screen can only say 'sign in with another address first' until approval works on this lane

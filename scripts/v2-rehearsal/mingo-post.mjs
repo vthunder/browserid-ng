@@ -54,6 +54,9 @@ try {
   await popup.waitForSelector("#email-screen.active", { timeout: 20000 });
   await popup.fill("#email", EMAIL);
   await popup.click('#email-form button[type="submit"]');
+  // Code first for a plain mailbox; the password is one link away.
+  await popup.waitForSelector("#verify-screen.active, #password-screen.active", { timeout: 20000 });
+  if (await popup.locator("#verify-password-link").isVisible()) await popup.click("#verify-password-link");
   await popup.waitForSelector("#password-screen.active", { timeout: 20000 });
   await popup.fill("#password", PASSWORD);
   await popup.click('#password-form button[type="submit"]');

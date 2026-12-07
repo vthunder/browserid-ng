@@ -11,23 +11,74 @@
 import { test, expect, generateTestEmail, generateTestPassword } from '../fixtures/test-helpers';
 
 test.describe('New User Signup Flow', () => {
-  test('new email shows optimistic password screen with code hatch (M7)', async ({ dialogPage }) => {
+  test('a new email gets a code first, with the password one link away', async ({ dialogPage }) => {
     const newEmail = generateTestEmail();
     await dialogPage.goto('http://example.com');
 
-    // Enter a new email — the dialog must NOT reveal the address has no
-    // account: it asks for a password either way, with the code hatch.
+    // The dialog does not say whether the address has an account: it mails
+    // a code either way (bean zjyw).
     await dialogPage.enterEmail(newEmail);
-    await dialogPage.waitForScreen('password');
-    await expect(dialogPage.emailCodeLink).toBeVisible();
-    // The neutral heading, not "Welcome back".
-    await expect(dialogPage.page.locator('#password-heading')).toHaveText('Enter your password');
+    await dialogPage.waitForScreen('verify');
+    await expect(dialogPage.page.locator('#verify-lead-mailbox')).toBeVisible();
+    await expect(dialogPage.page.locator('#verify-password-link')).toHaveText('I have a password');
 
-    // The hatch leads to the sign-in-code screen.
-    await dialogPage.emailCodeLink.click();
+    // "I have a password": the neutral password screen, not "Welcome back".
+    await dialogPage.page.click('#verify-password-link');
+    await dialogPage.waitForScreen('password');
+    await expect(dialogPage.page.locator('#password-heading')).toHaveText('Enter your password');
+    await expect(dialogPage.emailCodeLink).toBeVisible();
+
+    // "Forgot your password?" leads to the choose-a-password code screen.
+    await dialogPage.page.click('#forgot-password-link');
     await dialogPage.waitForScreen('create');
     await expect(dialogPage.createPasswordInput).toBeVisible();
     await expect(dialogPage.confirmPasswordInput).toBeVisible();
+  });
+
+  test('a never-seen address signs in with the mailed code alone', async ({ dialogPage, request }) => {
+    const newEmail = generateTestEmail();
+    const baseUrl = process.env.BROKER_URL || 'http://localhost:3000';
+    await dialogPage.goto('http://example.com');
+
+    await dialogPage.enterEmail(newEmail);
+    await dialogPage.waitForScreen('verify');
+    const pending = await (await request.get(
+      `${baseUrl}/wsapi/test/pending_verification?email=${encodeURIComponent(newEmail)}&type=mailbox_proof`
+    )).json();
+    expect(pending.code).toBeDefined();
+    await dialogPage.enterVerificationCode(pending.code);
+
+    // No password was asked for or chosen.
+    await dialogPage.waitForSuccess();
+  });
+
+  test('a mailed code alone does not open an account that has a password', async ({ dialogPage, request }) => {
+    const email = generateTestEmail();
+    const password = generateTestPassword();
+    const baseUrl = process.env.BROKER_URL || 'http://localhost:3000';
+    const code = async (type: string) => (await (await request.get(
+      `${baseUrl}/wsapi/test/pending_verification?email=${encodeURIComponent(email)}&type=${type}`
+    )).json()).code;
+    // An account with a password, made through the API.
+    await request.post(`${baseUrl}/wsapi/stage_signin_code`, { data: { email, pass: password } });
+    await request.post(`${baseUrl}/wsapi/complete_signin_code`, { data: { email, token: await code('signin_code') } });
+
+    await dialogPage.goto('http://example.com');
+    await dialogPage.enterEmail(email);
+    await dialogPage.waitForScreen('verify');
+    await dialogPage.enterVerificationCode(await code('mailbox_proof'));
+
+    // Nothing is issued: the person is asked to add the browser.
+    await dialogPage.page.waitForSelector('#mailbox-enrol-screen.active');
+    await expect(dialogPage.page.locator('#mailbox-enrol-password')).toBeVisible();
+    await expect(dialogPage.page.locator('#mailbox-enrol-not-mine')).toBeVisible();
+
+    // The password finishes the sign-in.
+    await dialogPage.page.click('#mailbox-enrol-password');
+    await dialogPage.waitForScreen('password');
+    await dialogPage.passwordInput.fill(password);
+    await dialogPage.signInButton.click();
+    await dialogPage.waitForSuccess();
   });
 
   test('password mismatch shows error', async ({ dialogPage }) => {

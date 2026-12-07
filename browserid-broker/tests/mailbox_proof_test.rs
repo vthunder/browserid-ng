@@ -129,6 +129,20 @@ async fn a_password_account_is_not_opened_by_the_mailbox_alone() {
     assert_eq!(status, 403, "nor for a sibling: {refused}");
 }
 
+/// Even with one address, where one proof would meet the rule, a password
+/// account is not opened by the mailbox alone.
+#[tokio::test]
+async fn a_one_address_password_account_still_wants_the_password() {
+    let ctx = create_test_context();
+    let email = "solo-pw@example.com";
+    create_user(&ctx.server, &ctx.email_sender, email, "originalpass").await;
+    let (body, session) = prove(&ctx, email).await;
+    assert_eq!(body["enrolled"], false, "{body}");
+    assert_eq!(body["has_password"], true, "{body}");
+    let (status, refused) = device_issue(&ctx, &session, email).await;
+    assert_eq!(status, 401, "{refused}");
+}
+
 /// A passwordless account with two addresses wants two proofs. One mailed
 /// code issues nothing, and cannot set the account's first password to get
 /// past the rule that way.

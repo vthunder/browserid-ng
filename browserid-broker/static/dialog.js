@@ -55,6 +55,9 @@
     sessionContext: '/wsapi/session_context',
     stageSigninCode: '/wsapi/stage_signin_code',
     completeSigninCode: '/wsapi/complete_signin_code',
+    stageMailboxCode: '/wsapi/stage_mailbox_code',
+    completeMailboxCode: '/wsapi/complete_mailbox_code',
+    mailboxTransfer: '/wsapi/mailbox_transfer',
     authenticate: '/wsapi/authenticate_user',
     listEmails: '/wsapi/list_emails',
     deviceIssue: '/device/issue',
@@ -74,6 +77,7 @@
     password: document.getElementById('password-screen'),
     create: document.getElementById('create-screen'),
     verify: document.getElementById('verify-screen'),
+    mailboxEnrol: document.getElementById('mailbox-enrol-screen'),
     setPassword: document.getElementById('set-password-screen'),
     pickEmail: document.getElementById('pick-email-screen'),
     addEmail: document.getElementById('add-email-screen'),
@@ -158,9 +162,65 @@
     if (heading) heading.textContent = optimistic ? 'Enter your password' : 'Welcome back';
     const codeRow = document.getElementById('email-code-row');
     if (codeRow) codeRow.hidden = !optimistic;
+    // "Forgot your password?" shows in both modes: it is the reset lane
+    // (choose a new password, confirm by code), which answers the same
+    // whether or not the account exists.
     const forgotRow = document.getElementById('forgot-password-row');
-    if (forgotRow) forgotRow.hidden = optimistic;
+    if (forgotRow) forgotRow.hidden = false;
     showScreen('password');
+  }
+
+  // The code screen has two uses: confirming a chosen password (reset, or
+  // sign-up with a password), and the cold first step for a plain mailbox
+  // (bean zjyw), where the mailed code alone proves the address.
+  function showVerifyScreen(opts) {
+    const mailbox = !!(opts && opts.mailbox);
+    document.getElementById('verify-lead-classic').hidden = mailbox;
+    document.getElementById('verify-lead-mailbox').hidden = !mailbox;
+    document.getElementById('verify-password-row').hidden = !mailbox;
+    document.getElementById('verification-code').value = '';
+    document.getElementById('verify-error').textContent = '';
+    showScreen('verify');
+  }
+
+  // This browser signed in to `email` with a password before: lead with
+  // the password next time. A fact kept on the device; the server is never
+  // asked whether the account exists or has a password.
+  function passwordUsedHere(email) {
+    try { return localStorage.getItem('browserid:pw:' + String(email).toLowerCase()) === '1'; } catch (e) { return false; }
+  }
+  function rememberPasswordUsed(email) {
+    try { localStorage.setItem('browserid:pw:' + String(email).toLowerCase(), '1'); } catch (e) { /* best-effort */ }
+  }
+
+  // Cold sign-in with a plain mailbox: mail a code and ask for it. Works
+  // the same for a new person and an existing account; the server decides
+  // what the proof is worth after the code is entered.
+  async function startMailboxCode(email) {
+    state.email = email;
+    state.mailboxEnrol = null;
+    state.pendingCreatePass = null;
+    document.querySelectorAll('.email-display').forEach(el => el.textContent = email);
+    showScreen('loading');
+    let problem = '';
+    try { await apiCall(API.stageMailboxCode, 'POST', { email }); }
+    catch (e) { problem = e.message; }
+    state.mailboxProof = true;
+    showVerifyScreen({ mailbox: true });
+    document.getElementById('verify-error').textContent = problem;
+  }
+
+  // The mailbox is proven but that is not enough to add this browser to
+  // the account holding the address. Nothing has been issued.
+  function showMailboxEnrol() {
+    const m = state.mailboxEnrol || {};
+    const e = screens.mailboxEnrol.querySelector('.email-display');
+    if (e) e.textContent = state.email;
+    document.getElementById('mailbox-enrol-lead').textContent = m.hasPassword
+      ? 'This address is on a browserid account that has a password. Enter it to add this browser.'
+      : 'This address is on a browserid account with other addresses. Sign in here with one of those first, then come back to this one.';
+    document.getElementById('mailbox-enrol-password').hidden = !m.hasPassword;
+    showScreen('mailboxEnrol');
   }
 
   // The unified sign-in code screen (dw35/8gqm): choose a password, confirm
@@ -1129,7 +1189,11 @@
       // Cold: the server will not say whether this account exists, so ask
       // for a password either way (enumeration-safe optimistic screen). The
       // "email me a code" hatch covers new users and password-less accounts.
-      showPasswordScreen({ optimistic: true });
+      // Code first (bean zjyw): a new person gets what they expect, and
+      // "I have a password" is one link away. Password first only where
+      // this browser has signed in to the address with one before.
+      if (passwordUsedHere(email)) showPasswordScreen({ optimistic: true });
+      else await startMailboxCode(email);
 
     } catch (e) {
       showError('Failed to sign in: ' + e.message);
@@ -2969,6 +3033,9 @@
         // The registry login page's check is this same password: keep it
         // for the session lane (registry-api-v1 §4.2) this run only.
         state.typedPassword = password;
+        // Next time on this browser, lead with the password for this address.
+        rememberPasswordUsed(state.email);
+        state.mailboxEnrol = null;
 
         // A bridge claim that was waiting on this password confirm (kts0):
         // re-run it under the fresh session — the attach leg links/upgrades
@@ -3030,7 +3097,8 @@
         // Keep the just-chosen password: after the code lands, one
         // authenticate call signs in FULL and mints without asking again.
         state.pendingCreatePass = password;
-        showScreen('verify');
+        state.mailboxProof = false;
+        showVerifyScreen({ mailbox: false });
       } catch (e) {
         showScreen('create');
         document.getElementById('create-password-error').textContent = e.message;
@@ -3050,6 +3118,17 @@
       showScreen('loading');
 
       try {
+        // The cold mailbox proof (bean zjyw): the code alone. Either it
+        // enrols this browser (a new address, or an account whose rule one
+        // proof meets) and sign-in continues, or nothing is issued and the
+        // person adds the browser another way.
+        if (state.mailboxProof) {
+          const proof = await apiCall(API.completeMailboxCode, 'POST', { email: state.email, token: code });
+          state.mailboxProof = false;
+          if (proof.enrolled) return await completeSignIn(state.email);
+          state.mailboxEnrol = { account: proof.account || null, hasPassword: !!proof.has_password };
+          return showMailboxEnrol();
+        }
         const done = await apiCall(API.completeSigninCode, 'POST', { email: state.email, token: code });
         // A reset on a multi-identity account waits for more proofs (bean
         // yz4y): prove what this browser already holds; otherwise say what
@@ -3107,12 +3186,33 @@
       showSigninCodeScreen();
     });
 
-    // "Email me a code" hatch on the optimistic password screen (audit M7):
-    // for people without an account or password — one code flow, resolved
-    // server-side, so choosing it discloses nothing either.
+    // "Email me a code" on the optimistic password screen: the mailbox
+    // proof, for people with no account or no password. Resolved
+    // server-side after the code, so choosing it discloses nothing.
     document.getElementById('email-code-link').addEventListener('click', (e) => {
       e.preventDefault();
-      showSigninCodeScreen();
+      startMailboxCode(state.email);
+    });
+    // "I have a password" on the cold code screen.
+    document.getElementById('verify-password-link').addEventListener('click', (e) => {
+      e.preventDefault();
+      state.mailboxProof = false;
+      showPasswordScreen({ optimistic: true });
+    });
+    // The mailbox is proven but the account wants more (bean zjyw).
+    document.getElementById('mailbox-enrol-password').addEventListener('click', () => {
+      showPasswordScreen();
+    });
+    document.getElementById('mailbox-enrol-cancel').addEventListener('click', async () => {
+      state.mailboxEnrol = null;
+      try { await apiCall('/wsapi/logout', 'POST', {}); } catch (e) { /* best-effort */ }
+      showScreen('email');
+    });
+    document.getElementById('mailbox-enrol-not-mine').addEventListener('click', (e) => {
+      e.preventDefault();
+      const em = screens.newAccount.querySelector('.email-display');
+      if (em) em.textContent = state.email;
+      showScreen('newAccount');
     });
 
     // Pick email form
@@ -3369,9 +3469,24 @@
       if (em && src) em.textContent = src.textContent;
       showScreen('newAccount');
     });
-    document.getElementById('new-account-back').addEventListener('click', () => showScreen('enrol'));
-    document.getElementById('new-account-go').addEventListener('click', () => {
+    document.getElementById('new-account-back').addEventListener('click', () => {
+      if (state.mailboxEnrol) showMailboxEnrol(); else showScreen('enrol');
+    });
+    document.getElementById('new-account-go').addEventListener('click', async () => {
       showScreen('loading', 'Setting up your account...');
+      // From the mailbox proof: no certs exist yet, so the broker moves
+      // the address to a new account under the proof just made, and the
+      // sign-in continues there.
+      if (state.mailboxEnrol) {
+        try {
+          await apiCall(API.mailboxTransfer, 'POST', { email: state.email });
+          state.mailboxEnrol = null;
+          await completeSignIn(state.email);
+        } catch (e) {
+          showError('Could not set up a new account: ' + e.message);
+        }
+        return;
+      }
       if (enrolPending) enrolPending.newAccount();
     });
     document.getElementById('prove-skip').addEventListener('click', () => {

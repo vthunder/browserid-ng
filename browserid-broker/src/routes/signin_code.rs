@@ -391,9 +391,9 @@ where
 // decided server-side, after the proof:
 //
 // - no account holds the address: a passwordless account is made;
-// - the account's add-a-device rule is met by this one proof (its only
-//   address, no password; or a policy asking for one proof): the device may
-//   be enrolled;
+// - the account has no password and its add-a-device rule is met by this
+//   one proof (its only address; or a policy asking for one proof): the
+//   device may be enrolled;
 // - otherwise nothing is issued. The person enrols another way (password,
 //   approval from an enrolled device), resets, or moves the address to a
 //   new account (`mailbox_transfer`).
@@ -462,7 +462,9 @@ where
 {
     stage_ip_window(&state, &headers)?;
     super::email::require_smtp_authority(&state, &req.email).await?;
-    if let Err(secs) = state.throttle_email(&req.email, "signin_code").await {
+    // Its own cooldown scope: someone who is mailed this code and then
+    // chooses "forgot my password" must not be held up by it.
+    if let Err(secs) = state.throttle_email(&req.email, "mailbox_code").await {
         return Err(BrokerError::EmailRateLimited(secs));
     }
     let code = generate_verification_code();
@@ -526,7 +528,13 @@ where
             if !plain_mailbox(store, user.id, &email)? {
                 return Err(BrokerError::PolicyRefused("a mailed code does not prove this address".into()));
             }
-            let met = crate::account_auth::evaluate(store, user.id, &[crate::account_auth::Proof::Identity(email.clone())])?.met;
+            // An account with a password is never opened by the mailbox
+            // alone, even when one proof would meet its rule (a one-address
+            // account): the password is what protects a plain-mailbox
+            // address from whoever can read its mail, as it does at
+            // `authorize_mint`. Losing it is what the reset is for.
+            let met = !store.has_password(user.id)?
+                && crate::account_auth::evaluate(store, user.id, &[crate::account_auth::Proof::Identity(email.clone())])?.met;
             if met {
                 // The proof that enrols the device is also a fresh
                 // verification of the address.
