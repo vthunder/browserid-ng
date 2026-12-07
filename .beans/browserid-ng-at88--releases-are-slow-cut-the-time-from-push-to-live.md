@@ -5,7 +5,7 @@ status: todo
 type: task
 priority: high
 created_at: 2026-12-07T20:11:59Z
-updated_at: 2026-12-07T20:14:09Z
+updated_at: 2026-12-07T21:20:05Z
 blocked_by:
     - browserid-ng-zjyw
 ---
@@ -27,3 +27,5 @@ Measured on mingo today:
 - [ ] Record before/after timings per repo.
 
 Order (Dan, 2026-12-07): after the sign-in UX work (browserid-ng-zjyw), which is more urgent.
+
+Do together with the staging setup (browserid-ng-poco): build once, deploy to staging, promote the same image.

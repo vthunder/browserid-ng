@@ -29,7 +29,7 @@ Production is on v2 (broker, wallet, mcp-demo, mingo on the new genesis at block
 
 Left:
 - [x] pay and judge approved (under sandmill.org addresses) and writing to the chain
-- [ ] Remove rehearsal apps (id-v2, mingo-v2, da-v2), v2-image workflows, deploy/rehearsal-daemon, dsp.fyi records
+- [x] (Not removing: kept and turned into staging, browserid-ng-poco) Remove rehearsal apps (id-v2, mingo-v2, da-v2), v2-image workflows, deploy/rehearsal-daemon, dsp.fyi records
 - [ ] Tidy `-rc.1` dependency ranges and pay lockfiles
 - [ ] Verify the guestbook and python MCP demos against v2
 - [ ] Follow-up beans: release.yml npm publish 404; tenant admin locked out when every address is at the tenant domain; hosted sign-in through the proxy not covered by e2e; stale mingo live-test/seed; agents provisioned before v2 re-provision (github-mcp)
