@@ -96,10 +96,34 @@ Tenants do nothing to DNSSEC. Tenant users sign in again afterwards.
 2. Publish a statement signed by the old key listing the new key set. The IdP
    software does this.
 3. Start signing with the new key.
-4. Remove the old `key=` field when everything the old key signed has
-   expired.
+4. When everything the old key signed has expired, stop serving the old key
+   (the statement then lists the new key alone), and only then remove its
+   `key=` field from the TXT record.
 
 Skipping step 2 costs 72 hours of denial for the domain.
+
+After each DNS change, wait for the attester's hourly recheck and read
+`https://attester.browserid.me/domain/<domain>`: `answer` must be `signed`
+with the new key set and no `pending`. Do not go on to the next step before
+that. A change the attester does not accept at once is a denial: the domain
+has no issuer until it is resolved.
+
+Rehearsed on `id.dsp.fyi`, 2026-12-07 (steps 1 to 3, and the first half of
+4). It found an attester bug, since fixed: a record first signed while the
+support document was unreachable could never be rotated by statement.
+
+## Genesis: rehearse on a local chain first
+
+Before submitting a genesis to Avail, run it through a daemon on an sbo
+local chain (sbo `docs/local-chain.md`). On 2026-12-07 this caught, before
+cutover:
+
+- browserid-pay and mingo built a genesis the daemon refuses (root policy
+  last; sys writes with no owner). Fixed in both.
+- The daemon refused its own evidence refresh, so no email-rooted write could
+  land on a fresh repository. Fixed in sbo (`sbo-eefz` there).
+- Open: the checkpoint authority cannot write on a domain-certified
+  repository (`sbo-bu4o`). Needs a decision before mingo's genesis.
 
 ## Relying parties, users, agents
 
