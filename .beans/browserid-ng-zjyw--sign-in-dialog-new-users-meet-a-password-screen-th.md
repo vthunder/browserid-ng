@@ -5,7 +5,7 @@ status: todo
 type: bug
 priority: high
 created_at: 2026-12-07T15:01:55Z
-updated_at: 2026-12-07T21:35:49Z
+updated_at: 2026-12-07T21:44:42Z
 ---
 
 Dan, 2026-12-07 (found on the v2 rehearsal broker, not caused by v2): signing in with an address the broker has never seen shows 'Enter your password'. He expected to be asked to make an account, prove the email, or go to his IdP, and tried saved passwords instead. 'Email me a code' is a small link under the field. Unacceptable; fix right after v2 ships (Dan's call: after, not before).
@@ -32,3 +32,24 @@ Checked in the code:
 So the flow Dan describes is implemented for bridge-proven addresses and missing for mailed codes. Proposed: make the mailed code a proof like the bridges (issue the device pair for the address on a correct code, no password chosen), then the same post-proof steps: new address -> new account; existing account -> enrol screen with the transfer hatch. The existing pick-a-password code lane stays as 'forgot password' only.
 
 To settle: password for accounts made this way (optional, later, as bridge-made accounts?); a single-address account with no other device and no password (falls to reset or transfer); native client parity (/api/v1); code typed in the dialog vs a link in the mail.
+
+## Investigation 2026-12-07: passwords and the native client
+
+Dan: optional password preferred if the design does not assume one; stuck user resets or transfers; a typed code is fine.
+
+Passwords: accounts without one are already normal (create_user_no_password in the Google, Bluesky, primary and registry lanes; the enrol rule is password | approval | proofs min(2, identities); a named state for a passwordless mailbox account). A password-backed account refuses a bare address proof with PasswordRequired (oidc.rs), which the mailed code should mirror by landing on the add-this-browser step.
+
+Native wallet (Electron, wallet/src/bootstrap.js, registry.js): one native screen (the email prompt). Everything else is two broker pages in an embedded window: /device-authorize (certs; password, live-session confirm, bridge popup, stale re-check; no way in for an unknown address) then /registry-login (password, approval code, other-identity proofs, 'Not your account?' -> login_error=new_account, which the wallet turns into POST /api/v1/accounts confirm_takeover). The wallet never uses the code lane. It is page-agnostic, so it needs little or nothing.
+
+So the work is one server step plus three broker surfaces:
+
+- [ ] Server: a mailed code as proof of a plain-mailbox address, giving an identity-proven session that /device/issue accepts for that exact address (mint.rs authorize_mint today wants a Full/password session; fallback-idp §3.2 says a mailbox-only bar MUST issue an exact-address config cert, no +* wildcard; amend 'a password session for SMTP-proofed addresses'). New address -> passwordless account. want_login only when the enrol rule is met.
+- [ ] dialog.js: cold plain mailbox -> code first, password secondary; then the existing enrol / new-account screens
+- [ ] /device-authorize page: same code-first step and a way in for an unknown address
+- [ ] /registry-login page: reachable after a code proof; check first screen and the transfer hatch
+- [ ] Device-local memory of 'signed in here with a password' to show password first
+- [ ] Decide (Dan): the wildcard. Under §3.2 a mailbox-only proof gets an exact-address config cert, so a passwordless mailed-code account cannot make +tag (agent) identities until it reaches the stronger bar. Options: prompt to set a password when first needed; or define what else reaches the bar.
+- [ ] Wallet: copy on the email prompt, test-mode selectors, e2e (wallet/e2e.mjs); optionally open /registry-login at the approval screen
+- [ ] Keep the pick-a-password code lane as 'forgot password' only
+
+Not yet traced: what authenticate_user does for an unknown address on /device-authorize; the wallet mediator and e2e details.
