@@ -266,8 +266,7 @@ impl PendingProvision {
                         })
                     };
                     let credential = DeviceCredential {
-                        device_key: base64::engine::general_purpose::URL_SAFE_NO_PAD
-                            .encode(self.device_key.secret_bytes()),
+                        device_key: stored_key(&self.device_key),
                         agent_device_cert: field("device_cert")?,
                         idp: field("idp")?,
                         access_mint: cred["access_mint"].as_str().map(str::to_string),
@@ -311,13 +310,25 @@ impl PendingProvision {
 // Device-cert model — the headless agent path.
 // ===========================================================================
 
+const STORED_KEY_PREFIX: &str = "mldsa44:";
+
+/// A device key in the form a credential stores it: `mldsa44:<base64url
+/// seed>`. The seed is the secret; treat the string as one.
+pub fn stored_key(key: &KeyPair) -> String {
+    format!(
+        "{STORED_KEY_PREFIX}{}",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.secret_bytes())
+    )
+}
+
 /// The device-cert credential a headless agent holds: its own device key plus
 /// the IdP-signed agent device cert that certifies it, plus the IdP that mints
 /// access certs for it. The device key never leaves the process; only signed
 /// access requests cross the wire.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct DeviceCredential {
-    /// base64url (no pad) Ed25519 seed of the agent's device key
+    /// The agent's device key in its stored form, `mldsa44:<base64url seed>`
+    /// ([`stored_key`]): the same string `@browserid-ng/agent` writes.
     pub device_key: String,
     /// The IdP-signed agent device cert (encoded JWS)
     pub agent_device_cert: String,
@@ -350,8 +361,15 @@ impl DeviceCredential {
     }
 
     fn device_keypair(&self) -> Result<KeyPair> {
+        // A bare value is a protocol v1 (Ed25519) seed: refused, never
+        // reinterpreted as an ML-DSA one.
+        let b64 = self.device_key.trim().strip_prefix(STORED_KEY_PREFIX).ok_or_else(|| {
+            AgentError::InvalidCredential(
+                "device_key is not an mldsa44 key (a protocol v1 credential?): provision again".into(),
+            )
+        })?;
         let seed = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(self.device_key.trim())
+            .decode(b64)
             .map_err(|e| AgentError::InvalidCredential(format!("bad device_key: {e}")))?;
         KeyPair::from_seed(&seed)
             .map_err(|e| AgentError::InvalidCredential(format!("bad device key: {e}")))

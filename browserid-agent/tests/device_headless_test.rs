@@ -12,7 +12,6 @@
 
 use std::sync::Arc;
 
-use base64::Engine;
 use browserid_agent::{DeviceAgent, DeviceCredential};
 use browserid_broker::{
     routes, AppState, ConsoleEmailSender, InMemorySessionStore, InMemoryUserStore,
@@ -52,7 +51,7 @@ async fn start_idp() -> (String, KeyPair, String) {
 }
 
 fn seed_b64(kp: &KeyPair) -> String {
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(kp.secret_bytes())
+    browserid_agent::stored_key(kp)
 }
 
 #[tokio::test]
@@ -84,6 +83,13 @@ async fn headless_device_cert_roundtrip() {
         access_mint: None,
         identity: None,
     };
+
+    // A bare seed is a protocol v1 credential: refused, not reinterpreted.
+    let bare = DeviceCredential {
+        device_key: seed_b64(&device_key).trim_start_matches("mldsa44:").to_string(),
+        ..credential.clone()
+    };
+    assert!(DeviceAgent::new(bare).is_err());
 
     // --- Headless: build the agent, mint an access cert via the broker. ---
     let mut agent = DeviceAgent::new(credential).unwrap();
