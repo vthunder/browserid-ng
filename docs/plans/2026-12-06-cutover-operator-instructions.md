@@ -1,9 +1,10 @@
 # Cutover: operator instructions
 
 Status: draft. Written against the design sketch
-(`2026-12-06-key-agility-and-attester-design-sketch.md`). Nothing here is
-built yet. Commands for generating keys and printing hashes do not exist
-until the build; the steps name what they must produce.
+(`2026-12-06-key-agility-and-attester-design-sketch.md`). The software is
+built on the `v2` branches and the attester is deployed (protocol spec,
+Appendix B). There is still no command that prints an issuer's record: the
+hash is computed from the key in the support document.
 
 ## What changes for an issuer
 
@@ -52,8 +53,10 @@ as they are. A domain without DNSSEC can now be an issuer.
 4. Replace the TXT record with the `v=browserid2` form.
 5. Confirm the authoritative servers serve it:
    `dig +short TXT _browserid.<domain> @<authoritative server>`.
-6. Confirm the attester has signed it: query the attester for the same name
-   and check the answer matches. (Address published before cutover.)
+6. Confirm the attester has signed it:
+   `dig +tcp -p 5300 @attester.browserid.me _browserid.<domain> TXT` returns
+   the same record. `https://attester.browserid.me/domain/<domain>` shows
+   what the attester decided and why.
 7. Sign in once end to end.
 8. Restore the TTL.
 
