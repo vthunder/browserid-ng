@@ -1,7 +1,7 @@
 # browserid-ng protocol v2: spec patch
 
-> **Status: draft, not in force.** Replacement text for
-> `browserid-ng-protocol.md`, to be merged when the implementation lands.
+> **Status: merged** into `browserid-ng-protocol.md` on the `v2` branch
+> (2026-12-07). Kept as the record of what changed from v1.
 > Design and decisions: `docs/plans/2026-12-06-key-agility-and-attester-design-sketch.md`.
 > Sections not listed here are unchanged.
 

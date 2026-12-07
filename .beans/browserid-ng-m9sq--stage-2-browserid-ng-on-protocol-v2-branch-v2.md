@@ -20,7 +20,7 @@ Build plan stage 2. All work on branch v2; main keeps releasing v1. The workspac
 - [x] Browser keystore and dialog (RSA via WebCrypto)
 - [x] Wallet and SDKs (js, agent, gate, mcp-auth, python-mcp-auth, adapters)
 - [ ] Dockerfiles, fuzz seeds, e2e
-- [ ] Merge the spec patch into the protocol spec
+- [x] Merge the spec patch into the protocol spec (registry, fallback-IdP and agent-provisioning specs still owed)
 
 ## Progress 2026-12-06
 
@@ -36,3 +36,14 @@ Whole workspace compiles and all 743 Rust tests pass on v2 (with the offline-DNS
 - Not done here: tenant key rotation (hosted holders derive from the tenant key secret), `/domains` copy, scripts/e2e/*.mjs smoke scripts, wallet/e2e.mjs run, real-browser run outside Playwright Chromium.
 
 - RSA: frozen WebCrypto vector `test-vectors/rsa-pss-webcrypto-v2.json`, verified by core and by the agent SDK (a 20-byte-salt signature is rejected by both). Fuzz: dns_txt target and all seeds regenerated for v2 (targets compile; not run, needs nightly).
+
+## Progress 2026-12-07 (later)
+
+- Spec patch merged into `browserid-ng-protocol.md`; Appendix B (attester
+  address and keys) is a placeholder until the attester is deployed.
+- `browserid-agent` (Rust) stores the device key as `mldsa44:<seed>`, the form
+  the JS SDK already used; the two could not read each other's credentials.
+- `browserid-rp`: `StatusCache::refresh_with_keys`, and an opt-in for private
+  status hosts (local broker and tests only).
+- Stage 4 done on local `v2` branches: mingo, browserid-pay (bean hgjc there),
+  browserid-bsky (bean pzk8 there).

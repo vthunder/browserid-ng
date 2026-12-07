@@ -16,9 +16,11 @@
 browserid-ng is a decentralized identity protocol: a party proves control of an
 **email identity** to a **relying party (RP)** by presenting a short-lived,
 cryptographically signed **presentation bundle**, with no password and no central
-login provider. The trust root is **DNSSEC** (§3): an IdP's signing key is
-authenticated through the DNS hierarchy the domain already controls, not the Web
-PKI. This makes discovery results **offline-verifiable** (RFC 9102 proofs), which
+login provider. The trust root is the domain's own **DNS record** (§3): an
+IdP's signing keys are authenticated by DNSSEC where the chain meets the
+protocol's algorithm bar, and by an attester that re-signs the record
+otherwise, not by the Web PKI. Discovery results are **offline-verifiable**
+(RFC 9102 proofs), which
 is what lets identities be attributed in trustless contexts (the attribution
 module).
 
@@ -65,41 +67,61 @@ separate role, chosen independently; as a registry it verifies nothing.
 
 ## 2. Cryptography & key formats
 
-- All signatures are **Ed25519 (EdDSA)**. JWTs use `"alg": "EdDSA"`.
-- Public keys are the raw 32-byte Ed25519 point. Two text encodings appear:
-  - **base64url** (unpadded) — in JWT `public-key` claims and the `_browserid`
-    DNS record.
-  - **`ed25519:<hex>`** — the on-chain form (attribution module).
-- A public key is a bare 32-byte value, **not a JWK** `{kty, crv, x}` object: with
-  the algorithm fixed at Ed25519 protocol-wide, a JWK would only add redundant
-  constants and an attacker-controllable `alg`/`crv`.
+**Algorithms.** A verifier MUST reject any algorithm not in this table.
+
+| Name | Scheme | JWS `alg` | Public key | Signature |
+|---|---|---|---|---|
+| `mldsa44` | ML-DSA-44 (FIPS 204), pure, empty context | `ML-DSA-44` | 1312 bytes | 2420 bytes |
+| `rsa3072-pss-sha256` | RSASSA-PSS, SHA-256, MGF1-SHA-256, 32-byte salt, 3072-bit modulus, exponent 65537 | `PS256` | 384 bytes (modulus, big-endian) | 384 bytes |
+
+**Which key may use which.**
+
+| Key | Allowed |
+|---|---|
+| Issuer key (signs certs, status lists, key statements) | `mldsa44` |
+| Device, config and access keys | `mldsa44`, `rsa3072-pss-sha256` |
+
+**Typed key.** A public key is the string `<name>:<base64url>` of the raw
+public key (unpadded). On chain the same key is `<name>:<hex>`. A bare key
+with no algorithm name is invalid. An RSA key whose modulus is not exactly
+3072 bits is invalid.
+
+**Key hash.** `sha256:<base64url>` of the SHA-256 of the typed key string.
+
+**Key id.** The first 8 bytes of that SHA-256, lowercase hex.
+
+**Binding.** A key's algorithm is the name in its typed key. Whoever vouches
+for the key vouches for the name: DNS for an issuer key (the hash covers the
+typed key), the certificate for the key it certifies.
+
+**JWS header.** `{"alg": <JWS alg>, "typ": "JWT"}`. An object signed by an
+issuer key also carries `"kid": <key id>`. A verifier selects the key first
+(by `kid`, or from the certificate), then MUST reject the object unless `alg`
+equals the JWS `alg` of that key's algorithm. A verifier MUST NOT choose a
+key or an algorithm from `alg`.
+
+A public key is never a JWK: the typed key already fixes the algorithm, and a
+JWK would add an `alg` an attacker controls.
 
 ## 3. Discovery & the trust root
 
-**The authenticated `_browserid` DNSSEC record is the required, sole trust root
-for an IdP's identity key.**
+**An issuer is a domain that publishes a `_browserid` record.** The record is
+authenticated by real DNSSEC when the chain meets the bar, and by the
+attester otherwise.
 
-- **`_browserid.<domain>` TXT**, DNSSEC-signed, carries the IdP's key:
+- **`_browserid.<domain>` TXT:**
 
   ```
-  v=browserid1; public-key-algorithm=Ed25519; public-key=<base64url>; host=<optional>
+  v=browserid2; key=<key hash>; key=<key hash>; host=<optional>
   ```
 
-  It MUST be fetched over an authenticated channel — **DNS-over-TLS**, EDNS `DO`
-  bit set — and accepted only when the resolver's **AD** flag is set. `SERVFAIL`
-  is treated as **Bogus → hard reject** (a broken DNSSEC chain is an attack
-  signal, not a fall-through). A **transport failure** — the DoT resolver
-  unreachable, a timeout, a malformed answer — is indistinguishable from an
-  attack and is likewise a **hard reject**: it MUST NOT be read as "insecure"
-  and MUST NOT demote a domain to the fallback path. An **insecure**
-  (AD-unset) result — a validated answer with no DNSSEC chain — means the
-  domain is not a primary → the identity is issued by the wallet's configured
-  fallback IdP (§8). The fallback IdP's *own* key is likewise DNSSEC-resolved;
-  a fallback without DNSSEC is a hard error.
+  One to four `key` fields. Exactly one `v=browserid2` record at the name;
+  more than one ⇒ reject. Records with another `v` are ignored. A `key`
+  whose hash scheme is unknown is ignored; a record left with no usable key
+  ⇒ reject. DNSSEC is not required to publish the record.
 
-- **`.well-known/browserid`** carries an IdP's **endpoints** (§3.1) and an optional
-  host certificate (§4.4) — never a key. An IdP's identity key comes only from the
-  DNSSEC record above.
+- **`.well-known/browserid`** (§3.1) carries the issuer's typed keys. A key
+  is an issuer key only if its hash is in the authenticated record.
 
 ### 3.1 Support document
 
@@ -107,6 +129,9 @@ for an IdP's identity key.**
 
 | Field | Meaning |
 |---|---|
+| `keys` | Array of typed keys (§2). REQUIRED. Untrusted until matched against the authenticated record (§3.2 step 5). |
+| `key-statement` | Optional. The current key statement (§3.5). |
+| `contact` | Optional email address for attester notices. SHOULD NOT be at the issuer's own domain. |
 | `authentication` | Path to the interactive authentication page (§7). |
 | `provisioning` | Path to the provisioning page (§7). |
 | `device-cert` | Path to the **batch device-cert issuance API** (session/interactive-authed): issues the user (`authentication`) + config (`authorization`) device certs. REQUIRED for primary IdPs (§7). A **fallback IdP** (§8) MAY omit it and satisfy issuance entirely through its `device-authorization` page (the ceremony contract, fallback-IdP spec) plus `access-cert`. |
@@ -117,12 +142,77 @@ for an IdP's identity key.**
 | `authority` | Optional delegation pointer to another domain's IdP. |
 | `terms` | Optional. URL of a human-readable policy page for a domain issuing **managed identities** (§4.7). UAs SHOULD link it alongside — never instead of — the claims-derived constraint disclosure. |
 
-A domain opts out simply by publishing no records. The document carries no key —
-the mint endpoint is published as `access-cert`, not `mint`.
+A domain opts out simply by publishing no records. The mint endpoint is
+published as `access-cert`, not `mint`.
+
+### 3.2 Resolving an issuer
+
+1. Obtain the DNSSEC chain for `_browserid.<domain>` and validate it locally
+   against the IANA root. The resolver's AD flag MUST NOT be relied on.
+2. If the chain is valid and **meets the bar** (§3.3), its answer is
+   authoritative: the record, or an authenticated denial.
+3. Otherwise query the attester (§3.4) for the same name and validate the
+   answer under a pinned attester key. Its answer is authoritative: the
+   record, or an authenticated denial.
+4. An authenticated denial means the domain has no issuer (§8). Any other
+   failure in step 3 (unreachable, invalid, expired) is a **hard reject**.
+   It MUST NOT be read as a denial.
+5. Fetch the support document from `host`, or from the domain if `host` is
+   absent. Keep the `keys` whose hash is in the record. No key kept ⇒ reject.
+
+A `host=` value is resolved by the same five steps, independently.
+
+### 3.3 The bar
+
+A chain meets the bar when every DNSKEY, DS and RRSIG on the path from the
+root to the record uses DNSSEC algorithm 18 (ML-DSA-44). The bar is a
+constant of this protocol version. A valid chain below the bar is never used
+by a verifier.
+
+### 3.4 The attester
+
+The attester re-signs issuer records in DNSSEC format under its own key.
+
+- **Form.** A zone at the root name, signed with DNSSEC algorithm 18. It
+  serves `_browserid.<domain>` TXT records verbatim, with RRSIGs valid for
+  at most 7 days, and NSEC denials for names with no record.
+- **Anchor.** A verifier pins a set of attester keys. An answer is valid if
+  it validates under any pinned key and the current time is inside the RRSIG
+  validity window.
+- **Access.** Standard DNS over TCP or TLS. Address and keys: Appendix B.
+
+An attester MUST:
+
+1. Read the record from the domain's authoritative servers, over TCP, from
+   several network locations, and require agreement.
+2. If the domain is DNSSEC-signed, require a valid chain. Refuse otherwise.
+3. Accept a changed key set at once only with a **key statement** (§3.5)
+   signed by a previously attested key. Without one, deny the domain for 72
+   hours, then sign the new record. Restoring the previous record cancels
+   the change. A record that disappears and returns within 30 days is a
+   changed key set.
+4. Deny a domain at once when its record disappears.
+5. Append every signed record, denial of a previously attested domain, and
+   pending change to a public append-only log, with the evidence seen.
+
+### 3.5 Key statement
+
+`browserid-key-statement-v1`, a JWS signed by an issuer key and served as
+`key-statement` in the support document:
+
+| Claim | Meaning |
+|---|---|
+| `typ` | `browserid-key-statement-v1`. |
+| `iss` | The issuer domain. |
+| `iat` | Issuance instant. |
+| `keys` | The complete new set of key hashes, equal to the record's. |
+
 
 ## 4. Certificates
 
-Every credential is an Ed25519 JWS whose `typ` domain-separates it. A verifier
+Every credential is a JWS (§2) whose `typ` domain-separates it. Every
+`public-key` claim, and the access request's `access-key`, is a typed key.
+Certs, status lists and key statements carry `kid` (§2). A verifier
 MUST reject a token whose `typ` it does not recognize. (One exception: the
 assertion (§5) carries no claim-level `typ`; it is domain-separated by its
 key, since the fresh access key signs nothing else. Giving it a `typ` is a
@@ -163,7 +253,7 @@ out.
 | `purpose` | `authentication` \| `authorization`. |
 | `holder` | Opaque broker-assigned id (§4.5) — which of the account's things this cert acts as. Copied into the access cert at mint. |
 | `identities` | Array of emails (or single-`*` globs, e.g. `*`) this device may act for — all rooted at this IdP. MUST be non-empty. A bare `user@domain` entry also authorizes `user+tag@domain` sub-addresses (RFC 5233 subaddressing is a protocol rule, §4.6). |
-| `public-key` | The certified device key (base64url Ed25519). |
+| `public-key` | The certified device key, a typed key (§2). |
 | `status` | Optional revocation ref `{ "uri", "idx" }` (§6.3); revoking it logs the device/agent out. |
 | `managed` | OPTIONAL boolean. Marks every device cert of a **managed identity** (§4.7). An IdP MUST set it on an identity's device certs before it ever stamps `constraints` into that identity's presented certs or requires a mint `audience` (§4.2) — the durable, issuance-time signal that drives UA disclosure. |
 | `constraints` | OPTIONAL restriction object (§4.7) — meaningful only on a **config cert** (presented to RPs; binds warrants at §6.1 step 7), where it is the org's one lever over delegation to grantees at *other* IdPs. An auth cert is never presented and MUST NOT carry it: the `managed` marker is its whole signal. |
@@ -232,7 +322,8 @@ confines a warrant to identities its issuer vouches for.
 
 A **host certificate** carries `principal = { "host": "<domain>" }` and asserts
 that a key `K_host` is authoritative to issue certs for `<domain>`. A host cert
-**MUST be signed by the DNSSEC-published key `K_dns`** (not self-signed).
+**MUST be signed by an issuer key `K_dns`**, any key in the authenticated
+record (§3.2), and is never self-signed.
 
 This yields an optional chain on either issuer-signed object (the access cert or
 the config cert):
@@ -722,7 +813,7 @@ A warrant is consumed by one of **two operations**, per its binding (§5):
   authenticated subject is matched against the record; authority sits at the
   resource.
 
-Presentation verification joins **two independent DNSSEC-rooted paths** — one
+Presentation verification joins **two independent issuer-rooted paths** — one
 through the access cert (the grantee's actor credential) and one through the
 config cert (the grantor's authorization) — and attributes the result to the
 grantor. (The `browserid.me` broker offers a hosted HTTP verifier for RP
@@ -753,21 +844,24 @@ config-cert / grantor) may differ.
    carries no exact join for step 6, and the verifier MUST also reject it
    explicitly here.
 2. **Per-identity issuer authority.** Resolve `access_cert.iss` and
-   `config_cert.iss` **via the authenticated DNSSEC record** (§3) — one resolution
+   `config_cert.iss` **by §3.2** — one resolution
    if they are equal, otherwise two. The verifier MUST require each issuer to be
    **authoritative for its own identity**: `access_cert.iss` for the grantee's
-   domain and `config_cert.iss` for the grantor's domain (the domain's DNSSEC
-   primary, or an RP-accepted fallback for a no-primary domain; §8.1). This is what
+   domain and `config_cert.iss` for the grantor's domain (the domain's own
+   issuer, or an RP-accepted fallback for a no-primary domain; §8.1). This is what
    makes cross-issuer delegation safe: an issuer can only ever vouch for an identity
-   in a domain it is authoritative for. Keys come only from DNSSEC (§3).
+   in a domain it is authoritative for. Keys come only from §3.2.
    *(The optional host-cert intermediate (§4.4) hooks in here when implemented.)*
-3. Verify the **access cert** and the **config cert** under their respective IdP
-   keys; reject if either fails the time bounds below.
-4. Verify the **assertion** under the access cert's fresh `public-key`; check
+3. Verify the **access cert** and the **config cert**, each under the issuer
+   key its `kid` names; no such key in the resolved set ⇒ reject. Reject if
+   either fails the time bounds below.
+4. Verify the **assertion** under the access cert's fresh `public-key`, with
+   that key's algorithm; check
    `aud` == the RP audience and the time bounds below.
 5. Verify the **config cert authorizes the grantor**: `purpose == authorization`
    and its `identities` match `warrant.grantor`.
-6. Verify the **warrant** under the config cert's `public-key`; check the time
+6. Verify the **warrant** under the config cert's `public-key`, with that
+   key's algorithm; check the time
    bounds below and that the join holds: `warrant.grantee == access_cert.identity`
    (exact, per §5's identity comparison — a grantee matcher never satisfies
    this join), **every** binding entry evaluates satisfied per §5's kind ×
@@ -802,25 +896,32 @@ object so that it stays "fresh" (§7.1's 300 s freshness, a status list's
 transition window (§5): until 2027-02-01 an assertion without `iat` is
 judged on `exp` alone.
 
+Verifiers SHOULD accept bundles of at least 32 KiB. (Estimate: about 10 KiB
+with RSA device keys, about 18 KiB with ML-DSA device keys.)
+
 A conforming verifier performs **every** step. In particular, accepting anything
 but exactly the four-object bundle (step 1), skipping the per-identity issuer
 authority check (step 2), waiving a constraint (step 7), or honoring any object
 without its fail-closed status check (step 8) is non-conforming.
 
-### 6.2 Offline verification with detached DNSSEC proofs
+### 6.2 Offline verification
 
-Because the trust root is DNSSEC (§3), a certificate or backed assertion can be
-verified **with no live network fetch** when accompanied by a **detached DNSSEC
-proof**: an RFC 9102 proof of the issuer's `_browserid` record, carrying the
-published key and its RRSIG validity window. The verifier validates the proof
-against the IANA root, extracts the issuer key, and proceeds as in §6.1. This
-enables verification in archives, audits, and ledger/trustless contexts where the
-IdP is not reachable at verification time — something a live `.well-known` TLS
-fetch cannot provide.
+A certificate or bundle can be verified with no network fetch when
+accompanied, for each issuer, by:
 
-The proof is self-contained; how a consumer transports, caches, or refreshes it,
-and roots identities in its own trust model, is out of scope here. The on-chain
-consumer is the **attribution module**.
+- a **proof**: an RFC 9102 chain for `_browserid.<issuer>` that is either a
+  real chain meeting the bar, or an attester chain; and
+- the **issuer's typed key** named by the cert's `kid`.
+
+The verifier validates the proof against the IANA root or a pinned attester
+key, checks the reference time against the RRSIG window, checks the key's
+hash is in the record, and proceeds as in §6.1.
+
+An offline verifier cannot tell whether a real chain meeting the bar existed
+when an attester proof was made. It accepts the attester proof. A consumer
+that needs more keeps its own state (the attribution module does, §10).
+
+How a consumer transports, caches or refreshes a proof is out of scope here.
 
 ### 6.3 Certificate status (fast revocation)
 
@@ -859,13 +960,13 @@ carries:
   claim-level-`typ` JWS (`browserid-status-list-v1`, claims `iss`/`sub` (the
   list URI)/`iat`/`ttl`/`status_list{bits,lst}`).
 - **Who may sign a list.** A list served at `uri` is valid only when it
-  verifies under the DNSSEC-published `_browserid` key (§3) of `uri`'s host
-  and its `sub` equals `uri`; a cert's `status.uri` host MUST additionally
+  verifies under an issuer key of `uri`'s host, resolved by §3.2 and named by
+  the list's `kid`, and its `sub` equals `uri`; a cert's `status.uri` host MUST additionally
   be the cert's `iss` or the `host=` the `iss` domain's `_browserid` record
   delegates to (§3; a hosted primary's list lives on its provider). A warrant's `status.uri` is signer-chosen (the
   registry that allocated the index), so the host-key rule is what stops a
   stolen config cert from pointing warrants at an attacker-run list: the
-  attacker would also need that host's DNSSEC key. Registries are otherwise
+  attacker would also need that host's issuer key. Registries are otherwise
   permissionless — a verifier does not maintain a registry allowlist.
 - **How a list is fetched.** The safe-fetch rules of §7.5 apply to every
   status-list fetch: no redirects, connections only to public unicast
@@ -918,7 +1019,7 @@ matched against. Three steps, each fail-closed:
       reject); a non-empty `binding` set, every entry of an implemented
       kind (and, for `connection`, an implemented `protocol`); `status`
       present;
-   b. resolve `config_cert.iss` **via the authenticated DNSSEC record** (§3);
+   b. resolve `config_cert.iss` **by §3.2**;
       require it authoritative for the grantor's domain (§8.1 fallbacks apply
       as in §6.1 step 2); verify the config cert (unexpired, `purpose ==
       authorization`, `identities` cover `warrant.grantor`);
@@ -1491,22 +1592,23 @@ are never recycled.
 
 ## 8. Fallback IdPs
 
-An email whose domain has no primary IdP (§7) is vouched for by a **fallback
-IdP** — a party that verifies control of the email (by an SMTP challenge, or
+An email whose domain has no primary IdP is vouched for by a **fallback
+IdP**. A domain has no primary when §3.2 yields an authenticated denial. A
+fallback is — a party that verifies control of the email (by an SMTP challenge, or
 another supported proof of control where applicable) and then issues **device
 certs** (both purposes) and runs the **mint API** for it,
-all under its own `iss`, published under its own `_browserid` DNSSEC key, so
-every object verifies through the same DNSSEC-rooted path (§3) as any primary.
+all under its own `iss`, with its own keys resolved by §3.2, so every object
+verifies through the same path as any primary.
 `browserid.me` is the reference fallback; it also operates the reference
 **registry** (warrant registry / revocation UI / status endpoints — §6.3,
 registry-api-v1). Those are two independent roles it happens to co-host: either
 can be replaced without the other, and neither is a mandatory party — any
-DNSSEC-publishing domain can run a fallback, and an RP chooses which fallbacks
+issuer can run a fallback, and an RP chooses which fallbacks
 it accepts (§8.1).
 
 **Conformance boundary.** A fallback serves **only no-primary domains**. A
 fallback-issued device/access/config cert for a domain that **has** a primary
-**fails verification** — the primary is DNSSEC-authoritative for its own
+**fails verification** — the primary is authoritative for its own
 identities. So the per-identity issuer authority check (§6.1 step 2) and the
 accepted-set enforcement (§6.1) together prevent a fallback from vouching over a
 primary's head — applied independently to the grantee (access cert) and the
@@ -1522,7 +1624,7 @@ not one browserid.me imposes:
   A cert on the no-primary path is acceptable to that RP only if its `iss` is
   in the set. This is what lets an RP adopt browserid-ng **without being forced
   to trust `browserid.me`** as an identity authority.
-- **Primaries are always accepted.** A domain's primary is DNSSEC-authoritative
+- **Primaries are always accepted.** A domain's primary is authoritative
   for its own users (§3, §7); the accepted-fallbacks set governs only the
   no-primary path. (v1 has no knob to restrict primaries.)
 - **Declaration is a call argument, not discovery.** The RP passes
@@ -1586,7 +1688,7 @@ the RP's own token (RFC 7521 assertion-grant shape). Grant type:
 
 ## 10. On-chain attribution (external module)
 
-Attributing an email identity to an `ed25519:` key on a ledger is built on the
+Attributing an email identity to a typed key (`<name>:<hex>`) on a ledger is built on the
 offline-verification primitive (§6.2) and specified **separately** as the
 attribution module: its concepts are ledger-specific, and it depends on this
 protocol, not the reverse. This is the one capability that lives outside this spec,
@@ -1595,13 +1697,16 @@ because its trust anchors and dependency direction are genuinely distinct.
 ## Appendix A — Lineage
 
 browserid-ng descends from Mozilla's BrowserID/Persona and keeps its familiar
-building blocks — **JWT + Ed25519** signatures and the **tilde-joined**
+building blocks — **JWT** signatures and the **tilde-joined**
 presentation (§2, §5). It departs in the parts that matter for a decentralized,
-agent-capable, offline-verifiable system: **DNSSEC** replaces Web-PKI as the trust
-root (§3); the RP-facing credential is a **four-object presentation bundle** minted
+agent-capable, offline-verifiable system: an authenticated **DNS record**
+replaces Web-PKI as the trust root (§3); the RP-facing credential is a **four-object presentation bundle** minted
 on a **fresh key online**, rather than a long-lived identity certificate (§4–§5);
 authorization is carried by **holder-scoped warrants** with grantor/grantee
 delegation (§5); and there is no reliance on a browser-native identity API — the
 web login exchange is a first-party mediator (§7.3). This appendix is background;
 every normative rule lives in the sections above.
 
+## Appendix B — Reference attester
+
+To be filled before cutover: DNS address, pinned keys, log address.
