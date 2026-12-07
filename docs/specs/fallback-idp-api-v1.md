@@ -68,7 +68,8 @@ its one issuance core also serves the web dialog (the legacy
 
 The wallet opens `device-authorization` with fragment parameters
 `email`, `device_pubkey`, `config_pubkey`, `return_origin`,
-`return_url`. Fragments are never sent to the server. The wallet
+`return_url`. The two keys are typed keys (core §2). Fragments are
+never sent to the server. The wallet
 intercepts the navigation to `return_url`:
 
     return_url#device_cert=…&config_cert=…      success

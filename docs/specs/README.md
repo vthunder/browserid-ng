@@ -8,7 +8,7 @@
 acting for one — proves control of an **email identity** to a relying party by
 presenting a short-lived, cryptographically signed credential, with no password
 and no central login provider. It descends from Mozilla's BrowserID/Persona and
-keeps its JWT/Ed25519 building blocks, but re-shapes the credential into the
+keeps its JWT building blocks, but re-shapes the credential into the
 **device-cert model** — durable IdP-signed **device certs** (never seen by the
 RP) that mint fresh-key **access certs**, plus **config certs** that sign
 **warrants** — and replaces the trust root with **DNSSEC**, which is what makes

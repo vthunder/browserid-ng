@@ -102,7 +102,7 @@ The flows, at a glance (the wallet's side; RP login itself is core
   their validity.
 - Identifiers: `id` is an integer, registry-scoped; `account` is an
   opaque string of ≥ 128 bits, per registry, not a secret — knowing it
-  proves nothing; `pubkey` is the base64url raw Ed25519 public key;
+  proves nothing; `pubkey` is a typed key (core §2);
   `fingerprint` = `kid` (§4.4); `code` and tokens are opaque strings
   of ≥ 128 bits of entropy; `version` is an integer.
 - Fetching a status list from a URI found in a cert or warrant follows
@@ -230,7 +230,7 @@ identity within the hold (§4.1).
 ```
 
 Both carry the §4.4 header proof signed by the login key; `login_key`
-(`pubkey` the base64url raw Ed25519 key, `label` per §3, `proof` a
+(`pubkey` a typed key, `label` per §3, `proof` a
 possession proof by it) names the key `login_page` enrols, and
 `stored_key`'s `proof` is the possession proof of the key already
 enrolled, named by its `kid`. Success answers the §4.5 session body.
@@ -277,10 +277,11 @@ A proof is a compact JWS with three parts: a protected header, a JSON
 payload of claims, and a signature over both by the key it is for —
 the session's login key on the `Proof` header, the cert or key being
 proven in a possession proof.
-Header: `{"alg": "EdDSA", "typ": "browserid-registry-proof-v1",
-"kid": …}` — `alg`/`typ` MUST be exact; `kid` names the signing key
-so the registry can find it, and is base64url(SHA-256(the key's raw
-public bytes)). Payload claims:
+Header: `{"alg": …, "typ": "browserid-registry-proof-v1",
+"kid": …}` — `typ` MUST be exact; `kid` names the signing key so the
+registry can find it, and is base64url(SHA-256(the typed key string));
+`alg` MUST be the JWS `alg` of that key's algorithm (core §2), and the
+registry checks it against the key, never selects by it. Payload claims:
 
 | Claim | Meaning |
 |---|---|
