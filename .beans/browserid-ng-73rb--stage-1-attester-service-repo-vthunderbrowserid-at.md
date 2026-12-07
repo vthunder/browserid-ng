@@ -5,7 +5,7 @@ status: in-progress
 type: feature
 priority: normal
 created_at: 2026-12-06T22:09:33Z
-updated_at: 2026-12-07T07:56:43Z
+updated_at: 2026-12-07T08:53:48Z
 parent: browserid-ng-wx0s
 ---
 
@@ -35,3 +35,5 @@ Left, all needing Dan: dokku app + key generation + ports 53/853 + TLS cert for 
 - Declared in sandmill-infra (apps/identity/attester.conf, apps/hobby/attester-probe.conf).
 - Address and key built into browserid-dnssec and written to spec Appendix B.
 - Not set up: notice email (no SMTP settings), a CI deploy key (deploys are by hand).
+
+Port 853 (DNS over TLS) closed 2026-12-07 on Dan's call: unused, answers are signed. Spec §3.4 says TCP only. Deploy steps: sandmill-infra apps/identity/attester.conf.

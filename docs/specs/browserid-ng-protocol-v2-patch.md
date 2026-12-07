@@ -94,7 +94,7 @@ The attester re-signs issuer records in DNSSEC format under its own key.
 - **Anchor.** A verifier pins a set of attester keys. An answer is valid if
   it validates under any pinned key and the current time is inside the RRSIG
   validity window.
-- **Access.** Standard DNS over TCP or TLS. Address and keys: Appendix B.
+- **Access.** Standard DNS over TCP. Address and keys: Appendix B.
 
 An attester MUST:
 

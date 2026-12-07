@@ -179,7 +179,7 @@ The attester re-signs issuer records in DNSSEC format under its own key.
 - **Anchor.** A verifier pins a set of attester keys. An answer is valid if
   it validates under any pinned key and the current time is inside the RRSIG
   validity window.
-- **Access.** Standard DNS over TCP or TLS. Address and keys: Appendix B.
+- **Access.** Standard DNS over TCP. Address and keys: Appendix B.
 
 An attester MUST:
 
@@ -1712,7 +1712,6 @@ every normative rule lives in the sections above.
 | | |
 |---|---|
 | DNS over TCP | `attester.browserid.me`, port 5300 |
-| DNS over TLS | `attester.browserid.me`, port 853 |
 | Key and log | `https://attester.browserid.me/key`, `/log`, `/log/head` |
 | DNSKEY | flags 257, algorithm 18, key tag 63056 |
 | DS (SHA-256) | `3ca33a0a6e93a810f59d54cdc5636f60ba16147734d06fb140cfb70c9a3489e7` |
