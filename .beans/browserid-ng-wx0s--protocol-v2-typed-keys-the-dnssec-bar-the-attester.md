@@ -29,5 +29,5 @@ Draft until Dan has reviewed the specs and the plan. Child beans per stage are n
 ## 2026-12-07 rehearsal results
 
 - Rotation on id.dsp.fyi: two keys published, statement accepted by the attester (after a fix: it had stored no typed key for the first record and denied the domain for an hour), broker switched to the second key, first key retired from the support document. Browser sign-in and the independent verifier pass at each step. Left: Dan removes the first key= from the TXT record.
-- sbo local chain mode built. On it: pay and mingo genesis order fixed; the daemon's evidence refresh fixed (sbo-eefz); an agent issued by id.dsp.fyi posted end to end (scripts/v2-rehearsal/chain-post.mjs).
-- Open for Dan: sbo-bu4o (checkpoint authority on a domain-certified repo), sbo-eefz review (relaxes an audit rule).
+- sbo local chain mode built. On it: pay and mingo genesis order fixed; the daemon's evidence refresh fixed (sbo-5exx); an agent issued by id.dsp.fyi posted end to end (scripts/v2-rehearsal/chain-post.mjs).
+- Open for Dan: sbo-bu4o (checkpoint authority on a domain-certified repo), sbo-5exx review (relaxes an audit rule).

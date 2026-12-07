@@ -121,7 +121,7 @@ cutover:
 - browserid-pay and mingo built a genesis the daemon refuses (root policy
   last; sys writes with no owner). Fixed in both.
 - The daemon refused its own evidence refresh, so no email-rooted write could
-  land on a fresh repository. Fixed in sbo (`sbo-eefz` there).
+  land on a fresh repository. Fixed in sbo (`sbo-5exx` there).
 - Open: the checkpoint authority cannot write on a domain-certified
   repository (`sbo-bu4o`). Needs a decision before mingo's genesis.
 
