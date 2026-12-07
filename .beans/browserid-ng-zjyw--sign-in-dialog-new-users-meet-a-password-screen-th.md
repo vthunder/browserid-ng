@@ -5,7 +5,7 @@ status: in-progress
 type: bug
 priority: high
 created_at: 2026-12-07T15:01:55Z
-updated_at: 2026-12-07T23:00:35Z
+updated_at: 2026-12-07T23:12:08Z
 ---
 
 Dan, 2026-12-07 (found on the v2 rehearsal broker, not caused by v2): signing in with an address the broker has never seen shows 'Enter your password'. He expected to be asked to make an account, prove the email, or go to his IdP, and tried saved passwords instead. 'Email me a code' is a small link under the field. Unacceptable; fix right after v2 ships (Dan's call: after, not before).
@@ -115,3 +115,5 @@ Note for Dan: the transfer lets a mailbox holder take a plain-mailbox address of
 - Tests: mailbox_proof_test.rs (12); e2e 'a mailed code plus approval from a signed-in browser adds the new browser' (two browser contexts, approval on /account). Full e2e 134 passed / 15 skipped; broker suite green.
 - The first-password fix was released on its own to main (c80e58d), with its own regression test in set_password_test.rs; Dan approved.
 - Open (Dan deciding): keep the transfer on this path, or return to 'reset only' for password accounts (epic shyj).
+
+Decision 2026-12-08 (Dan): keep the transfer on the mailbox path as built; no waiting period.
