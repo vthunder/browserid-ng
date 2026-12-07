@@ -3,8 +3,9 @@
 title: 'Stage 1: attester service (repo vthunder/browserid-attester)'
 status: in-progress
 type: feature
+priority: normal
 created_at: 2026-12-06T22:09:33Z
-updated_at: 2026-12-06T22:09:33Z
+updated_at: 2026-12-07T00:28:02Z
 parent: browserid-ng-wx0s
 ---
 
@@ -12,11 +13,17 @@ Build plan stage 1. Code lives in ~/src/browserid-attester; prover fork in ~/src
 
 - [x] Create the public repos (attester, prover fork with algorithm 18)
 - [x] Zone signer: positive TXT answers, RRSIG at most 7 days
-- [ ] NSEC denials, and denial validation in the prover fork
-- [ ] Checker: TCP reads from a configured list of network locations (the two existing hosts to start), agreement, DNSSEC chain required when the domain is signed
-- [ ] Change handling: key statements, 72-hour denial, 30-day memory, immediate denial on disappearance, hold list
-- [ ] Public append-only log
-- [ ] Email notices to the remembered contact
-- [ ] DNS service over TCP and TLS
+- [x] NSEC denials, and denial validation in the prover fork
+- [x] Checker: TCP reads from a configured list of network locations (the two existing hosts to start), agreement, DNSSEC chain required when the domain is signed
+- [x] Change handling: key statements, 72-hour denial, 30-day memory, immediate denial on disappearance, hold list
+- [x] Public append-only log
+- [x] Email notices to the remembered contact
+- [x] DNS service over TCP and TLS
 - [ ] CI, release workflow, dokku app, sandmill-infra entry
-- [ ] LICENSE file (MPL-2.0 text) in the attester repo
+- [x] LICENSE file (MPL-2.0 text) in the attester repo
+
+## State 2026-12-07
+
+Code complete and pushed (vthunder/browserid-attester main, 58 tests, CI workflow, Dockerfile). Smoke-tested locally against real DNS: iterative lookups and signed denials work. Not yet seen live: a positive answer for a real v=browserid2 domain (none exists), DoT, SMTP, a probe on a second host.
+
+Left, all needing Dan: dokku app + key generation + ports 53/853 + TLS cert for DoT, probe on the second host, sandmill-infra entry, release workflow. Implementation readings of the spec are listed in the repo README under "Choices the spec leaves open".
