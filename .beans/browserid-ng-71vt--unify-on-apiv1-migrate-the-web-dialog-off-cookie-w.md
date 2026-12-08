@@ -5,7 +5,7 @@ status: in-progress
 type: feature
 priority: normal
 created_at: 2026-08-28T21:00:26Z
-updated_at: 2026-09-08T08:31:24Z
+updated_at: 2026-12-08T21:51:06Z
 parent: browserid-ng-9yyk
 blocked_by:
     - browserid-ng-d0xb
@@ -103,3 +103,18 @@ that also serve `/wsapi`).
 | `GET /wsapi/session_context` | — | CSRF has no equivalent here. |
 
 2026-09-08: dialog moved from the DPoP token client to sessions (registry-session.js; registry-token.js deleted): Registry.ensure() = session or attach (+ guard, answered in the dialog for this broker: fresh password session passes by itself, otherwise the guard screen's Approve), allocate uses grantee, keystore hygiene reads /api/v1/certs. devices/register self-heal replaced by attach. 121 e2e green. Cookie /wsapi duplicates deleted in 0c49 step 13; the role split (dialog stops calling /device/issue) is NOT done.
+
+## Re-scoped 2026-12-08 (Dan: complete this)
+
+Direction (Dan): issuing depends on whether the device is enrolled (a live login key that meets the account's rule), not on whether a password was typed. The password is one way to prove who you are, not the only one. Found via eepj: every web page still asks for certs with the cookie, and that path reads only the session level, so a password-less account meets 'password required' at agent approvals, a second mailbox address, and cert renewal.
+
+Audit Q6 does not conflict: it decided agent approvals go through the same issuing check as everything else, not that the check must be a password.
+
+Remaining work, in order:
+- [ ] 1. One issuing rule (server): an enrolled device issues mailbox and agent certs on the account's mint rule; a sign-in that is adding the device issues when what it proved meets the add-a-device rule. The session level stops being read. Agent approval uses the same rule. (awaiting Dan's go on the plan)
+- [ ] 2. Dialog asks for certs as a wallet (login key / the sign-in page contract), no direct cookie /device/issue
+- [ ] 3. Approval card and account page the same; chooser reads the registry roster (bjiv)
+- [ ] 4. Remove 'Choose a password' from the dialog, the level from the cookie session, fallback-idp §3.2 wording ('password session for a plain mailbox')
+- [ ] 5. Close out 1sb3 (answered by login keys + admission), ig9p (re-decide), 0vdu status
+
+Map of the current logic: https://claude.ai/artifact/FjajPM21cASfPshQ7Nkja4
