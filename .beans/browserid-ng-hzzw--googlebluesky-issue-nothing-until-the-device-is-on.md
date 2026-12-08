@@ -1,10 +1,11 @@
 ---
 # browserid-ng-hzzw
 title: 'Google/Bluesky: issue nothing until the device is on the account'
-status: draft
+status: todo
 type: task
+priority: deferred
 created_at: 2026-12-08T09:22:19Z
-updated_at: 2026-12-08T09:22:19Z
+updated_at: 2026-12-08T09:42:01Z
 ---
 
 Dan's decision 2026-12-07 (bean zjyw): as a separate tightening step, the broker as issuer should issue nothing for a bridge-proven address until the device is enrolled, as it now does for a mailed code.
@@ -18,3 +19,5 @@ What it would take:
 - The reclaim table in attach_verified (same subject, password-backed, passwordless smtp, changed hands) keeps its meaning.
 
 Worth deciding first: the gain is small. A bridge proof already proves the address at its provider, certs for an address do not open the account (that is the registry login), and this is the main path for Gmail users, so a mistake is costly. Recommend discussing before building.
+
+Dan, 2026-12-08: not sure this is needed. Parked as something to think about later; do not build without a fresh decision.
