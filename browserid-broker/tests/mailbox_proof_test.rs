@@ -280,6 +280,37 @@ fn sqlite_mailbox_proof_pending_roundtrip() {
         .is_none());
 }
 
+/// A second code for an address replaces the first: the code mailed last is
+/// the one that works, in both stores. Kept side by side, the second was
+/// checked against the first and refused (seen on staging, 2026-12-08: an
+/// unused code made every later one "invalid" until it expired).
+#[test]
+fn a_newer_code_replaces_the_earlier_one() {
+    fn check(store: &dyn UserStore) {
+        let pending = |secret: &str, email: &str, vtype, age_secs| browserid_broker::store::PendingVerification {
+            secret: secret.to_string(),
+            email: email.to_string(),
+            user_id: None,
+            password_hash: None,
+            verification_type: vtype,
+            created_at: chrono::Utc::now() - chrono::Duration::seconds(age_secs),
+        };
+        store.create_pending(pending("111111", "two@example.com", VerificationType::MailboxProof, 300)).unwrap();
+        store.create_pending(pending("999999", "two@example.com", VerificationType::SigninCode, 200)).unwrap();
+        store.create_pending(pending("222222", "Two@Example.com", VerificationType::MailboxProof, 0)).unwrap();
+
+        let got = store.get_pending_by_email("two@example.com", VerificationType::MailboxProof).unwrap().unwrap();
+        assert_eq!(got.secret, "222222");
+        assert!(store.get_pending("111111").unwrap().is_none(), "the earlier code is gone");
+        // Another kind of code for the same address is not touched.
+        let other = store.get_pending_by_email("two@example.com", VerificationType::SigninCode).unwrap().unwrap();
+        assert_eq!(other.secret, "999999");
+    }
+    check(&browserid_broker::store::InMemoryUserStore::new());
+    let dir = tempfile::TempDir::new().unwrap();
+    check(&SqliteStore::open(dir.path().join("test.db").to_str().unwrap()).unwrap());
+}
+
 /// The add-a-device step passed another way (here the password, through the
 /// same endpoint the add-this-browser screen uses; approval yields the same
 /// kind of token): the address is issued once, and a fresh token of the

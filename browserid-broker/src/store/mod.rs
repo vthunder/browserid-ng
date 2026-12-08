@@ -90,7 +90,10 @@ pub trait UserStore: Send + Sync {
         subject: Option<&str>,
     ) -> StoreResult<()>;
 
-    /// Store a pending verification
+    /// Store a pending verification. It replaces any earlier one of the
+    /// same kind for the same address: the code mailed last is the one that
+    /// works. Kept side by side, a later code was checked against an earlier
+    /// unused one and refused as invalid (seen on staging, 2026-12-08).
     fn create_pending(&self, pending: PendingVerification) -> StoreResult<()>;
 
     /// Get a pending verification by secret

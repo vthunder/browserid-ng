@@ -1734,6 +1734,13 @@ impl UserStore for SqliteStore {
     fn create_pending(&self, pending: PendingVerification) -> StoreResult<()> {
         let conn = self.conn.lock().unwrap();
 
+        // The newest code is the only one: see the trait.
+        conn.execute(
+            "DELETE FROM pending_verifications WHERE LOWER(email) = ?1 AND verification_type = ?2",
+            params![pending.email.to_lowercase(), pending.verification_type.as_str()],
+        )
+        .map_err(|e| BrokerError::Internal(e.to_string()))?;
+
         conn.execute(
             "INSERT INTO pending_verifications (secret, email, user_id, password_hash, verification_type, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -1853,7 +1860,8 @@ impl UserStore for SqliteStore {
         conn.query_row(
             "SELECT secret, email, user_id, password_hash, verification_type, created_at
              FROM pending_verifications
-             WHERE LOWER(email) = ?1 AND verification_type = ?2",
+             WHERE LOWER(email) = ?1 AND verification_type = ?2
+             ORDER BY created_at DESC, rowid DESC LIMIT 1",
             params![normalized, verification_type.as_str()],
             |row| {
                 let secret: String = row.get(0)?;

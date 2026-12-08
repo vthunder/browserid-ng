@@ -293,10 +293,11 @@ impl UserStore for InMemoryUserStore {
     }
 
     fn create_pending(&self, pending: PendingVerification) -> StoreResult<()> {
-        self.pending
-            .write()
-            .unwrap()
-            .insert(pending.secret.clone(), pending);
+        let mut all = self.pending.write().unwrap();
+        // The newest code is the only one: see the trait.
+        let email = pending.email.to_lowercase();
+        all.retain(|_, p| !(p.email.to_lowercase() == email && p.verification_type == pending.verification_type));
+        all.insert(pending.secret.clone(), pending);
         Ok(())
     }
 

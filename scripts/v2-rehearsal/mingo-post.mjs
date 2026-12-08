@@ -56,6 +56,8 @@ try {
   };
   const popup = await dialog(() => page.click("#signin"));
   await popup.waitForSelector("#email-screen.active", { timeout: 20000 });
+  const readCode = () => execSync(CODE_CMD, { env: { ...process.env, EMAIL }, encoding: "utf8" }).trim();
+  const codeBefore = CODE_CMD ? readCode() : "";
   await popup.fill("#email", EMAIL);
   await popup.click('#email-form button[type="submit"]');
   // Code first for a plain mailbox; the password is one link away.
@@ -65,11 +67,38 @@ try {
     // (staging prints it to the app log as well as mailing it:
     // EMAIL_ALSO_LOG_CODES_ON; read it with `dokku logs id-staging`).
     await popup.waitForSelector("#verify-screen.active", { timeout: 20000 });
-    await popup.waitForTimeout(3000);
-    const code = execSync(CODE_CMD, { env: { ...process.env, EMAIL }, encoding: "utf8" }).trim();
-    if (!/^\d{6}$/.test(code)) throw new Error("CODE_CMD did not print a 6-digit code");
+    // The log still holds older codes; the mail goes out first, so the new
+    // one can take a few seconds. Wait for a code that is not the old one.
+    let code = "";
+    for (let i = 0; i < 30 && !(/^\d{6}$/.test(code) && code !== codeBefore); i++) {
+      await popup.waitForTimeout(2000);
+      code = readCode();
+    }
+    if (!/^\d{6}$/.test(code) || code === codeBefore) throw new Error("CODE_CMD printed no new 6-digit code within 60s");
     await popup.fill("#verification-code", code);
     await popup.click('#verify-form button[type="submit"]');
+    // An account that already has a password must add this browser. With
+    // PASSWORD, by that password; without, by resetting it under the mailbox
+    // proof the code just gave (a one-address account: applied at once).
+    const next = await Promise.race([
+      popup.waitForSelector("#enrol-screen.active", { timeout: 30000 }).then(() => "enrol"),
+      popup.waitForEvent("close", { timeout: 30000 }).then(() => "done"),
+    ]).catch(() => "unknown");
+    if (next === "enrol") {
+      log("dialog: this account has a password; adding this browser");
+      await popup.click("#enrol-other");
+      if (PASSWORD) {
+        await popup.fill("#enrol-password", PASSWORD);
+        await popup.click('#enrol-password-form button[type="submit"]');
+      } else {
+        const fresh = `staging-${Date.now()}-pw`;
+        await popup.click("#enrol-forgot");
+        await popup.waitForSelector("#create-screen.active", { timeout: 20000 });
+        await popup.fill("#create-password", fresh);
+        await popup.fill("#confirm-password", fresh);
+        await popup.click("#create-submit");
+      }
+    }
   } else {
     if (await popup.locator("#verify-password-link").isVisible()) await popup.click("#verify-password-link");
     await popup.waitForSelector("#password-screen.active", { timeout: 20000 });
