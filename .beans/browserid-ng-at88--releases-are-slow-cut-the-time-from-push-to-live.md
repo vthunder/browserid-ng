@@ -5,7 +5,7 @@ status: in-progress
 type: task
 priority: high
 created_at: 2026-12-07T20:11:59Z
-updated_at: 2026-12-08T00:17:10Z
+updated_at: 2026-12-08T00:40:45Z
 blocked_by:
     - browserid-ng-zjyw
 ---
@@ -20,7 +20,7 @@ Measured on mingo today:
 
 ## Candidates, biggest first
 
-- [ ] Build each image once: the check job pushes the image it built and probed to GHCR by commit sha; the deploy job only runs git:from-image. Removes the second build in every repo.
+- [x] Build each image once: the check job pushes the image it built and probed to GHCR by commit sha; the deploy job only runs git:from-image. Removes the second build in every repo.
 - [ ] Find why a new sbo rev compiles the daemon cold when its dependencies did not change (cargo-chef cook layer missing the gha cache? check and deploy jobs using different cache scopes?). Read the build logs of run 47865392213.
 - [ ] Publish the daemon image from the sbo repo on its own release, so mingo deploys a prebuilt image by rev and never compiles sbo.
 - [ ] browserid-ng: see which checks dominate the 10 minutes (e2e, image builds) and whether they can run in parallel or be skipped by changed paths without weakening the gate (Dan to approve any check that would be skipped).
@@ -60,3 +60,24 @@ First runs with the changes (caches cold, since profiles and Dockerfiles changed
 - mingo 043bd29: builds once (deploy build under 25 s), but 17 min total: dokku took 475 s per app.
 - browserid-pay ca21774: same picture, dokku 530 s per app.
 - Cause: mingo and pay released at the same time, so six dokku deploys ran at once on the hobby host (1 vCPU, 1 GB; load average 30). One deploy alone is about 90 s there; N at once take about N x 90 s each.
+
+## Results (2026-12-08)
+
+| Repo | Before | After |
+|---|---|---|
+| browserid-ng, broker change | 17 to 19 min | about 6 min (checks 4.2 min warm, deploy 1.7 min) |
+| mingo, new sbo pin: daemon image build | 706 s + 462 s | 88 s, once (measured on a throwaway branch, rc run 47952347408) |
+| mingo / pay: image builds | each twice, 3 to 12 min | once; the deploy's build is a cache hit (under 25 s) |
+| mingo / pay: dokku step | 90 s per app alone | unchanged; N apps at once take about N x 90 s each |
+
+Later browserid-ng commits: 75c74ee (rust tests in two jobs; rust-cache prefix-key v1-rust, because the key does not cover profiles and the old cache made every run recompile all deps), four e2e shards.
+
+## What is left, and why I stopped
+
+- The hobby host is now the floor for mingo and pay: 1 vCPU, 1 GB, 18 apps. A pay release deploys four apps, about 6 min of dokku work whatever the order. A second vCPU would roughly halve it. Dan's decision (cost); not done.
+- dokku per-deploy overhead (10 s uptime check, nginx rebuilt twice, cron file): an app.json HTTP healthcheck would save about 7 s per app. Not done, small.
+- browserid-ng floor is the broker's 50 test binaries (2.5 min compile) and one slow e2e shard (136 s). Further splitting has little left to give.
+- Publishing the daemon image from the sbo repo is no longer needed for speed (88 s).
+- Skipping checks by changed path (for example static-only changes) would cut more but weakens the gate: needs Dan's approval, not done.
+- browserid-bsky and sbo needed nothing.
+- Staging and promote-the-same-image stay with browserid-ng-poco.
