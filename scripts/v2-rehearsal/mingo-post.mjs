@@ -1,18 +1,21 @@
 // Protocol v2 rehearsal: a real browser signs in to a deployed mingo web app
 // through a v2 broker, and posts.
 //
-//   APP=https://mingo-v2.dsp.fyi BROKER=https://id.dsp.fyi \
-//   DAEMON=https://da-v2.dsp.fyi AUDIENCE=sbo+raw://local:mingo-v2:9532/ \
-//   EMAIL=... PASSWORD=... [SHOTS=<dir>] [STOP=<step>] node scripts/v2-rehearsal/mingo-post.mjs
+//   APP=https://mingo-staging.dsp.fyi BROKER=https://id-staging.dsp.fyi \
+//   DAEMON=https://da-staging.dsp.fyi AUDIENCE=sbo+raw://local:mingo-staging:9532/ \
+//   EMAIL=... PASSWORD=... | CODE_CMD='<prints the mailed code>' \
+//   [SHOTS=<dir>] [STOP=<step>] node scripts/v2-rehearsal/mingo-post.mjs
 //
 // The web app has production addresses built in, so the script rewrites the
 // broker script address in the page and sets window.MINGO_CONFIG.
 import { createRequire } from "node:module";
+import { execSync } from "node:child_process";
 const require = createRequire(new URL("../../e2e-tests/package.json", import.meta.url));
 const { chromium } = require("@playwright/test");
 
-const { APP, BROKER, DAEMON, AUDIENCE, EMAIL, PASSWORD, SHOTS, STOP, MODE = "email", HANDLE } = process.env;
-for (const [k, v] of Object.entries({ APP, BROKER, DAEMON, AUDIENCE, EMAIL, PASSWORD })) if (!v) throw new Error(`${k} is required`);
+const { APP, BROKER, DAEMON, AUDIENCE, EMAIL, PASSWORD, CODE_CMD, SHOTS, STOP, MODE = "email", HANDLE } = process.env;
+for (const [k, v] of Object.entries({ APP, BROKER, DAEMON, AUDIENCE, EMAIL })) if (!v) throw new Error(`${k} is required`);
+if (!PASSWORD && !CODE_CMD) throw new Error("PASSWORD or CODE_CMD is required");
 const domain = new URL(APP).host;
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
@@ -35,6 +38,7 @@ try {
   const page = await context.newPage();
   page.on("console", (m) => { if (["error", "warning"].includes(m.type())) log("console:", m.text().slice(0, 200)); });
   page.on("pageerror", (e) => log("pageerror:", String(e).slice(0, 200)));
+  context.on("response", async (r) => { if (r.status() >= 400) log("HTTP", r.status(), r.request().method(), r.url().slice(0, 110), (await r.text().catch(() => "")).slice(0, 160)); });
   await page.goto(APP);
   await page.waitForSelector("#signin", { timeout: 30000 });
   await page.waitForFunction(() => typeof navigator.id === "object");
@@ -56,10 +60,21 @@ try {
   await popup.click('#email-form button[type="submit"]');
   // Code first for a plain mailbox; the password is one link away.
   await popup.waitForSelector("#verify-screen.active, #password-screen.active", { timeout: 20000 });
-  if (await popup.locator("#verify-password-link").isVisible()) await popup.click("#verify-password-link");
-  await popup.waitForSelector("#password-screen.active", { timeout: 20000 });
-  await popup.fill("#password", PASSWORD);
-  await popup.click('#password-form button[type="submit"]');
+  if (CODE_CMD) {
+    // A new user: the mailed code is all it takes. CODE_CMD prints the code
+    // (for a broker with EMAIL_SENDER=console, read it from the app log).
+    await popup.waitForSelector("#verify-screen.active", { timeout: 20000 });
+    await popup.waitForTimeout(3000);
+    const code = execSync(CODE_CMD, { env: { ...process.env, EMAIL }, encoding: "utf8" }).trim();
+    if (!/^\d{6}$/.test(code)) throw new Error("CODE_CMD did not print a 6-digit code");
+    await popup.fill("#verification-code", code);
+    await popup.click('#verify-form button[type="submit"]');
+  } else {
+    if (await popup.locator("#verify-password-link").isVisible()) await popup.click("#verify-password-link");
+    await popup.waitForSelector("#password-screen.active", { timeout: 20000 });
+    await popup.fill("#password", PASSWORD);
+    await popup.click('#password-form button[type="submit"]');
+  }
   await Promise.race([popup.waitForEvent("close", { timeout: 60000 }), page.waitForSelector(".modal-overlay, #user-btn", { timeout: 60000 })]).catch(() => {});
   if (!popup.isClosed()) { await shot(popup, "dialog-after-password"); log("dialog still open:", await popup.locator(".active").first().getAttribute("id").catch(() => "?")); }
   await page.waitForSelector(".modal-overlay, #user-btn", { timeout: 60000 });
@@ -81,7 +96,12 @@ try {
   await shot(page, "signed-in");
 
   await page.goto(`${APP}/#/c/cooks`);
-  await page.waitForSelector("#join, #newpost", { timeout: 30000 });
+  await page.waitForSelector("#join, #newpost", { timeout: 30000 }).catch(async () => {
+    await shot(page, "community-not-shown");
+    log("community page not shown; reloading. page text:", (await page.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 200));
+    await page.reload();
+    await page.waitForSelector("#join, #newpost", { timeout: 60000 });
+  });
   await shot(page, "community");
   const buttons = async (p) => (await p.locator("button:visible, a.primary:visible, input[type=submit]:visible").allInnerTexts()).join(" | ");
   if (await page.locator("#join").count()) {
@@ -97,6 +117,13 @@ try {
       let approve = null;
       for (let i = 0; i < 60 && !approve; i++) {
         for (const f of consent.frames()) {
+          // An account made with a mailed code alone is asked for a password first.
+          if (await f.locator("#set-password-screen.active").count().catch(() => 0)) {
+            log("consent: asked to choose a password first");
+            await f.fill("#set-password-input", PASSWORD || `staging-${Date.now()}-pw`);
+            await f.click('#set-password-form button[type="submit"]');
+            await consent.waitForTimeout(1500);
+          }
           if (await f.locator("#pv-approve, button.approve").count().catch(() => 0)) approve = f.locator("#pv-approve, button.approve").first();
         }
         if (!approve) await consent.waitForTimeout(500);
