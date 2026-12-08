@@ -1,9 +1,9 @@
 //! SMTP-based email sender for production
 
 use lettre::{
-    message::header::ContentType,
+    message::{header::ContentType, Mailbox},
     transport::smtp::authentication::Credentials,
-    Message, SmtpTransport, Transport,
+    Address, Message, SmtpTransport, Transport,
 };
 
 use super::EmailSender;
@@ -69,13 +69,27 @@ impl SmtpConfig {
 /// SMTP email sender for production use
 pub struct SmtpEmailSender {
     transport: SmtpTransport,
-    from_email: String,
-    from_name: Option<String>,
+    from: Mailbox,
+}
+
+/// The sender as a mailbox. The name is whatever the operator wrote: it is
+/// passed as a display name, so the mail library quotes or encodes it, and
+/// "BrowserID (staging)" or a name with a comma is as good as any other.
+/// Writing `Name <address>` as text and parsing it back refused such names
+/// at the first send.
+fn from_mailbox(name: Option<&str>, email: &str) -> Result<Mailbox, String> {
+    let address: Address = email
+        .parse()
+        .map_err(|e| format!("SMTP_FROM_EMAIL is not an email address: {e}"))?;
+    let name = name.map(str::trim).filter(|n| !n.is_empty()).map(str::to_string);
+    Ok(Mailbox::new(name, address))
 }
 
 impl SmtpEmailSender {
     /// Create a new SMTP email sender
     pub fn new(config: SmtpConfig) -> Result<Self, String> {
+        // Before the connection test: a bad sender stops the start, not the first send.
+        let from = from_mailbox(config.from_name.as_deref(), &config.from_email)?;
         let creds = Credentials::new(config.username, config.password);
 
         let transport = SmtpTransport::relay(&config.host)
@@ -91,32 +105,16 @@ impl SmtpEmailSender {
 
         tracing::info!(host = %config.host, port = config.port, "SMTP connection established");
 
-        Ok(Self {
-            transport,
-            from_email: config.from_email,
-            from_name: config.from_name,
-        })
-    }
-
-    fn from_address(&self) -> String {
-        match &self.from_name {
-            Some(name) => format!("{} <{}>", name, self.from_email),
-            None => self.from_email.clone(),
-        }
+        Ok(Self { transport, from })
     }
 
     fn send_email(&self, to: &str, subject: &str, body: &str) -> Result<(), String> {
-        let from = self
-            .from_address()
-            .parse()
-            .map_err(|e| format!("Invalid from address: {}", e))?;
-
         let to_addr = to
             .parse()
             .map_err(|e| format!("Invalid to address: {}", e))?;
 
         let email = Message::builder()
-            .from(from)
+            .from(self.from.clone())
             .to(to_addr)
             .subject(subject)
             .header(ContentType::TEXT_PLAIN)
@@ -162,5 +160,45 @@ impl EmailSender for SmtpEmailSender {
         self.send_email(email, subject, &body)?;
         tracing::info!(identity = %crate::crypto::log_id(email), "Password reset email sent");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn header(name: Option<&str>) -> String {
+        let from = from_mailbox(name, "noreply@example.com").unwrap();
+        let mail = Message::builder()
+            .from(from)
+            .to("someone@example.com".parse().unwrap())
+            .subject("s")
+            .body(String::new())
+            .unwrap();
+        let text = String::from_utf8(mail.formatted()).unwrap();
+        text.lines().find(|l| l.starts_with("From:")).unwrap().to_string()
+    }
+
+    #[test]
+    fn a_sender_name_with_parentheses_or_a_comma_is_accepted_and_never_sent_bare() {
+        // The library quotes or encodes such a name (today: an RFC 2047
+        // encoded word). Either is fine; bare, it would not be a valid header.
+        for name in ["BrowserID (staging)", "Sandmill, Inc."] {
+            let h = header(Some(name));
+            assert!(h.ends_with("<noreply@example.com>"), "{h}");
+            assert!(!h.contains(&format!("{name} <")), "{h}");
+        }
+        assert_eq!(header(Some("BrowserID")), "From: BrowserID <noreply@example.com>");
+    }
+
+    #[test]
+    fn no_sender_name_or_a_blank_one_is_the_bare_address() {
+        assert_eq!(header(None), "From: noreply@example.com");
+        assert_eq!(header(Some("  ")), "From: noreply@example.com");
+    }
+
+    #[test]
+    fn a_sender_address_that_is_not_one_is_refused_up_front() {
+        assert!(from_mailbox(Some("x"), "not an address").is_err());
     }
 }
