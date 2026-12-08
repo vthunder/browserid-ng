@@ -117,9 +117,23 @@ proof. No credential ever crosses a native API. The outcome MUST
 satisfy:
 
 - **The mint bar is the issuer's strongest session bar.** For the
-  broker's fallback role: `authorize_mint` unchanged — a password
-  session for SMTP-proofed addresses, a live bridge grant for
-  bridge-proofed ones.
+  broker's fallback role: a password session for a plain mailbox, a
+  live bridge grant for a bridge-proofed address.
+- **A mailed code alone issues only when it also adds the device.**
+  A plain mailbox may be proven by a code mailed to it, with no
+  password chosen. That proof issues certs only when it meets the
+  add-a-device rule of the account holding the address (registry-api-v1
+  §5.2.7) and that account has no password: a new address (the
+  account is made, passwordless), or an account whose rule one proof
+  satisfies. Otherwise the issuer MUST issue nothing for the address
+  until the device is added another way on the same page: approval
+  from an enrolled device (registry-api-v1 §5.2.8), the account
+  password, a password reset started from the proof already made, or
+  moving the address to a new account (registry-api-v1 §4.1 rule 1).
+  An account with a password is never opened by the mailbox alone.
+  The reference broker: `POST /wsapi/stage_mailbox_code`,
+  `complete_mailbox_code`, `mailbox_admit`, `mailbox_reset`,
+  `mailbox_transfer`.
 - **Verification freshness is issuer policy.** Verification does not
   last forever; when the issuer considers it stale (age, password
   reset), the page re-runs the mailbox ceremony before returning
@@ -141,9 +155,10 @@ satisfy:
 - **Config-cert coverage tracks the bar.** A config cert covering
   the address's sub-addresses (`local+*@domain`) grants authority
   over the holder's derived agent identities, so the wildcard is
-  permitted ONLY when the ceremony reached the password / session
-  bar above. A weaker bar (e.g. mailbox proof alone) MUST issue an
-  exact-address config cert (the 7ww7 blast-radius rule).
+  permitted ONLY when the ceremony reached the bar above. The exact
+  address and the wildcard arrive together: an issuer does not hand
+  out an exact-address cert on a weaker proof in the meantime (it
+  issues nothing, as the mailed-code rule above says).
 - **Per-key status refs** on both certs (core §6.3). One documented
   exception: the browser-mediated FedCM path (core §6.3) mints a
   throwaway config cert and login warrant for a presentation that
@@ -163,7 +178,8 @@ configured:
   carry `login=<token>`, a one-time registry login token
   (registry-api-v1 §4.2 `login_page`), when what the ceremony proved
   meets the account's add-a-device rule (registry-api-v1 §5.2.7): a
-  password typed here, or the identity itself on an account whose
+  password typed here, an approval from an enrolled device given
+  during the ceremony, or the identity itself on an account whose
   rule that satisfies. The wallet spends it at `POST /api/v1/login`
   with its login key, and needs no second ceremony. Absent, the wallet
   runs the registry's login page as it always could.
@@ -262,8 +278,10 @@ Resolved (2026-08-28 review):
    yet forward the RP's `acceptedFallbacks`.
 7. **Config-cert coverage tracks the authentication bar** (§3.2):
    the `local+*@domain` wildcard is allowed only when the ceremony
-   reached the password/session bar; a weaker bar issues exact-only
-   (the 7ww7 rule). Consolidation of the broker's three issuance
+   reached the bar. Revised 2026-12-07: a weaker proof (a mailed code
+   that does not add the device) issues nothing, where the earlier
+   rule issued an exact-address cert. Simpler to explain, and the
+   address stays closed until the device is on its account. Consolidation of the broker's three issuance
    lanes onto one core is a broker implementation task.
 8. **Return origins are issuer-accepted, native by construction**
    (§3.1). The ceremony authenticates the user, never the wallet, so

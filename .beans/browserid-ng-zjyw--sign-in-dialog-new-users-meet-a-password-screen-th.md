@@ -5,7 +5,7 @@ status: in-progress
 type: bug
 priority: high
 created_at: 2026-12-07T15:01:55Z
-updated_at: 2026-12-07T23:37:45Z
+updated_at: 2026-12-08T09:22:19Z
 ---
 
 Dan, 2026-12-07 (found on the v2 rehearsal broker, not caused by v2): signing in with an address the broker has never seen shows 'Enter your password'. He expected to be asked to make an account, prove the email, or go to his IdP, and tried saved passwords instead. 'Email me a code' is a small link under the field. Unacceptable; fix right after v2 ships (Dan's call: after, not before).
@@ -14,10 +14,10 @@ Cause: the M7 enumeration hardening. address_info no longer says whether an acco
 
 Second cause in Dan's case: sandmill.org published only a v1 record, so the v2 broker did not treat it as an issuer and never sent him to his IdP. After cutover a primary domain with a v2 record goes to its IdP; check that path too.
 
-- [ ] Design pass on the cold screen (e.g. code-first for unknown addresses, or password and code as equal choices) without restoring the enumeration oracle
+- [x] Design pass on the cold screen (e.g. code-first for unknown addresses, or password and code as equal choices) without restoring the enumeration oracle
 - [ ] Copy that covers a new user
-- [ ] e2e for a never-seen address
-- [ ] Check the primary-IdP path for a v2 issuer domain
+- [x] e2e for a never-seen address
+- [x] Check the primary-IdP path for a v2 issuer domain
 
 ## Design discussion 2026-12-07 (Dan)
 
@@ -43,14 +43,14 @@ Native wallet (Electron, wallet/src/bootstrap.js, registry.js): one native scree
 
 So the work is one server step plus three broker surfaces:
 
-- [ ] Server: a mailed code as proof of a plain-mailbox address, giving an identity-proven session that /device/issue accepts for that exact address (mint.rs authorize_mint today wants a Full/password session; fallback-idp §3.2 says a mailbox-only bar MUST issue an exact-address config cert, no +* wildcard; amend 'a password session for SMTP-proofed addresses'). New address -> passwordless account. want_login only when the enrol rule is met.
-- [ ] dialog.js: cold plain mailbox -> code first, password secondary; then the existing enrol / new-account screens
-- [ ] /device-authorize page: same code-first step and a way in for an unknown address
-- [ ] /registry-login page: reachable after a code proof; check first screen and the transfer hatch
-- [ ] Device-local memory of 'signed in here with a password' to show password first
-- [ ] Decide (Dan): the wildcard. Under §3.2 a mailbox-only proof gets an exact-address config cert, so a passwordless mailed-code account cannot make +tag (agent) identities until it reaches the stronger bar. Options: prompt to set a password when first needed; or define what else reaches the bar.
-- [ ] Wallet: copy on the email prompt, test-mode selectors, e2e (wallet/e2e.mjs); optionally open /registry-login at the approval screen
-- [ ] Keep the pick-a-password code lane as 'forgot password' only
+- [x] Server: a mailed code as proof of a plain-mailbox address, giving an identity-proven session that /device/issue accepts for that exact address (mint.rs authorize_mint today wants a Full/password session; fallback-idp §3.2 says a mailbox-only bar MUST issue an exact-address config cert, no +* wildcard; amend 'a password session for SMTP-proofed addresses'). New address -> passwordless account. want_login only when the enrol rule is met.
+- [x] dialog.js: cold plain mailbox -> code first, password secondary; then the existing enrol / new-account screens
+- [x] /device-authorize page: same code-first step and a way in for an unknown address
+- [x] /registry-login page: reachable after a code proof; check first screen and the transfer hatch
+- [x] Device-local memory of 'signed in here with a password' to show password first
+- [x] Decide (Dan): the wildcard. Under §3.2 a mailbox-only proof gets an exact-address config cert, so a passwordless mailed-code account cannot make +tag (agent) identities until it reaches the stronger bar. Options: prompt to set a password when first needed; or define what else reaches the bar.
+- [x] Wallet: copy on the email prompt, test-mode selectors, e2e (wallet/e2e.mjs); optionally open /registry-login at the approval screen
+- [x] Keep the pick-a-password code lane as 'forgot password' only
 
 Not yet traced: what authenticate_user does for an unknown address on /device-authorize; the wallet mediator and e2e details.
 
@@ -71,8 +71,8 @@ Verified by reading:
 
 Added work:
 
-- [ ] Native wallet: do not keep or use the pair when enrolment is abandoned
-- [ ] Reset from the add-this-browser step reuses the mailbox proof just made (no second mail); multi-address accounts still need their further proofs
+- [x] Native wallet: do not keep or use the pair when enrolment is abandoned
+- [x] Reset from the add-this-browser step reuses the mailbox proof just made (no second mail); multi-address accounts still need their further proofs
 - [x] Confirmed (Dan): an account whose ONLY address is the one just proven, with no password, is enrolled by that single proof, for a primary as for a mailbox
 - [ ] Copy for the secondary choice on the code screen: something like a link 'I have a password' (Dan; needs workshopping). New users without a password must not feel lost; users with one must see what to do
 
@@ -90,8 +90,8 @@ Design note: enrolment today is built on certs (the registry counts a presentati
 Note for Dan: the transfer lets a mailbox holder take a plain-mailbox address off a password-backed account without the password. That is what he asked for today, and it reverses an older decision recorded in oidc.rs (epic shyj / 7ww7: 'a genuinely new mailbox holder's channel into a password-backed account stays the reset flow'). The old account is told, its agents under the address are suspended and held.
 
 - [x] Server: mailed code as proof of a plain mailbox; issuance only when the rule is met; transfer
-- [ ] Approval from another device on this lane (needs the account id from complete, then a way for the resulting login token to allow issuance)
-- [ ] Reset reusing the proof
+- [x] Approval from another device on this lane (needs the account id from complete, then a way for the resulting login token to allow issuance)
+- [x] Reset reusing the proof
 
 ## Built 2026-12-07: web dialog (v2 branch, not released)
 
@@ -123,3 +123,18 @@ Decision 2026-12-08 (Dan): keep the transfer on the mailbox path as built; no wa
 - Account page had no way to set a first password: 'Change password' asked for a current one and submitting without it gave a 500. Now the button reads 'Set a password' on a passwordless account and uses /wsapi/set_password; update_password on a passwordless account is a clean refusal.
 - The add-a-device rule counted a derived identity (a mingo handle with a parent on the account) as a second address ('2 of your 2 addresses'). account_auth::independent_identities: derived identities are neither counted nor accepted as proofs.
 - Filed: browserid-ng-1vmj (the mint setting), browserid-ng-zzxo (settings design).
+
+## 2026-12-08: the remaining surfaces (v2 branch)
+
+- **Reset reuses the proof.** POST /wsapi/mailbox_reset {email, pass, csrf} under the session a mailbox code just opened (same freshness as the transfer). One-address account: applied at once, every session ended. More addresses: a recovery attempt, as the code lane makes. Dialog: 'Forgot your password?' under the password on the add-this-browser step, then only the new password is asked for.
+- **/device-authorize** (what the native wallet opens): a cold plain mailbox gets the code first ('I have a password' one click away; password first where this browser used one before). Then the dialog's steps on the page itself: approval code, password, reset, 'Not your account?'. Nothing is issued until one of them passes; the registry login token rides back with the certs, so the wallet needs no second page. A reset that needs more addresses proven cannot finish on this page (no wallet to ask) and says so.
+- **/registry-login** opens on the approval code, like the dialog; password and identity proofs one click away. Reached now only for bridged and primary identities.
+- **Native wallet**: first setup that does not end with the device on the account drops the pair. No e2e for the abandoned case (the test lane cannot cancel a page); the path is five lines in bootstrapForEmail.
+- **Found: the native wallet has not attached to the registry since the v2 key change.** The stored pair lacked its typed public key (an RSA JWK has no x), so every registry proof named the wrong key; the failure was logged as non-fatal. Fixed, existing stores healed on load. Same omission in mintAccess broke native signature requests. wallet/e2e.mjs is green again; it is not part of the release checks, which is how this went unseen.
+- **Specs**: fallback-idp-api-v1 §3.2 (a mailed code issues only when it also adds the device; nothing is issued otherwise; exact address and wildcard arrive together), §3.3, decision 7; registry-api-v1 §4.2 (derived identities neither count nor prove).
+- **Primary path** checked on production: a sandmill.org address resolves to its IdP's page. The e2e primary suite passes.
+- Tests: mailbox_proof_test.rs 17; e2e 141 passed / 15 skipped (6 new on the device page, 1 new in the dialog); wallet e2e green.
+
+Not done here:
+- The server-side hold for Google and Bluesky is its own bean (browserid-ng-hzzw).
+- Copy on the code screen and its secondary link: Dan's wording call (the two open boxes above).

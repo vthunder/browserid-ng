@@ -208,7 +208,11 @@ what the login page's ceremony collected. The baseline enrol rule is
 (capped by how many it has), or approval from a device already
 enrolled*. An account tightens it at §5.2.7 — more proofs, the
 password in every alternative, approval off — never below the
-baseline's floors. The same policy object carries the mint rule an
+baseline's floors. Only identities that can be proven on their own
+count, both toward the cap and as proofs: an identity derived from
+another on the account (an agent identity, or one an issuer granted on
+the strength of a parent the account holds) is neither. The same
+policy object carries the mint rule an
 issuer that is also this registry applies before minting on a login
 key (fallback-IdP API §3.3): baseline *enrolled*, tightenable to
 *enrolled and proven k identities on this device*. Expiry is registry
