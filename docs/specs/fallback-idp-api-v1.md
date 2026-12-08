@@ -116,9 +116,16 @@ sign-in, account creation, password reset, re-verification, bridge
 proof. No credential ever crosses a native API. The outcome MUST
 satisfy:
 
-- **The mint bar is the issuer's strongest session bar.** For the
-  broker's fallback role: a password session for a plain mailbox, a
-  live bridge grant for a bridge-proofed address.
+- **The mint bar is the device, not the password.** The issuer issues
+  when the device asking is on the account, or is being added to it by
+  this ceremony. For the broker's fallback role, a plain mailbox is
+  issued to a device whose login key is enrolled (§3.3, subject to the
+  account's mint rule), or in a ceremony whose proofs meet the account's
+  add-a-device rule (registry-api-v1 §5.2.7): the password, a mailed
+  code under the rule below, approval from an enrolled device. The
+  password is one way to prove who you are, never a requirement. A
+  bridge-proofed address needs a live bridge grant every time, whatever
+  device asks.
 - **A mailed code alone issues only when it also adds the device.**
   A plain mailbox may be proven by a code mailed to it, with no
   password chosen. That proof issues certs only when it meets the

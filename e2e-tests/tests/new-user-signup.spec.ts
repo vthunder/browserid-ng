@@ -74,12 +74,42 @@ test.describe('New User Signup Flow', () => {
     } else {
       await dialogPage.enterEmail(email);
     }
-    await page.waitForSelector('#success-screen.active, #set-password-screen.active, #password-screen.active, #error-screen.active', { timeout: 15000 });
-    await expect(page.locator('#set-password-screen')).not.toHaveClass(/active/);
+    await page.waitForSelector('#success-screen.active, #password-screen.active, #create-screen.active, #verify-screen.active, #error-screen.active', { timeout: 15000 });
     await expect(page.locator('#success-screen')).toHaveClass(/active/);
   });
 
-  test('a mailed code alone does not open an account that has a password',async ({ dialogPage, request }) => {
+  test('an account with no password adds a second address and signs in with it, still with no password', async ({ dialogPage, request }) => {
+    const first = generateTestEmail();
+    const second = generateTestEmail();
+    const baseUrl = process.env.BROKER_URL || 'http://localhost:3000';
+    const page = dialogPage.page;
+    const code = async (email: string, type: string) => (await (await request.get(
+      `${baseUrl}/wsapi/test/pending_verification?email=${encodeURIComponent(email)}&type=${type}`
+    )).json()).code;
+    await dialogPage.goto('http://example.com');
+    await dialogPage.enterEmail(first);
+    await dialogPage.waitForScreen('verify');
+    await dialogPage.enterVerificationCode(await code(first, 'mailbox_proof'));
+    await dialogPage.waitForSuccess();
+
+    // Same browser, now on the account: add another mailbox address.
+    await page.goto(`/dialog/dialog.html?origin=${encodeURIComponent('http://example.com')}`);
+    await page.waitForSelector('#pick-email-screen.active', { timeout: 10000 });
+    await page.click('#add-email-link');
+    await page.waitForSelector('#add-email-screen.active');
+    await page.fill('#new-email', second);
+    await page.click('#add-email-form button[type="submit"]');
+    await page.waitForSelector('#add-email-verify-screen.active', { timeout: 10000 });
+    await page.fill('#add-email-code', await code(second, 'add_email'));
+    await page.click('#add-email-verify-form button[type="submit"]');
+
+    // Signed in as the new address; no password screen of any kind (71vt).
+    await page.waitForSelector('#success-screen.active, #password-screen.active, #create-screen.active, #error-screen.active, #verify-screen.active', { timeout: 20000 });
+    await expect(page.locator('#success-screen')).toHaveClass(/active/);
+    await expect(page.locator('#set-password-screen')).toHaveCount(0);
+  });
+
+  test('a mailed code alone does not open an account that has a password', async ({ dialogPage, request }) => {
     const email = generateTestEmail();
     const password = generateTestPassword();
     const baseUrl = process.env.BROKER_URL || 'http://localhost:3000';

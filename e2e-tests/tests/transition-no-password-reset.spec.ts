@@ -9,9 +9,10 @@
  * code IS the unified sign-in-code screen: choose a password up front,
  * confirm with the emailed code (stage/complete_signin_code).
  *
- * The discrimination that remains: a session that OWNS the address proves
- * control by itself and keeps the direct set-password screen (iudv); anyone
- * else gets the code screen.
+ * Since bean 71vt the dialog has no set-password screen at all: a browser
+ * on the account signs in as an enrolled device with no password (covered
+ * with a real account in new-user-signup.spec.ts); anyone else proves the
+ * mailbox with a mailed code.
  *
  * WHY STUBBED: `transition_no_password` requires a genuine password-less
  * account, which only real primary/bridge ceremonies create (the mock IdP's
@@ -48,7 +49,7 @@ async function stubTransitionNoPassword(page, email: string) {
 }
 
 test.describe('transition_no_password routing (gg5s / 8gqm)', () => {
-  test('non-owning visitor lands on the sign-in-code screen, not set-password', async ({ page }) => {
+  test('non-owning visitor is mailed a code, with no password to choose', async ({ page }) => {
     // Secondary email on an unregistered (non-primary) domain.
     const email = `nopass-${Date.now()}@secondary-example.test`;
 
@@ -62,56 +63,12 @@ test.describe('transition_no_password routing (gg5s / 8gqm)', () => {
     await page.fill('#email', email);
     await page.click('#email-form button[type="submit"]');
 
-    // The unified code screen — password chosen up front, code to confirm.
-    await expect(page.locator('#create-screen')).toHaveClass(/active/, { timeout: 10000 });
+    // A mailed code, with no password to choose (bean 71vt).
+    await expect(page.locator('#verify-screen')).toHaveClass(/active/, { timeout: 10000 });
+    await expect(page.locator('#verify-lead-mailbox')).toBeVisible();
 
-    // The regression guard: the dead-end set-password screen must NOT show.
-    await expect(page.locator('#set-password-screen')).not.toHaveClass(/active/);
-  });
-
-  /**
-   * Contrast case that pins WHY the routing discriminates: a session that
-   * OWNS the address is itself the proof of control, so it keeps the direct
-   * set-password screen (no mailed code, browserid-ng-iudv).
-   */
-  test('a session owning the address keeps the direct set-password screen', async ({ page }) => {
-    const email = `nopass-own-${Date.now()}@secondary-example.test`;
-
-    await stubTransitionNoPassword(page, email);
-
-    // Report the visitor as authenticated on a session that PROVED the
-    // address but is not admitted (bean 160l: no registry login key bound),
-    // the state a bridge sign-in leaves before the add-a-device step. The
-    // roster is not this session's to read — it must not be asked for.
-    await page.route('**/wsapi/session_context', (route) => {
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ authenticated: true, user_id: 1, admitted: false, proved_emails: [email] }),
-      });
-    });
-    let rosterAsked = false;
-    await page.route('**/wsapi/list_emails', (route) => {
-      rosterAsked = true;
-      route.fulfill({
-        status: 403,
-        contentType: 'application/json',
-        body: JSON.stringify({ success: false, reason: 'not_admitted' }),
-      });
-    });
-
-    await page.goto(`${BASE_URL}/dialog/dialog.html?origin=http://example.com`);
-
-    // A live issuer session the registry has not admitted opens on the
-    // email entry, not the account's address list (Dan, 2026-09-15); naming
-    // the proved address is the session-owned flow.
-    await page.waitForSelector('#email-screen.active', { timeout: 10000 });
-    expect(rosterAsked).toBe(false);
-    await page.fill('#email', email);
-    await page.click('#email-form button[type="submit"]');
-
-    // The session proves control — direct first-password screen, no code.
-    await expect(page.locator('#set-password-screen')).toHaveClass(/active/, { timeout: 10000 });
+    // The regression guard: no set-password screen exists any more.
+    await expect(page.locator('#set-password-screen')).toHaveCount(0);
   });
 
   test('an admitted session opens on the account address list', async ({ page }) => {

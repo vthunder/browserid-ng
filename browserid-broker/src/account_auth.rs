@@ -191,10 +191,14 @@ pub fn mint_rule_met_for_session<U: UserStore>(
     Ok(p.mint(identity).met(&f))
 }
 
-/// The issuing decision for a cookie session, in one place (bean 71vt):
-/// what the session's own level earns, or, when that asks for a password,
-/// what the device earns as an enrolled one. Every cookie-session issuing
-/// surface calls this; a login-key request calls `mint_rule_met` itself.
+/// The issuing decision for the two surfaces that can only ever present
+/// the cookie (bean 71vt): FedCM, which the browser mediates, and the
+/// agent approval card's `agent-provision/complete`. What the session's
+/// own level earns, or, when that asks for a password, what the device
+/// earns as an enrolled one (the session is bound to its live login key).
+/// `/device/issue` does not use this: there an enrolled browser signs the
+/// request with the key itself, and the cookie carries only what the
+/// session proved.
 pub fn authorize_mint_for_session<U: UserStore>(
     store: &U,
     user_id: UserId,

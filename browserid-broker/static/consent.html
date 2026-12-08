@@ -648,7 +648,11 @@ async function resolve(r, approve, grantor, deniedNote) {
               body.holder = holder;
             }
           } catch (e2) { /* holder optional — broker assigns one */ }
-          const certs = await api('/device/issue', {
+          // On this browser's login key when it has one (bean 71vt), else
+          // on the session.
+          let certs = null;
+          try { certs = await window.Registry.callStored('POST', '/device/issue', body); } catch (e2) { certs = null; }
+          if (!certs || !certs.device_cert) certs = await api('/device/issue', {
             method: 'POST', headers: { 'content-type': 'application/json' },
             body: JSON.stringify(body),
           });

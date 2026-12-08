@@ -1,11 +1,11 @@
 ---
 # browserid-ng-1sb3
 title: 'Registry API: does it need an account concept (cookie analogue)? Analysis + decision'
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-08-29T20:49:11Z
-updated_at: 2026-12-08T21:51:06Z
+updated_at: 2026-12-08T22:27:06Z
 parent: browserid-ng-71vt
 blocking:
     - browserid-ng-71vt
@@ -203,3 +203,7 @@ Resolved 2026-09-07:
     docs/specs/registry-explicit-account-note.md (rev 2c).
 
 2026-09-09: docs/specs/registry-explicit-account-note.md retired (deleted). Its three moves live in registry-api-v1 §4.1/§4.5/§5.2; its tier table was superseded by the login model and then by 'a session is the whole check' (§4.3, commit 6e0b88e). The rationale it carried: the answer to issuer power is the login gate, not per-identity partitioning.
+
+## Summary of Changes
+
+Answered in practice (closed 2026-12-08 under 71vt): registry-api-v1 has accounts (§4.1, §5.2.1), login keys and sessions bound to them (§4.2, §4.5), and the cookie session reveals the account only once bound to an enrolled key (160l). The web pages read account-level data through that.

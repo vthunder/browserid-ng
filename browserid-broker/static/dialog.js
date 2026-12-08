@@ -65,7 +65,6 @@
     deviceIssue: '/device/issue',
     browserHolder: '/wsapi/browser_holder',
     accessMint: '/access/mint',
-    setPassword: '/wsapi/set_password',
     addressInfo: '/wsapi/address_info',
     stageEmail: '/wsapi/stage_email',
     completeEmailAddition: '/wsapi/complete_email_addition',
@@ -79,7 +78,6 @@
     password: document.getElementById('password-screen'),
     create: document.getElementById('create-screen'),
     verify: document.getElementById('verify-screen'),
-    setPassword: document.getElementById('set-password-screen'),
     pickEmail: document.getElementById('pick-email-screen'),
     addEmail: document.getElementById('add-email-screen'),
     addEmailVerify: document.getElementById('add-email-verify-screen'),
@@ -759,7 +757,15 @@
       want_login: true
     };
     if (holder) body.holder = holder;
-    const certs = await apiCall(API.deviceIssue, 'POST', body);
+    // An enrolled browser asks as a device, on its login key (bean 71vt):
+    // the account's rule decides, and no password is involved. Without a
+    // usable key, or when the key cannot have this address (a bridge proof
+    // made in this session, a sign-in that is still adding the browser),
+    // the session that just proved the address asks instead.
+    let certs = null;
+    try { certs = await Registry.callStored('POST', API.deviceIssue, body); }
+    catch (e) { certs = null; }
+    if (!certs || !certs.device_cert) certs = await apiCall(API.deviceIssue, 'POST', body);
     if (!certs.device_cert || !certs.config_cert) {
       throw new Error(certs.reason || 'device issuance failed');
     }
@@ -1098,9 +1104,8 @@
     }
   }
 
-  // Signed-in check for the set-password shortcut: the current session must
-  // own the selected address, else /wsapi/set_password would set a password on
-  // the WRONG account (it acts on the session's account, not the email's).
+  // Whether the current session owns the selected address (an identity
+  // session owns what it proved; an admitted one, the account's roster).
   async function sessionOwnsEmail(email) {
     try {
       const ctx = await apiCall(API.sessionContext);
@@ -1117,26 +1122,20 @@
     }
   }
 
-  /// A password-less account signing in with a broker-verified email. When a
-  /// session already owns the address it proves control by itself — set the
-  /// password in-session, no mailed code (browserid-ng-iudv). Otherwise the
-  /// unified sign-in code screen sets it (8gqm: the one code-mailing lane).
-  ///
-  /// A browser that already holds certs for the address was added to the
-  /// account once (a mailed code is a whole sign-up, bean zjyw): it signs in
-  /// on those, as a bridged address does, and is not asked for a password
-  /// the account never had (browserid-ng-eepj).
+  /// An account with no password signing in with a broker-verified email.
+  /// A password is never asked for or chosen here (bean 71vt): a browser
+  /// that is on the account signs in as an enrolled device, on the certs
+  /// it holds or new ones issued on its login key. Any other browser
+  /// proves the mailbox with a mailed code, and that code adds it when the
+  /// account's rule allows (else approval from an enrolled device).
   async function handleNoPasswordTransition(email) {
     state.email = email;
     document.querySelectorAll('.email-display').forEach(el => el.textContent = email);
     if (await sessionOwnsEmail(email)) {
-      const issuer = state.brokerDomain || location.hostname;
-      if (await storedDevicePair(issuer, email)) return await completeSignIn(email);
-      showScreen('setPassword');
-      return;
+      state.noPasswordAccount = email.toLowerCase();
+      return await completeSignIn(email);
     }
-    state.resetUnderProof = false;
-    showSigninCodeScreen();
+    await startMailboxCode(email);
   }
 
   async function handleEmailChosen(email, _substituted) {
@@ -2523,6 +2522,13 @@
       if (/password required/i.test(e.message)) {
         state.email = email;
         document.querySelectorAll('.email-display').forEach(el => el.textContent = email);
+        // An account with no password has none to type: this browser is
+        // not (or no longer) on the account, so the mailbox is proven
+        // afresh with a mailed code.
+        if (state.noPasswordAccount === email.toLowerCase()) {
+          state.noPasswordAccount = null;
+          return await startMailboxCode(email);
+        }
         showPasswordScreen();
         return;
       }
@@ -3214,28 +3220,6 @@
       }
     });
 
-    // Set password form: signed-in passwordless account choosing its first
-    // password — the session proves control, so no mailed code (iudv).
-    document.getElementById('set-password-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const password = document.getElementById('set-password-input').value;
-
-      if (password.length < 8) {
-        document.getElementById('set-password-error').textContent = 'Password must be at least 8 characters';
-        return;
-      }
-
-      showScreen('loading');
-
-      try {
-        await apiCall(API.setPassword, 'POST', { pass: password });
-        await completeSignIn(state.email);
-      } catch (e) {
-        showScreen('setPassword');
-        document.getElementById('set-password-error').textContent = e.message;
-      }
-    });
-
     // Forgot password: same unified code flow (8gqm — the classic
     // stage_reset lane is retired; choosing a new password up front and
     // confirming with the mailed code IS the reset).
@@ -3365,22 +3349,10 @@
         await apiCall(API.completeEmailAddition, 'POST', { email: state.newEmail, token: code });
         // Email added successfully - use it to sign in
         state.email = state.newEmail;
-        // First SMTP address on a passwordless account: the add code just
-        // verified is the ONE roundtrip — chain straight into choosing a
-        // password on the session instead of mailing a second code (iudv).
-        // The roster needs an admitted session (bean 160l); a session that
-        // only re-verified the address it proved reads the state instead.
-        let hasPassword = true;
-        try { hasPassword = (await apiCall(API.listEmails)).has_password !== false; }
-        catch (e) {
-          try { hasPassword = (await checkEmail(state.email)).state !== 'transition_no_password'; }
-          catch (e2) { /* assume a password: the step-up asks if not */ }
-        }
-        if (!hasPassword) {
-          document.querySelectorAll('.email-display').forEach(el => el.textContent = state.email);
-          showScreen('setPassword');
-          return;
-        }
+        // An account with no password stays without one (bean 71vt):
+        // the browser is enrolled, so the new address's certs are issued
+        // on its login key.
+        state.noPasswordAccount = state.email.toLowerCase();
         await completeSignIn(state.email);
       } catch (e) {
         showScreen('addEmailVerify');

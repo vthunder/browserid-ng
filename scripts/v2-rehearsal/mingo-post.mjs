@@ -147,13 +147,6 @@ try {
       let approve = null;
       for (let i = 0; i < 60 && !approve; i++) {
         for (const f of consent.frames()) {
-          // An account made with a mailed code alone is asked for a password first.
-          if (await f.locator("#set-password-screen.active").count().catch(() => 0)) {
-            log("consent: asked to choose a password first");
-            await f.fill("#set-password-input", PASSWORD || `staging-${Date.now()}-pw`);
-            await f.click('#set-password-form button[type="submit"]');
-            await consent.waitForTimeout(1500);
-          }
           if (await f.locator("#pv-approve, button.approve").count().catch(() => 0)) approve = f.locator("#pv-approve, button.approve").first();
         }
         if (!approve) await consent.waitForTimeout(500);

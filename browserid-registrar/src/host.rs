@@ -15,8 +15,9 @@ pub struct AuthedUser {
     /// the caller to echo it.
     pub csrf_token: String,
     /// Whether the account password was presented to open this session
-    /// (the host's "Full" level) — the bar broker-vouched identities mint
-    /// on (audit 2026-11 W5-7, decision Q6).
+    /// (the host's "Full" level): one of the two ways the host's chokepoint
+    /// lets a broker-vouched identity mint (audit 2026-11 W5-7, decision
+    /// Q6); the other is an enrolled device (`login_key_id`, bean 71vt).
     pub password_proven: bool,
     /// Whether the registry admitted this browser (bound the session to an
     /// enrolled login key); until then it is an identity session that may

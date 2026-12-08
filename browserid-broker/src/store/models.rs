@@ -469,8 +469,11 @@ impl DeviceCertRecord {
     }
 }
 
-/// How a session was established (epic browserid-ng-shyj). The level gates
-/// capability — which credentials the session may mint — not lifetime: both
+/// Whether the account password was shown in this session (epic
+/// browserid-ng-shyj). It is one proof a sign-in can bring to the
+/// add-a-device rule, and what lets a browser that is not yet enrolled be
+/// issued a mailbox address; an enrolled browser is judged by its login
+/// key instead, whatever the level (bean 71vt). Not a lifetime: both
 /// levels share the same 30-day TTL.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionLevel {

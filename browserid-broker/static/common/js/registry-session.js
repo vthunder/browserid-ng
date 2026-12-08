@@ -388,6 +388,42 @@
     return data;
   }
 
+  // A call on this browser's stored login key alone (bean 71vt): what an
+  // enrolled device asks for as itself, with nothing interactive. Resolves
+  // null when the browser holds no key the registry still accepts, so the
+  // caller can fall back to the sign-in it is in the middle of. A refusal
+  // of the call itself throws, as call() does.
+  async function callStored(method, path, body) {
+    var acct = account || walletAccount();
+    if (!acct) return null;
+    if (!loginKey) loginKey = await loadLoginKey(acct);
+    if (!loginKey) return null;
+    if (!(token && nowS() < tokenExp - 60)) {
+      var opened = false;
+      try { opened = await loginStored(acct); } catch (e) { opened = false; }
+      if (!opened) return null;
+    }
+    var bodyStr = body !== undefined ? JSON.stringify(body) : undefined;
+    var r = await fetch(path, {
+      method: method,
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+        authorization: "Bearer " + token,
+        proof: await proofBy(loginKey, method, path.split("?")[0], method === "GET" ? null : (bodyStr || ""), null),
+      },
+      body: bodyStr,
+    });
+    var data = r.status === 204 ? {} : await r.json().catch(function () { return {}; });
+    if (r.status >= 400) {
+      var e = new Error(method + " " + path + ": " + (data.error_description || data.error || data.reason || r.status));
+      e.status = r.status;
+      e.reason = data.reason;
+      throw e;
+    }
+    return data;
+  }
+
   window.Registry = {
     // pair: {deviceCert, devicePrivateKey, configCert, configPrivateKey};
     // identity: its email; password: what the user typed this run, if
@@ -460,5 +496,6 @@
     ensure: ensure,
     admitSession: admitSession,
     call: call,
+    callStored: callStored,
   };
 })();

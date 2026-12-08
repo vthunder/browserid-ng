@@ -5,7 +5,7 @@ status: in-progress
 type: feature
 priority: normal
 created_at: 2026-08-28T21:00:26Z
-updated_at: 2026-12-08T22:04:17Z
+updated_at: 2026-12-08T22:27:06Z
 parent: browserid-ng-9yyk
 blocked_by:
     - browserid-ng-d0xb
@@ -118,3 +118,18 @@ Remaining work, in order:
 - [ ] 5. Close out 1sb3 (answered by login keys + admission), ig9p (re-decide), 0vdu status
 
 Map of the current logic: https://claude.ai/artifact/FjajPM21cASfPshQ7Nkja4
+
+## Progress 2026-12-08 (steps 2-4)
+
+- [x] 2. The dialog asks for certs on this browser's login key when it has one (Registry.callStored → key-signed POST /device/issue); the session is used only while a browser is being added or for a bridge proof made in it.
+- [x] 3. The approval card and the consent page do the same.
+- [x] 4a. /device/issue: the cookie carries only what the session proved; an enrolled browser must sign with its key. (FedCM and agent-provision/complete can only present the cookie, so they keep the session-bound-key standing from step 1.)
+- [x] 4b. 'Choose a password' removed from the dialog. A password-less account on its own browser signs in or adds an address with no password; elsewhere it gets a mailed code.
+- [x] 4c. fallback-idp-api-v1 §3.2 reworded: the mint bar is the device, not the password.
+- [x] 5a. 1sb3 closed (answered by registry accounts + login keys).
+
+Still open, each needs Dan:
+- [ ] The session level field stays, as "password shown in this session": it is what lets a browser not yet enrolled be issued by password. Removing the field entirely means the dialog becomes a pure wallet driving /device-authorize (option a above); not done.
+- [ ] agent-provision/complete and FedCM still accept the cookie of an enrolled browser without a key-signed request (9mfw is the bean for moving the agent lanes).
+- [ ] An enrolled browser whose 30-day cookie expired still has to re-prove an address before the dialog does anything (v2nb: certs are never a sign-in credential). A login key is one by the spec; opening the issuer session from the key would finish the model.
+- [ ] bjiv: the cold chooser from the local cache (expired session) is still there; ig9p: keep or scrap; 0vdu: still 'draft' with two unchecked review boxes.

@@ -984,7 +984,7 @@ async function pvApproveDelegated() {
       const bh = await browserHolderForIssue();
       if (bh) body.holder = bh;
       try {
-        const certs = await post('/device/issue', body);
+        const certs = await issueCerts(body);
         await storeIssuedPair(location.host, grantor, keys, certs);
         config = configFor(grantor);
       } catch (e) { /* primary-rooted: fall through to the guidance below */ }
@@ -1268,7 +1268,7 @@ async function pvApproveGrants() {
       const bh = await browserHolderForIssue();
       if (bh) body.holder = bh;
       try {
-        const certs = await post('/device/issue', body);
+        const certs = await issueCerts(body);
         await storeIssuedPair(location.host, baseIdentity, keys, certs);
         config = configFor(grantorEmail);
       } catch (e) { /* primary-rooted: fall through to the guidance below */ }
@@ -1327,6 +1327,15 @@ async function pvDeny() {
 
 // Right after a password sign-in: log the page in to the registry while the
 // password is in hand, so the browser's login key exists for the account page.
+// Certs for a broker-rooted identity: on this browser's login key when it
+// has one (bean 71vt), else on the session.
+async function issueCerts(body) {
+  let certs = null;
+  try { certs = await window.Registry.callStored('POST', '/device/issue', body); } catch (e) { certs = null; }
+  if (!certs || !certs.device_cert) certs = await post('/device/issue', body);
+  return certs;
+}
+
 async function registryLoginWithPassword(password) {
   let ctx; try { ctx = await api('/wsapi/session_context'); } catch { return; }
   if (!ctx.account) return;

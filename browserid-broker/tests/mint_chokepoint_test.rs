@@ -63,21 +63,25 @@ async fn e3_mint_requires_full_session() {
     assert_eq!(status, 401, "{body}");
     assert_eq!(body["reason"], "password required");
 
-    // The same session once the registry admitted this browser (bound to
-    // the account's live login key): an enrolled device needs no password
-    // (bean 71vt).
+    // An enrolled browser needs no password, but it asks as a device: the
+    // request signed by its login key (bean 71vt). The cookie alone, even
+    // bound to that key, does not issue here.
     let key = ctx.user_store.list_login_certs(user.id).unwrap().into_iter().next().expect("create_user enrols a key");
     ctx.session_store
         .bind_login_key(&browserid_broker::store::SessionId(light.clone()), key.id)
         .unwrap();
     let (status, body) = device_issue(&ctx, &light, email).await;
-    assert_eq!(status, 200, "{body}");
-
-    // The key revoked: the device is no longer enrolled.
-    ctx.user_store.revoke_login_cert(user.id, key.id).unwrap();
-    let (status, body) = device_issue(&ctx, &light, email).await;
     assert_eq!(status, 401, "{body}");
     assert_eq!(body["reason"], "password required");
+
+    let sess = common::registry::api_login(&ctx.server, &full, "password123").await;
+    let kp = || browserid_core::KeyPair::generate().public_key().to_typed();
+    let r = common::registry::api_post(
+        &ctx.server, &sess, "/device/issue",
+        json!({ "email": email, "device_pubkey": kp(), "config_pubkey": kp() }),
+    ).await;
+    assert_eq!(r.status_code(), 200, "{}", r.text());
+    assert_eq!(r.json::<Value>()["success"], true);
 }
 
 /// E2 (Secondary + Oidc/Atproto): the broker session NEVER mints — not even

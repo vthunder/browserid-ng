@@ -264,8 +264,12 @@ where
             super::session::require_csrf(session, csrf)?;
             let level = session.level;
             let (email, ttl, prov) = mintable_email(&state, session.user_id, Some(&session.id.0), &req.email, |rec| {
-                let decision = crate::account_auth::authorize_mint_for_session(
-                    state.user_store.as_ref(), session.user_id, level, session.login_key_id, rec)?;
+                // The cookie carries only what THIS session proved: the
+                // password (a Full session), a mailed code's grant, a bridge
+                // proof. A browser that is already enrolled asks on its
+                // login key instead (the Key arm below; bean 71vt), so a
+                // cookie alone never stands in for the device here.
+                let decision = crate::mint::authorize_mint(rec, level);
                 // A plain mailbox without the password: only on the grant a
                 // mailed code earned in THIS session when that proof met the
                 // account's add-a-device rule (bean zjyw). One issuance.
