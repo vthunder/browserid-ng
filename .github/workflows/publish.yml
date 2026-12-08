@@ -12,23 +12,35 @@
 #         environment pypi
 name: publish
 
-# Runs from release.yml after every release-candidate check passed on the
-# pushed commit, when this app's files changed. workflow_dispatch deploys
-# by hand without the checks (escape hatch).
+# Runs on its own after every successful release on main (so only on a commit
+# that passed every release-candidate check), and publishes nothing when no
+# version is ahead. It is NOT called from release.yml as a job: npm and PyPI
+# check the trusted publisher against the workflow that started the run, so a
+# publish job inside release.yml is refused (npm E404, seen in browserid-bsky
+# 2026-12-07). workflow_dispatch runs it by hand without the checks.
 on:
-  workflow_call: {}
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+    branches: [main]
   workflow_dispatch: {}
 
 jobs:
   npm:
     # Only the canonical repo deploys/publishes (forks run this file too).
-    if: github.repository == 'vthunder/browserid-ng'
+    if: >-
+      github.repository == 'vthunder/browserid-ng' &&
+      (github.event_name == 'workflow_dispatch' ||
+       github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     permissions:
       id-token: write # OIDC for npm trusted publishing + --provenance
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The commit the release checked, not whatever main is by now.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -39,11 +51,14 @@ jobs:
       # deliberately.
       - run: npm install -g npm@12.2.1
       - name: publish packages whose local version is ahead
-        run: node scripts/publish-status.mjs --publish
+        run: node scripts/publish-status.mjs --publish --strict # a check that errors is a failure, not a pass
 
   pypi:
     # Only the canonical repo deploys/publishes (forks run this file too).
-    if: github.repository == 'vthunder/browserid-ng'
+    if: >-
+      github.repository == 'vthunder/browserid-ng' &&
+      (github.event_name == 'workflow_dispatch' ||
+       github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -51,6 +66,9 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The commit the release checked, not whatever main is by now.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - name: is the local version unpublished?
         id: status

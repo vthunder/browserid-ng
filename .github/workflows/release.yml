@@ -36,7 +36,6 @@ jobs:
       python-mcp-demo: ${{ steps.c.outputs.python-mcp-demo }}
       wallet: ${{ steps.c.outputs.wallet }}
       www: ${{ steps.c.outputs.www }}
-      publish: ${{ steps.c.outputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,7 +66,6 @@ jobs:
           app python-mcp-demo '^(python-mcp-demo/|sdk/python-mcp-auth/|\.github/workflows/deploy-python-mcp-demo\.yml$)'
           app wallet          '^(wallet-service/|sdk/agent/|sdk/js/|\.github/workflows/deploy-wallet\.yml$)'
           app www             '^(marketing/|\.github/workflows/deploy-www\.yml$)'
-          app publish         '^(sdk/|scripts/publish-status\.mjs$|\.github/workflows/publish\.yml$)'
 
   checks:
     uses: ./.github/workflows/release-candidate.yml
@@ -114,9 +112,5 @@ jobs:
     secrets: inherit
     permissions: { contents: read, packages: write }
 
-  publish:
-    needs: [changes, checks]
-    if: needs.changes.outputs.publish == 'true'
-    uses: ./.github/workflows/publish.yml
-    secrets: inherit
-    permissions: { contents: read, id-token: write }
+  # npm and PyPI publishing is publish.yml, which runs by itself after this
+  # workflow succeeds (the registries refuse it as a job of this one).
