@@ -264,7 +264,8 @@ where
             super::session::require_csrf(session, csrf)?;
             let level = session.level;
             let (email, ttl, prov) = mintable_email(&state, session.user_id, Some(&session.id.0), &req.email, |rec| {
-                let decision = crate::mint::authorize_mint(rec, level);
+                let decision = crate::account_auth::authorize_mint_for_session(
+                    state.user_store.as_ref(), session.user_id, level, session.login_key_id, rec)?;
                 // A plain mailbox without the password: only on the grant a
                 // mailed code earned in THIS session when that proof met the
                 // account's add-a-device rule (bean zjyw). One issuance.

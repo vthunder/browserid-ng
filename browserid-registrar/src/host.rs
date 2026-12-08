@@ -22,6 +22,10 @@ pub struct AuthedUser {
     /// enrolled login key); until then it is an identity session that may
     /// do issuer work only for `proved_emails`.
     pub admitted: bool,
+    /// The host's id for the login key the session is bound to, when
+    /// admitted: what lets the host apply the account's mint rule to the
+    /// device (bean 71vt).
+    pub login_key_id: Option<u64>,
     /// The identities this session proved itself.
     pub proved_emails: Vec<String>,
 }

@@ -5,7 +5,7 @@ status: in-progress
 type: feature
 priority: normal
 created_at: 2026-08-28T21:00:26Z
-updated_at: 2026-12-08T21:51:06Z
+updated_at: 2026-12-08T22:04:17Z
 parent: browserid-ng-9yyk
 blocked_by:
     - browserid-ng-d0xb
@@ -111,7 +111,7 @@ Direction (Dan): issuing depends on whether the device is enrolled (a live login
 Audit Q6 does not conflict: it decided agent approvals go through the same issuing check as everything else, not that the check must be a password.
 
 Remaining work, in order:
-- [ ] 1. One issuing rule (server): an enrolled device issues mailbox and agent certs on the account's mint rule; a sign-in that is adding the device issues when what it proved meets the add-a-device rule. The session level stops being read. Agent approval uses the same rule. (awaiting Dan's go on the plan)
+- [x] 1. One issuing decision for cookie sessions (account_auth::authorize_mint_for_session): the session's level, or the device's standing as an enrolled one (bound live login key + the account's mint rule). Used by /device/issue, FedCM and agent approval. 2026-12-08. The level is still read for a browser that is not yet enrolled; that goes in step 4. Note: an admitted cookie now issues without a key-signed request, which step 2 closes.
 - [ ] 2. Dialog asks for certs as a wallet (login key / the sign-in page contract), no direct cookie /device/issue
 - [ ] 3. Approval card and account page the same; chooser reads the registry roster (bjiv)
 - [ ] 4. Remove 'Choose a password' from the dialog, the level from the cookie session, fallback-idp §3.2 wording ('password session for a plain mailbox')

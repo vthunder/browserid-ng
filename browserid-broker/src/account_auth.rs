@@ -166,6 +166,51 @@ pub fn mint_rule_met<U: UserStore>(
     Ok(p.mint(identity).met(&f))
 }
 
+/// The same rule for a cookie session the registry admitted: the login
+/// key the session is bound to stands for the device (bean 71vt). An
+/// unadmitted session, or one whose key is gone, revoked or expired, does
+/// not meet it.
+pub fn mint_rule_met_for_session<U: UserStore>(
+    store: &U,
+    user_id: UserId,
+    login_key_id: Option<u64>,
+    identity: &str,
+) -> Result<bool, BrokerError> {
+    let Some(key_id) = login_key_id else { return Ok(false) };
+    let Some(key) = store.list_login_certs(user_id)?.into_iter().find(|k| k.id == key_id) else {
+        return Ok(false);
+    };
+    let p = account_policy(store, user_id)?;
+    let f = Facts {
+        enrolled: key.revoked_at.is_none() && key.expires_at > Utc::now(),
+        proven: proven_by_key(store, user_id, key.id)?,
+        enrolled_by: Some(key.enrolled_by.clone()),
+        identities: identity_count(store, user_id)?,
+        ..Default::default()
+    };
+    Ok(p.mint(identity).met(&f))
+}
+
+/// The issuing decision for a cookie session, in one place (bean 71vt):
+/// what the session's own level earns, or, when that asks for a password,
+/// what the device earns as an enrolled one. Every cookie-session issuing
+/// surface calls this; a login-key request calls `mint_rule_met` itself.
+pub fn authorize_mint_for_session<U: UserStore>(
+    store: &U,
+    user_id: UserId,
+    level: crate::store::SessionLevel,
+    login_key_id: Option<u64>,
+    rec: &crate::store::Email,
+) -> Result<crate::mint::MintDecision, BrokerError> {
+    let decision = crate::mint::authorize_mint(rec, level);
+    if decision == crate::mint::MintDecision::NeedPassword
+        && mint_rule_met_for_session(store, user_id, login_key_id, &rec.email)?
+    {
+        return Ok(crate::mint::authorize_mint_on_login_key(rec, true));
+    }
+    Ok(decision)
+}
+
 /// The proofs a cookie session amounts to for the identity it just had
 /// issued: the password when the session is Full, the identity itself
 /// (the ceremony proved it at this issuer). What the ceremony page hands

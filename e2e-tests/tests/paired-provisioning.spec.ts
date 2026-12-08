@@ -76,6 +76,34 @@ test.describe('Paired agent provisioning (74u1)', () => {
     expect(agent.holder).toBeTruthy();
   });
 
+  test('an account made with a mailed code approves an agent with no password (71vt)', async ({ page, request }) => {
+    test.setTimeout(90000);
+    // Sign up in the dialog with a code alone: this browser is enrolled,
+    // the account has no password.
+    const email = `codeonly-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.com`;
+    await page.goto(`${baseUrl}/dialog/dialog.html?origin=${encodeURIComponent('http://example.com')}`);
+    await page.waitForSelector('#email-screen.active');
+    await page.fill('#email', email);
+    await page.click('#email-form button[type="submit"]');
+    await page.waitForSelector('#verify-screen.active');
+    const pending = await (
+      await request.get(`${baseUrl}/wsapi/test/pending_verification?email=${encodeURIComponent(email)}&type=mailbox_proof`)
+    ).json();
+    await page.fill('#verification-code', pending.code);
+    await page.click('#verify-form button[type="submit"]');
+    await page.waitForSelector('#success-screen.active', { timeout: 15000 });
+
+    const handle = `agt${Date.now().toString(36)}`;
+    const pairing = await bootstrapAgent(baseUrl, { handle, label: 'e2e agent' });
+    await page.goto(pairing.verificationUriComplete);
+    await expect(page.locator('#provision')).toContainText('Is this your agent?');
+    await page.click('#pv-match');
+    await page.click('#pv-approve');
+    await expect(page.locator('#provision')).toContainText('Meet', { timeout: 20000 });
+    const agent = await pairing.ready;
+    expect(agent.email).toBe(`${email.split('@')[0]}+${handle}@example.com`);
+  });
+
   test('bundled grants: identity stage, then the permission screen, one pickup (eywc)', async ({ page, request }) => {
     test.setTimeout(90000);
     const { email, pass } = await createAccount(request);

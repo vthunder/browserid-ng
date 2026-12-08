@@ -570,6 +570,7 @@ impl<U: UserStore, S: SessionStore> RegistrarHost for BrokerRegistrarHost<U, S> 
                 user_id: s.user_id.0,
                 password_proven: s.level == crate::store::SessionLevel::Full,
                 admitted: s.admitted(),
+                login_key_id: s.login_key_id,
                 proved_emails: s.proved_emails.clone(),
                 csrf_token: s.csrf_token,
             })
@@ -582,7 +583,7 @@ impl<U: UserStore, S: SessionStore> RegistrarHost for BrokerRegistrarHost<U, S> 
     /// does not exist until after signing — and a bridged parent redeems
     /// its live bridge grant for the bridge's TTL.
     fn authorize_agent_mint(&self, user: &AuthedUser, parent: &str, agent: bool) -> Result<MintVerdict, RegistrarError> {
-        use crate::mint::{authorize_mint, MintDecision, Voucher};
+        use crate::mint::{MintDecision, Voucher};
         use crate::store::SessionLevel;
         if !user.admitted && !user.proved(parent) {
             return Ok(MintVerdict::NotAdmitted);
@@ -601,13 +602,17 @@ impl<U: UserStore, S: SessionStore> RegistrarHost for BrokerRegistrarHost<U, S> 
             ));
         }
         let level = if user.password_proven { SessionLevel::Full } else { SessionLevel::Lightweight };
-        let decision = if agent {
+        let for_mint = if agent {
             // The agent rule, applied from the parent's record.
-            let as_agent = crate::store::Email { email_type: EmailType::Agent, ..rec.clone() };
-            authorize_mint(&as_agent, level)
+            crate::store::Email { email_type: EmailType::Agent, ..rec.clone() }
         } else {
-            authorize_mint(&rec, level)
+            rec.clone()
         };
+        // The same decision `/device/issue` makes: the session's level, or
+        // the device's standing as an enrolled one (bean 71vt).
+        let decision = crate::account_auth::authorize_mint_for_session(
+            self.user_store.as_ref(), user_id, level, user.login_key_id, &for_mint)
+            .map_err(|e| RegistrarError::Internal(e.to_string()))?;
         Ok(match decision {
             MintDecision::Allow => MintVerdict::Allow {
                 ttl: chrono::Duration::days(browserid_core::device::DEVICE_CERT_VALIDITY_DAYS),

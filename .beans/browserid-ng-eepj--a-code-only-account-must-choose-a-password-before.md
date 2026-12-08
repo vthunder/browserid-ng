@@ -1,11 +1,11 @@
 ---
 # browserid-ng-eepj
 title: A code-only account must choose a password before it can approve an agent
-status: in-progress
+status: completed
 type: bug
 priority: normal
 created_at: 2026-12-08T15:55:34Z
-updated_at: 2026-12-08T21:51:06Z
+updated_at: 2026-12-08T22:04:17Z
 parent: browserid-ng-71vt
 ---
 
@@ -26,3 +26,10 @@ Root cause: every web page asks for certs with the cookie, and the cookie path r
 
 - [ ] Dan to choose: an admitted session issues on its key's standing (recommended), or move the pages to the login-key path. Either revises Q6.
 - [ ] Do not promote the broker until this is settled.
+
+## Resolved 2026-12-08
+
+Dan chose the enrolment model (71vt). Step 1 there makes an enrolled browser issue mailbox and agent certs with no password, so a code-only account approves an agent directly. Tests: Rust (mint_chokepoint_test, audit_2026_11_w5_7), e2e 'an account made with a mailed code approves an agent with no password'. Remaining cases (second mailbox address still shows 'Choose a password' in the dialog) are tracked in 71vt steps 2-4.
+
+- [x] Dan chose
+- [x] Safe to promote once staged green

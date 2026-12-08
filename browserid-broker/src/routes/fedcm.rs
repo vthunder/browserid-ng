@@ -134,7 +134,9 @@ where
         // chooser entry that dead-ends at the assertion gate is worse than
         // its absence.
         .filter(|e| {
-            crate::mint::authorize_mint(e, session.level) == crate::mint::MintDecision::Allow
+            crate::account_auth::authorize_mint_for_session(
+                state.user_store.as_ref(), session.user_id, session.level, session.login_key_id, e)
+                .is_ok_and(|d| d == crate::mint::MintDecision::Allow)
         })
         .map(|e| {
             json!({
@@ -236,10 +238,12 @@ where
 
     // Provenance chokepoint (browserid-ng-u4xz): FedCM mints entirely off the
     // broker session, so only decisions the session can carry pass — an E3
-    // under a Full session. Delegated (E2) provenance and lightweight
+    // under a Full session, or on an enrolled device (bean 71vt). Delegated (E2) provenance and lightweight
     // sessions must use the interactive dialog, which can run the voucher or
     // the password step-up; FedCM has no surface for either.
-    if crate::mint::authorize_mint(email_record, session.level) != crate::mint::MintDecision::Allow
+    if !crate::account_auth::authorize_mint_for_session(
+        state.user_store.as_ref(), session.user_id, session.level, session.login_key_id, email_record)
+        .is_ok_and(|d| d == crate::mint::MintDecision::Allow)
     {
         return err(StatusCode::FORBIDDEN, "account not eligible");
     }

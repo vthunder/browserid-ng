@@ -62,6 +62,22 @@ async fn e3_mint_requires_full_session() {
     let (status, body) = device_issue(&ctx, &light, email).await;
     assert_eq!(status, 401, "{body}");
     assert_eq!(body["reason"], "password required");
+
+    // The same session once the registry admitted this browser (bound to
+    // the account's live login key): an enrolled device needs no password
+    // (bean 71vt).
+    let key = ctx.user_store.list_login_certs(user.id).unwrap().into_iter().next().expect("create_user enrols a key");
+    ctx.session_store
+        .bind_login_key(&browserid_broker::store::SessionId(light.clone()), key.id)
+        .unwrap();
+    let (status, body) = device_issue(&ctx, &light, email).await;
+    assert_eq!(status, 200, "{body}");
+
+    // The key revoked: the device is no longer enrolled.
+    ctx.user_store.revoke_login_cert(user.id, key.id).unwrap();
+    let (status, body) = device_issue(&ctx, &light, email).await;
+    assert_eq!(status, 401, "{body}");
+    assert_eq!(body["reason"], "password required");
 }
 
 /// E2 (Secondary + Oidc/Atproto): the broker session NEVER mints — not even
@@ -340,7 +356,17 @@ fn issuance_call_sites_are_registered() {
     let text = std::fs::read_to_string(registrar_src.join("agent_provision.rs")).unwrap();
     assert!(text.contains("authorize_agent_mint"), "agent_provision.rs signs without the host's chokepoint");
     let glue = std::fs::read_to_string(src.join("registrar_glue.rs")).unwrap();
-    assert!(glue.contains("authorize_mint("), "registrar_glue's authorize_agent_mint does not consult authorize_mint");
+    // The cookie-session form of the chokepoint (bean 71vt): the level
+    // check plus the enrolled-device rule, in account_auth.rs.
+    assert!(
+        glue.contains("authorize_mint_for_session("),
+        "registrar_glue's authorize_agent_mint does not consult the session chokepoint"
+    );
+    let auth = std::fs::read_to_string(src.join("account_auth.rs")).unwrap();
+    assert!(
+        auth.contains("crate::mint::authorize_mint(rec, level)"),
+        "authorize_mint_for_session no longer starts from authorize_mint"
+    );
 }
 
 /// hg2j store scope: revoke_user_certs_for_email flips ONLY the (user, email)

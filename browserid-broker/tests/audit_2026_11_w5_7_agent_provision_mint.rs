@@ -147,3 +147,33 @@ async fn an_as_you_agent_for_a_bridged_parent_redeems_a_bridge_grant() {
     let r = approve(&c, &full, &code, bridged, "self", None).await;
     assert_eq!(r.status_code(), 403, "grant reused: {}", r.text());
 }
+
+/// Bean 71vt: an enrolled device needs no password. A session with no
+/// password shown, bound to the account's live login key, approves both
+/// kinds of agent; once the key is revoked it is back to `password required`.
+#[tokio::test]
+async fn an_enrolled_device_approves_agents_without_a_password_session() {
+    use browserid_broker::store::SessionId;
+    let c = ctx();
+    let _full = create_user(&c.server, &c.email_sender, OWNER, PASSWORD).await;
+    let user = c.user_store.get_user_by_email(OWNER).unwrap().unwrap();
+    let key = c.user_store.list_login_certs(user.id).unwrap().into_iter().next().expect("create_user enrols a key");
+    let light = session(&c, SessionLevel::Lightweight, &[OWNER]);
+    c.session_store.bind_login_key(&SessionId(light.clone()), key.id).unwrap();
+
+    let code = file(&c, None).await;
+    let r = approve(&c, &light, &code, OWNER, "self", None).await;
+    assert_eq!(r.status_code(), 200, "{}", r.text());
+    let code = file(&c, Some("owner+bot")).await;
+    let r = approve(&c, &light, &code, OWNER, "handle", Some("owner+bot")).await;
+    assert_eq!(r.status_code(), 200, "{}", r.text());
+
+    // A session bound to a key that is no longer live is not an enrolled device.
+    let stale = session(&c, SessionLevel::Lightweight, &[OWNER]);
+    c.session_store.bind_login_key(&SessionId(stale.clone()), key.id).unwrap();
+    c.user_store.revoke_login_cert(user.id, key.id).unwrap();
+    let code = file(&c, None).await;
+    let r = approve(&c, &stale, &code, OWNER, "self", None).await;
+    assert_eq!(r.status_code(), 401, "{}", r.text());
+    assert_eq!(r.json::<Value>()["reason"], "password required");
+}
