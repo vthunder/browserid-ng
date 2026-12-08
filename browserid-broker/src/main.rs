@@ -10,8 +10,8 @@ use tokio::net::TcpListener;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use browserid_broker::{
-    choose_sender, load_or_generate_keypair, routes, AppState, Config, ConsoleEmailSender, EmailSender,
-    SenderChoice, SmtpConfig, SmtpEmailSender, SqliteStore,
+    check_also_log_codes, choose_sender, load_or_generate_keypair, routes, AppState, Config, ConsoleEmailSender,
+    EmailSender, MailAndLog, SenderChoice, SmtpConfig, SmtpEmailSender, SqliteStore, ALSO_LOG_CODES_ENV,
 };
 
 #[tokio::main]
@@ -86,13 +86,19 @@ async fn main() -> Result<()> {
     let email_sender_env = std::env::var("EMAIL_SENDER").ok();
     let choice = choose_sender(&config.domain, smtp_config.is_some(), email_sender_env.as_deref(), disable_smtp)
         .map_err(|e| anyhow::anyhow!(e))?;
+    let also_log_codes = check_also_log_codes(&config.domain, std::env::var(ALSO_LOG_CODES_ENV).ok().as_deref())
+        .map_err(|e| anyhow::anyhow!(e))?;
     let email_sender: Box<dyn EmailSender> = match (choice, smtp_config) {
         (SenderChoice::Smtp, Some(smtp_config)) => {
             tracing::info!("Using SMTP email sender");
-            Box::new(
-                SmtpEmailSender::new(smtp_config)
-                    .map_err(|e| anyhow::anyhow!("Failed to create SMTP sender: {}", e))?,
-            )
+            let smtp = SmtpEmailSender::new(smtp_config)
+                .map_err(|e| anyhow::anyhow!("Failed to create SMTP sender: {}", e))?;
+            if also_log_codes {
+                tracing::warn!("Sign-in codes are mailed AND printed to stdout ({ALSO_LOG_CODES_ENV}; staging only)");
+                Box::new(MailAndLog::new(smtp))
+            } else {
+                Box::new(smtp)
+            }
         }
         _ => {
             tracing::warn!("Using console email sender: verification codes are printed to stdout (dev only)");

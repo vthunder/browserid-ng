@@ -26,7 +26,10 @@ pub mod verifier;
 
 pub use config::{load_or_generate_keypair, Config};
 pub use dns_fetcher::DnsFetcher;
-pub use email::{choose_sender, ConsoleEmailSender, EmailSender, SenderChoice, SmtpConfig, SmtpEmailSender};
+pub use email::{
+    check_also_log_codes, choose_sender, ConsoleEmailSender, EmailSender, MailAndLog, SenderChoice, SmtpConfig,
+    SmtpEmailSender, ALSO_LOG_CODES_ENV,
+};
 pub use fallback_fetcher::{Discoverer, FallbackFetcher, FallbackResult};
 pub use state::AppState;
 pub use store::{

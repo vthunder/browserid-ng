@@ -26,6 +26,51 @@ impl EmailSender for Box<dyn EmailSender> {
     }
 }
 
+/// Staging: mail the code as production does and print it to the log too, so
+/// an automated check can read it while a person testing by hand still gets
+/// real mail. Turned on by naming the broker's own domain in
+/// [`ALSO_LOG_CODES_ENV`].
+pub const ALSO_LOG_CODES_ENV: &str = "EMAIL_ALSO_LOG_CODES_ON";
+
+/// Is the log copy on? The setting must name this broker's domain. Any other
+/// value refuses the start: a configuration copied from staging to another
+/// deployment then stops it instead of printing that deployment's codes.
+pub fn check_also_log_codes(domain: &str, value: Option<&str>) -> Result<bool, String> {
+    match value.map(str::trim).filter(|v| !v.is_empty()) {
+        None => Ok(false),
+        Some(v) if v.eq_ignore_ascii_case(domain) => Ok(true),
+        Some(v) => Err(format!(
+            "refusing to start: {ALSO_LOG_CODES_ENV}={v} prints every sign-in code into the log and is for \
+             the deployment it names, but BROKER_DOMAIN={domain}"
+        )),
+    }
+}
+
+/// Mails with `mail`, then prints the same code to the log. A send that
+/// fails is the failure it would be without the log copy, and prints nothing.
+pub struct MailAndLog<S: EmailSender> {
+    mail: S,
+    log: ConsoleEmailSender,
+}
+
+impl<S: EmailSender> MailAndLog<S> {
+    pub fn new(mail: S) -> Self {
+        Self { mail, log: ConsoleEmailSender::new() }
+    }
+}
+
+impl<S: EmailSender> EmailSender for MailAndLog<S> {
+    fn send_verification(&self, email: &str, code: &str) -> Result<(), String> {
+        self.mail.send_verification(email, code)?;
+        self.log.send_verification(email, code)
+    }
+
+    fn send_password_reset(&self, email: &str, code: &str) -> Result<(), String> {
+        self.mail.send_password_reset(email, code)?;
+        self.log.send_password_reset(email, code)
+    }
+}
+
 /// Which sender the broker starts with (audit 2026-11 W7-12).
 #[derive(Debug, PartialEq, Eq)]
 pub enum SenderChoice {
@@ -105,5 +150,56 @@ mod sender_choice_tests {
         assert_eq!(choose_sender("browserid.me", false, Some("console"), false), Ok(SenderChoice::Console));
         assert_eq!(choose_sender("browserid.me", true, Some("console"), false), Ok(SenderChoice::Console));
         assert!(choose_sender("browserid.me", false, Some("smtp"), false).is_err());
+    }
+}
+
+#[cfg(test)]
+mod also_log_codes_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[test]
+    fn the_log_copy_is_on_only_for_the_domain_it_names() {
+        assert_eq!(check_also_log_codes("id-staging.dsp.fyi", None), Ok(false));
+        assert_eq!(check_also_log_codes("id-staging.dsp.fyi", Some("  ")), Ok(false));
+        assert_eq!(check_also_log_codes("id-staging.dsp.fyi", Some("id-staging.dsp.fyi")), Ok(true));
+        assert_eq!(check_also_log_codes("id-staging.dsp.fyi", Some("ID-Staging.dsp.fyi ")), Ok(true));
+    }
+
+    #[test]
+    fn a_setting_copied_to_another_deployment_refuses_the_start() {
+        let r = check_also_log_codes("browserid.me", Some("id-staging.dsp.fyi"));
+        assert!(r.as_ref().is_err_and(|e| e.contains("refusing to start")), "{r:?}");
+        assert!(check_also_log_codes("browserid.me", Some("1")).is_err());
+        assert!(check_also_log_codes("browserid.me", Some("true")).is_err());
+    }
+
+    struct Recorder {
+        sent: Mutex<Vec<String>>,
+        fail: bool,
+    }
+    impl EmailSender for &Recorder {
+        fn send_verification(&self, email: &str, code: &str) -> Result<(), String> {
+            if self.fail {
+                return Err("smtp down".into());
+            }
+            self.sent.lock().unwrap().push(format!("{email} {code}"));
+            Ok(())
+        }
+        fn send_password_reset(&self, email: &str, code: &str) -> Result<(), String> {
+            self.send_verification(email, code)
+        }
+    }
+
+    #[test]
+    fn the_mail_is_still_sent_and_its_failure_is_still_the_failure() {
+        let ok = Recorder { sent: Mutex::new(vec![]), fail: false };
+        let both = MailAndLog::new(&ok);
+        both.send_verification("a@example.com", "123456").unwrap();
+        both.send_password_reset("a@example.com", "654321").unwrap();
+        assert_eq!(*ok.sent.lock().unwrap(), ["a@example.com 123456", "a@example.com 654321"]);
+
+        let down = Recorder { sent: Mutex::new(vec![]), fail: true };
+        assert_eq!(MailAndLog::new(&down).send_verification("a@example.com", "1"), Err("smtp down".into()));
     }
 }

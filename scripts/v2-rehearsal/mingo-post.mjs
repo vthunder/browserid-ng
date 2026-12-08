@@ -62,7 +62,8 @@ try {
   await popup.waitForSelector("#verify-screen.active, #password-screen.active", { timeout: 20000 });
   if (CODE_CMD) {
     // A new user: the mailed code is all it takes. CODE_CMD prints the code
-    // (for a broker with EMAIL_SENDER=console, read it from the app log).
+    // (staging prints it to the app log as well as mailing it:
+    // EMAIL_ALSO_LOG_CODES_ON; read it with `dokku logs id-staging`).
     await popup.waitForSelector("#verify-screen.active", { timeout: 20000 });
     await popup.waitForTimeout(3000);
     const code = execSync(CODE_CMD, { env: { ...process.env, EMAIL }, encoding: "utf8" }).trim();
