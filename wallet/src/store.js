@@ -31,6 +31,22 @@ const EMPTY = {
   bootstrappedAt: null,
 };
 
+// A pair stored by a build that kept the RSA JWK without its typed public
+// key (protocol v2 until 2026-12-08): every registry proof then named the
+// wrong key and the wallet never attached. The key is recoverable from the
+// modulus.
+function healKeys() {
+  let changed = false;
+  for (const name of ['deviceKey', 'configKey']) {
+    const k = data[name];
+    if (k && k.kty === 'RSA' && k.n && !k.x) {
+      data[name] = { ...k, x: `${require('./crypto').ALGORITHM}:${k.n}` };
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 async function init(userDataDir) {
   const { safeStorage } = require('electron');
   encFile = path.join(userDataDir, 'wallet-store.enc');
@@ -43,12 +59,14 @@ async function init(userDataDir) {
   try {
     const blob = await fs.readFile(encFile);
     data = { ...data, ...JSON.parse(safeStorage.decryptString(blob)) };
+    if (healKeys()) await save();
     return;
   } catch { /* no encrypted store yet */ }
   try {
     // A plaintext store from a keychain-less run (or to upgrade): read it,
     // and if encryption is available now, re-save encrypted + remove it.
     data = { ...data, ...JSON.parse(await fs.readFile(plainFile, 'utf8')) };
+    if (healKeys()) await save();
     if (encrypted) {
       await save();
       await fs.unlink(plainFile).catch(() => {});

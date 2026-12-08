@@ -42,7 +42,6 @@ test('a new device joins by a code typed on the account page', async ({ browser,
   const dev = await fresh.newPage();
   const returnUrl = `${baseUrl}/registry-login-return`;
   await dev.goto(`${baseUrl}/registry-login#account=${encodeURIComponent(account)}&return_origin=${encodeURIComponent(baseUrl)}&return_url=${encodeURIComponent(returnUrl)}`);
-  await dev.click('#to-approval');
   const codeEl = dev.locator('#approval-code');
   await expect(codeEl).not.toHaveText('···-···', { timeout: 10000 });
   const code = (await codeEl.textContent())!.trim();

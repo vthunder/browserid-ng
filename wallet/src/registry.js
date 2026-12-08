@@ -162,8 +162,9 @@ function apiError(method, path, r) {
 
 // A live session bound to this wallet's login key, the pair recorded under
 // it. `openPage` is bootstrap's login window; without it (the steady state)
-// a needed page login surfaces as an error and the wallet keeps working
-// unattached until setup runs.
+// a needed page login surfaces as an error. A wallet that was set up stays
+// set up through such an error; first setup does not complete without this
+// (bootstrap.js).
 async function ensure({ openPage, pageToken } = {}) {
   const s = store.state();
   if (!s.deviceCert) throw new Error('wallet not bootstrapped');

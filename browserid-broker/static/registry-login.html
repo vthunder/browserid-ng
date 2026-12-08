@@ -24,8 +24,8 @@
   <div class="card">
     <div class="brand-row"><div class="brand-mark"></div><span>browserid</span></div>
     <h1>Sign in to <b>browserid.me</b></h1>
-    <p class="sub">Your browserid.me account, not your email provider.</p>
-    <form id="password-form">
+    <p class="sub">Add this device to your browserid.me account.</p>
+    <form id="password-form" class="hidden">
       <label for="password">browserid.me password</label>
       <input type="password" id="password" placeholder="browserid.me password" autocomplete="current-password" autofocus />
       <button type="submit" id="password-btn">Sign in</button>
@@ -40,6 +40,7 @@
       <div class="wait" id="approval-wait"><span class="dot"></span><span>Waiting for that device…</span></div>
       <div class="err" id="approval-err"></div>
       <button type="button" class="secondary" id="to-password">Use the password instead</button>
+      <button type="button" class="secondary" id="to-proofs-2">Prove your identities instead</button>
       <button type="button" class="secondary" id="approval-cancel">Cancel</button>
     </div>
     <div id="proofs" class="hidden">

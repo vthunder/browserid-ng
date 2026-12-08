@@ -71,7 +71,7 @@ async function mintAccess(audience) {
   if (mint.status !== 200 || !mint.data.access_cert) {
     throw new Error(`access/mint failed: ${mint.status} ${mint.data.reason || JSON.stringify(mint.data).slice(0, 200)}`);
   }
-  return { cert: mint.data.access_cert, privJwk: access.privJwk };
+  return { cert: mint.data.access_cert, privJwk: access.privJwk, x: access.x };
 }
 
 async function login({ origin, caller, approveLogin, acceptedFallbacks }) {

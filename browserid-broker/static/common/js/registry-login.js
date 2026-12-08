@@ -117,7 +117,7 @@
     postJson("/api/v1/approvals", { account: account }).then(function (r) {
       if (!(r.ok && r.data.id && r.data.code)) {
         $("approval-wait").classList.add("hidden");
-        $("approval-err").textContent = r.status === 403 ? "Too many devices are waiting for this account. Try again in a few minutes." : "Couldn't start an approval. Try the password instead.";
+        $("approval-err").textContent = r.status === 403 ? "Too many devices are waiting for this account. Try again in a few minutes." : "Approval by code is not available right now. Try another way below.";
         return;
       }
       approval.id = r.data.id;
@@ -224,6 +224,7 @@
     });
   }
   $("to-proofs").addEventListener("click", showProofs);
+  $("to-proofs-2").addEventListener("click", function () { dropApproval(); showProofs(); });
   $("to-password-2").addEventListener("click", showPassword);
   $("proofs-start").addEventListener("click", function () { askWallet(null); });
   $("proofs-cancel").addEventListener("click", function () { fail("cancelled"); });
@@ -239,6 +240,10 @@
   $("to-not-mine").addEventListener("click", function (e) { e.preventDefault(); showNotMine(); });
   $("not-mine-back").addEventListener("click", function () { $("not-mine").classList.add("hidden"); showPassword(); });
   $("not-mine-go").addEventListener("click", function () { fail("new_account"); });
-  if (startWith === "approval") showApproval();
+  // Lead with the approval code, as the sign-in dialog does (bean zjyw):
+  // it works for accounts with and without a password. The password and
+  // the identity proofs are one click away.
   if (startWith === "proofs") showProofs();
+  else if (startWith === "password") showPassword();
+  else showApproval();
 })();

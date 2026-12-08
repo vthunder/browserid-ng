@@ -215,9 +215,11 @@ async function persist({ email, issuer, mintUrl, device, config, certs }) {
     mintUrl,
     holder: assignedHolder,
     holderPrefix: assignedHolder.split('.')[0],
-    deviceKey: device.privJwk,
+    // The typed public key rides with the private JWK: an RSA JWK has no
+    // `x` of its own, and every registry proof names its key by it.
+    deviceKey: { ...device.privJwk, x: device.x },
     deviceCert: certs.device_cert,
-    configKey: config.privJwk,
+    configKey: { ...config.privJwk, x: config.x },
     configCert: certs.config_cert,
     account: null,      // the registry account this pair is attached to
     loginKey: null,     // this wallet's registry login key (private JWK + x)
@@ -231,8 +233,10 @@ async function persist({ email, issuer, mintUrl, device, config, certs }) {
 // new identity certs, log in through the registry's login page — run in a
 // window in the wallet's own partition, the token coming back over the
 // return_url lane like certs do — attach the pair, and mint this wallet's
-// login cert so later logins are headless. Best-effort: the wallet works
-// unattached; the inbox watch retries on every launch.
+// login cert so later logins are headless. Returns whether it worked.
+// First setup requires it (bootstrapForEmail drops the pair otherwise); for
+// a wallet already set up it is best-effort and the inbox watch retries on
+// every launch.
 //
 // Gotchas tracked on bean e98a (deferred attach of a second identity's
 // fresh certs, the mediator inside this embedded browser) are not yet built.
@@ -300,6 +304,10 @@ function loginHop({ url: loginUrl, account, testPassword, testMethod }) {
       win.webContents.on('did-finish-load', () => {
         win.webContents.executeJavaScript(`(function retry(n) {
           var f = document.getElementById('password-form');
+          // The page leads with the approval code; the test lane uses
+          // the password.
+          var a = document.getElementById('approval');
+          if (a && !a.classList.contains('hidden')) { document.getElementById('to-password').click(); }
           if (f && !f.classList.contains('hidden')) {
             document.getElementById('password').value = ${JSON.stringify(testPassword)};
             f.requestSubmit();
@@ -326,7 +334,15 @@ async function bootstrapForEmail(email, { testPassword } = {}) {
   // The ceremony's login token counts only when the issuer IS our registry
   // (same origin, §3.3); a primary's return never carries one anyway.
   const colocated = issuer === new URL(broker.BROKER).host;
-  await attachAtRegistry({ testPassword, pageToken: colocated ? certs.login : null });
+  const added = await attachAtRegistry({ testPassword, pageToken: colocated ? certs.login : null });
+  if (!added) {
+    // Nothing is usable before the device is on the account (bean zjyw,
+    // Dan 2026-12-07): setup that stops here, whether the person cancelled
+    // or the registry could not be reached, keeps no pair. They start again.
+    await store.reset();
+    require('./registry').dropSession();
+    throw new Error('This device was not added to your account, so nothing was kept. Start setup again when you are ready.');
+  }
   return { email };
 }
 
