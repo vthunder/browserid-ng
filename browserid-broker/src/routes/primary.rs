@@ -80,15 +80,17 @@ where
     // docs/plans/2026-07-20-holder-authorization-model.md). Any of the user's
     // holders presenting a valid login warrant for this audience authenticates
     // the browser session — they are all "you".
-    // ig9p phase 1 (registry-api-v1 §3.3): the cookie lane will adopt the
-    // token lane's requirement that broker-audience warrants carry the
-    // `registry` scope. dialog.js and the wallet mint it now; LOG scopeless
-    // presentations through the deprecation window, enforce later.
+    // A presentation that opens a session here must say so (bean ig9p): the
+    // warrant addressed to this broker carries the `registry` scope, which
+    // the dialog has minted since 2026-08-27. Without it, a warrant granted
+    // to a third party that merely names the broker as its audience would
+    // open a session on the account.
     if !result.scopes.iter().flatten().any(|s| s.scope() == "registry") {
-        tracing::info!(
-            email = result.email.as_deref().unwrap_or(""),
-            "auth_with_presentation without the registry scope (ig9p migration: will be required)"
+        tracing::warn!(
+            identity = %crate::crypto::log_id(result.email.as_deref().unwrap_or("")),
+            "auth_with_presentation refused: no registry scope"
         );
+        return Err(BrokerError::PolicyRefused("registry_scope_required".into()));
     }
     let email = result
         .email

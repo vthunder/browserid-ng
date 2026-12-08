@@ -148,32 +148,43 @@ async fn an_as_you_agent_for_a_bridged_parent_redeems_a_bridge_grant() {
     assert_eq!(r.status_code(), 403, "grant reused: {}", r.text());
 }
 
-/// Bean 71vt: an enrolled device needs no password. A session with no
-/// password shown, bound to the account's live login key, approves both
-/// kinds of agent; once the key is revoked it is back to `password required`.
+/// Bean 71vt: an enrolled device needs no password, and asks as itself.
+/// The approval signed by the browser's login key creates both kinds of
+/// agent with no password shown anywhere; the cookie of that same browser,
+/// with no password typed in it, does not.
 #[tokio::test]
-async fn an_enrolled_device_approves_agents_without_a_password_session() {
+async fn an_enrolled_device_approves_agents_on_its_login_key() {
     use browserid_broker::store::SessionId;
     let c = ctx();
-    let _full = create_user(&c.server, &c.email_sender, OWNER, PASSWORD).await;
+    let full = create_user(&c.server, &c.email_sender, OWNER, PASSWORD).await;
     let user = c.user_store.get_user_by_email(OWNER).unwrap().unwrap();
-    let key = c.user_store.list_login_certs(user.id).unwrap().into_iter().next().expect("create_user enrols a key");
-    let light = session(&c, SessionLevel::Lightweight, &[OWNER]);
-    c.session_store.bind_login_key(&SessionId(light.clone()), key.id).unwrap();
+    let sess = common::registry::api_login(&c.server, &full, PASSWORD).await;
 
     let code = file(&c, None).await;
-    let r = approve(&c, &light, &code, OWNER, "self", None).await;
+    let r = common::registry::api_post(&c.server, &sess, "/agent-provision/complete",
+        json!({ "code": code, "approve": true, "identity_email": OWNER, "identity_mode": "self" })).await;
     assert_eq!(r.status_code(), 200, "{}", r.text());
     let code = file(&c, Some("owner+bot")).await;
-    let r = approve(&c, &light, &code, OWNER, "handle", Some("owner+bot")).await;
+    let r = common::registry::api_post(&c.server, &sess, "/agent-provision/complete",
+        json!({ "code": code, "approve": true, "identity_email": OWNER, "identity_mode": "handle", "handle": "owner+bot" })).await;
     assert_eq!(r.status_code(), 200, "{}", r.text());
+    let cert = issued_cert(&c, &code).await;
+    assert_eq!(cert.claims().identities, vec!["owner+bot@example.com".to_string()]);
 
-    // A session bound to a key that is no longer live is not an enrolled device.
-    let stale = session(&c, SessionLevel::Lightweight, &[OWNER]);
-    c.session_store.bind_login_key(&SessionId(stale.clone()), key.id).unwrap();
-    c.user_store.revoke_login_cert(user.id, key.id).unwrap();
+    // The cookie alone, even bound to a live key: only what it proved.
+    let key = c.user_store.list_login_certs(user.id).unwrap().into_iter().next().expect("a key is enrolled");
+    let light = session(&c, SessionLevel::Lightweight, &[OWNER]);
+    c.session_store.bind_login_key(&SessionId(light.clone()), key.id).unwrap();
     let code = file(&c, None).await;
-    let r = approve(&c, &stale, &code, OWNER, "self", None).await;
+    let r = approve(&c, &light, &code, OWNER, "self", None).await;
     assert_eq!(r.status_code(), 401, "{}", r.text());
     assert_eq!(r.json::<Value>()["reason"], "password required");
+
+    // A body the key did not sign is refused.
+    let code = file(&c, None).await;
+    let r = c.server.post("/agent-provision/complete")
+        .add_header("authorization", format!("Bearer {}", sess.token))
+        .json(&json!({ "code": code, "approve": true, "identity_email": OWNER, "identity_mode": "self" }))
+        .await;
+    assert_ne!(r.status_code(), 200, "{}", r.text());
 }

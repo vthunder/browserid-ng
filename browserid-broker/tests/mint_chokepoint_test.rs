@@ -360,17 +360,10 @@ fn issuance_call_sites_are_registered() {
     let text = std::fs::read_to_string(registrar_src.join("agent_provision.rs")).unwrap();
     assert!(text.contains("authorize_agent_mint"), "agent_provision.rs signs without the host's chokepoint");
     let glue = std::fs::read_to_string(src.join("registrar_glue.rs")).unwrap();
-    // The cookie-session form of the chokepoint (bean 71vt): the level
-    // check plus the enrolled-device rule, in account_auth.rs.
-    assert!(
-        glue.contains("authorize_mint_for_session("),
-        "registrar_glue's authorize_agent_mint does not consult the session chokepoint"
-    );
-    let auth = std::fs::read_to_string(src.join("account_auth.rs")).unwrap();
-    assert!(
-        auth.contains("crate::mint::authorize_mint(rec, level)"),
-        "authorize_mint_for_session no longer starts from authorize_mint"
-    );
+    // Both forms of the chokepoint (bean 71vt): the session's own level
+    // for the cookie, the account's mint rule for a key-signed call.
+    assert!(glue.contains("crate::mint::authorize_mint(&for_mint, level)"), "registry_glue's authorize_agent_mint does not consult authorize_mint");
+    assert!(glue.contains("authorize_mint_on_login_key(&for_mint, met)"), "registry_glue's authorize_agent_mint does not apply the mint rule to a key-signed call");
 }
 
 /// hg2j store scope: revoke_user_certs_for_email flips ONLY the (user, email)

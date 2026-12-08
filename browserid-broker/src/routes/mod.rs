@@ -443,7 +443,7 @@ where
 /// hash to paste here.
 const INLINE_SCRIPT_HASHES: &[&str] = &[
     "'sha256-dJ1mZHgcyJGTgkMS6tQ+zxe5AtKXHXIuYwXrE0ZqTRU='", // account.html
-    "'sha256-i4U7yMkQjl2LyGDlort5YKSJ1vVjrNdTqv3MwEi0X2I='", // authorize.html
+    "'sha256-5CCVBhp/LfP2F26F0+iFjZovf18lF5afSyHesL+TecE='", // authorize.html
     "'sha256-h25MGhkEN30ABb7t8BOZJF5F4mKlv2vDvTPI7jfEsrA='", // consent.html
     "'sha256-BsrrX7K7ju9+1BRkiBPUrOiGM3NRGzylCP/gwg5h22Y='", // /sign_in (SIGN_IN_HTML)
 ];

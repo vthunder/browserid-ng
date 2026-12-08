@@ -1,18 +1,18 @@
 ---
 # browserid-ng-0vdu
 title: 'Account authentication policy: add-a-device bar (password | 2 proofs | approval), login key as device credential for registry + fallback IdP, policy as data'
-status: draft
+status: completed
 type: epic
 priority: high
 created_at: 2026-09-14T20:25:25Z
-updated_at: 2026-09-15T16:12:47Z
+updated_at: 2026-12-08T23:04:29Z
 parent: browserid-ng-9yyk
 ---
 
 Design in docs/plans/2026-09-14-account-authentication-policy-draft.md (review draft for Dan). Rulings so far (2026-09-12..14): password stays special (only proof that mints broker-vouched identities); add a device = password | two identity proofs | approval from enrolled device, and that one step also logs in the registry; enrolled login key suffices for the fallback IdP to re-issue SMTP/agent certs (co-location); bridged identities always re-prove live at the bridge; requirements configurable per account and later dynamic (signals), evaluated at registry enrol + authorize_mint. Reset is a separate later pass.
 
-- [ ] Dan reviews the draft
-- [ ] Spec changes (registry-api §4.2/§5.2.3, fallback-idp §3 co-location)
+- [x] Dan reviews the draft (closed by Dan 2026-12-09: the policy is in the registry spec and live)
+- [x] Spec changes (registry-api §4.2/§5.2.3, fallback-idp §3 co-location)
 - [x] Reset folded into the draft (2026-09-14): k = min(2,n) proofs, approval never; sets password only on completion; unverify unproven mailboxes, suspend agents, revoke all login keys
 
 Review decisions 2026-09-14: password is the account's own credential, not an identity proof; approval-enrolled keys may approve once the device has proven one identity (no timer); masked addresses as hints after one proof. Draft has mermaid diagrams (roles, device state machine, two add-device sequences, reset sequence).
@@ -31,3 +31,7 @@ All six build beans completed and deployed to browserid.me (commits eabbc6f, a9a
 2026-09-15 live test (Dan): a primary sign-in in a fresh browser blocked on the dialog's proofs screen with the issuer popup held open. Ruling: the add-a-device bar is PART of the sign-in — the dialog's enrol screen (code for a signed-in device, or the password; missing addresses named); cancel or an unreachable registry fails the sign-in and drops the fresh certs. Shipped in caad2be. Follow-up: Playwright cannot reach the enrol screen (every e2e sign-in has a broker password; the mock primary signs no real certs) — needs a mock primary that issues verifiable device certs.
 
 2026-09-15 evening: cookie-session leak found by Dan (address list shown to an unadmitted incognito browser); client gate shipped; the server-side rule is scoped in docs/plans/2026-09-15-cookie-session-admission-handoff.md → bean 160l (fresh session).
+
+## Summary of Changes
+
+Closed 2026-12-09. All six build beans shipped 2026-09-15. What followed: 71vt (the web pages now issue on the login key; an enrolled device needs no password) and wmcl (the dialog as a pure wallet).

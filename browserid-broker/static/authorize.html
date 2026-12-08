@@ -1003,7 +1003,7 @@ async function pvApproveDelegated() {
         ? { uri: prep.status_uri, idx: g.status_idx } : null;
       warrants.push(await signDeviceWarrant(config, grantor, grantee, prep.holder, g.audience, g.scopes || [], statusRef));
     }
-    await post('/agent-provision/complete', {
+    await completeProvision( {
       code: pv.code, approve: true, identity_email: grantor, warrants, config_cert: config.cert,
     });
     pvLandOnAccount({
@@ -1213,7 +1213,7 @@ async function pvApproveIdentity(mode) {
       }
       status.textContent = 'Creating…';
     }
-    await post('/agent-provision/complete', {
+    await completeProvision( {
       code: pv.code, approve: true, stage: 'identity', identity_email: identityEmail,
       identity_mode: mode,
       ...(asMe ? {} : { handle: chosenName }),
@@ -1286,7 +1286,7 @@ async function pvApproveGrants() {
       warrants.push(await signDeviceWarrant(config, grantorEmail, agentEmail, prep.holder, g.audience, g.scopes || [], statusRef));
     }
     status.textContent = 'Approving…';
-    await post('/agent-provision/complete', {
+    await completeProvision( {
       code: pv.code, approve: true, stage: 'grants',
       grantor: grantorEmail, warrants, config_cert: config.cert,
     });
@@ -1307,7 +1307,7 @@ async function pvApproveGrants() {
 // delivered on its next poll.
 async function pvDenyGrants() {
   try {
-    await post('/agent-provision/complete', { code: pv.code, approve: false, stage: 'grants' });
+    await completeProvision( { code: pv.code, approve: false, stage: 'grants' });
   } catch (e) { /* best effort */ }
   pv.grantsResolved = true;
   pv.grantsDenied = true;
@@ -1319,7 +1319,7 @@ async function pvDenyGrants() {
 // Deny (A8): the requester is told immediately via its poll — it never sits
 // waiting for the request to expire.
 async function pvDeny() {
-  try { await post('/agent-provision/complete', { code: pv.code, approve: false }); } catch (e) { /* best effort */ }
+  try { await completeProvision( { code: pv.code, approve: false }); } catch (e) { /* best effort */ }
   pv.view = 'denied';
   pvRender();
   presentAnswer({ status: 'denied' });
@@ -1327,6 +1327,20 @@ async function pvDeny() {
 
 // Right after a password sign-in: log the page in to the registry while the
 // password is in hand, so the browser's login key exists for the account page.
+// The approval itself: signed by this browser's login key when it has one
+// (bean 71vt), so the device is what approves; else on the session, which
+// counts for a password typed in it. A refusal on the key falls back to the
+// session once, for a browser whose key is not on this account.
+async function completeProvision(body) {
+  try {
+    const r = await window.Registry.callStored('POST', '/agent-provision/complete', body);
+    if (r) return r;
+  } catch (e) {
+    if (!(e.status === 401 || e.status === 403)) throw e;
+  }
+  return post('/agent-provision/complete', body);
+}
+
 // Certs for a broker-rooted identity: on this browser's login key when it
 // has one (bean 71vt), else on the session.
 async function issueCerts(body) {

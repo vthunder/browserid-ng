@@ -27,6 +27,10 @@ pub struct AuthedUser {
     /// admitted: what lets the host apply the account's mint rule to the
     /// device (bean 71vt).
     pub login_key_id: Option<u64>,
+    /// The call was signed by that login key (registry session + `Proof`),
+    /// not carried by the cookie: the device itself is asking, and the
+    /// host judges it by the account's mint rule (bean 71vt).
+    pub key_signed: bool,
     /// The identities this session proved itself.
     pub proved_emails: Vec<String>,
 }

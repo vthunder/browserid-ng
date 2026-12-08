@@ -5,7 +5,7 @@ status: in-progress
 type: feature
 priority: normal
 created_at: 2026-08-28T21:00:26Z
-updated_at: 2026-12-08T22:27:06Z
+updated_at: 2026-12-08T23:14:04Z
 parent: browserid-ng-9yyk
 blocked_by:
     - browserid-ng-d0xb
@@ -133,3 +133,9 @@ Still open, each needs Dan:
 - [ ] agent-provision/complete and FedCM still accept the cookie of an enrolled browser without a key-signed request (9mfw is the bean for moving the agent lanes).
 - [ ] An enrolled browser whose 30-day cookie expired still has to re-prove an address before the dialog does anything (v2nb: certs are never a sign-in credential). A login key is one by the spec; opening the issuer session from the key would finish the model.
 - [ ] bjiv: the cold chooser from the local cache (expired session) is still there; ig9p: keep or scrap; 0vdu: still 'draft' with two unchecked review boxes.
+
+## 2026-12-09 (decisions with Dan)
+
+- [x] Agent approvals: the card signs /agent-provision/complete with the login key; a key-signed call is judged by the account's mint rule; the cookie counts only for a password typed in that session. FedCM keeps the session-bound-key standing (Dan: keep it working).
+- [x] ig9p enforced; 0vdu closed; bjiv folded into wmcl.
+- The level field, the pure-wallet restructure and 'the login key keeps a browser signed in' are now wmcl, which Dan wants next.

@@ -571,6 +571,7 @@ impl<U: UserStore, S: SessionStore> RegistrarHost for BrokerRegistrarHost<U, S> 
                 password_proven: s.level == crate::store::SessionLevel::Full,
                 admitted: s.admitted(),
                 login_key_id: s.login_key_id,
+                key_signed: false,
                 proved_emails: s.proved_emails.clone(),
                 csrf_token: s.csrf_token,
             })
@@ -608,11 +609,17 @@ impl<U: UserStore, S: SessionStore> RegistrarHost for BrokerRegistrarHost<U, S> 
         } else {
             rec.clone()
         };
-        // The same decision `/device/issue` makes: the session's level, or
-        // the device's standing as an enrolled one (bean 71vt).
-        let decision = crate::account_auth::authorize_mint_for_session(
-            self.user_store.as_ref(), user_id, level, user.login_key_id, &for_mint)
-            .map_err(|e| RegistrarError::Internal(e.to_string()))?;
+        // The same decision `/device/issue` makes (bean 71vt): a call the
+        // device signed with its login key is judged by the account's mint
+        // rule; the cookie carries only what the session proved itself.
+        let decision = if user.key_signed {
+            let met = crate::account_auth::mint_rule_met_for_session(
+                self.user_store.as_ref(), user_id, user.login_key_id, &rec.email)
+                .map_err(|e| RegistrarError::Internal(e.to_string()))?;
+            crate::mint::authorize_mint_on_login_key(&for_mint, met)
+        } else {
+            crate::mint::authorize_mint(&for_mint, level)
+        };
         Ok(match decision {
             MintDecision::Allow => MintVerdict::Allow {
                 ttl: chrono::Duration::days(browserid_core::device::DEVICE_CERT_VALIDITY_DAYS),

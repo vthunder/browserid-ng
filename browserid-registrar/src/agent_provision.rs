@@ -804,6 +804,7 @@ pub async fn prepare(
 
 #[derive(Deserialize)]
 pub struct CompleteBody {
+#[serde(default)]
     pub csrf: String,
     pub code: String,
     pub approve: bool,
@@ -886,14 +887,47 @@ pub struct CompleteResponse {
 /// POST /agent-provision/complete — the verify page, after the human approves.
 /// Session + CSRF authenticated. On approval the IdP signs an agent device cert
 /// over the requested pubkey for the session-owned identity.
+///
+/// Two callers (bean 71vt). An enrolled browser signs the call with its
+/// login key (registry session + `Proof`, as at `/device/issue`): the device
+/// is asking, and no CSRF token is involved. Otherwise the cookie session,
+/// which counts for what it proved itself (a password typed in it).
 pub async fn complete(
     State(state): State<Arc<RegistrarState>>,
     cookies: Cookies,
-    Json(req): Json<CompleteBody>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
 ) -> Result<Json<CompleteResponse>, RegistrarError> {
     require_enabled(&state)?;
-    let user = require_session(&state, &cookies)?;
-    require_csrf(&user, &req.csrf)?;
+    // Who is asking comes before what is asked: an anonymous caller learns
+    // nothing about the body's shape.
+    let parse = |body: &[u8]| -> Result<CompleteBody, RegistrarError> {
+        serde_json::from_slice(body)
+            .map_err(|e| RegistrarError::ValidationError(format!("bad request body: {e}")))
+    };
+    let (user, req) = if headers.contains_key(axum::http::header::AUTHORIZATION) {
+        let bh = crate::session::b64url_sha256_pub(&body);
+        let (session, key, _proof) = crate::session::verify_session_call(
+            &state, &headers, "POST", "/agent-provision/complete", Some(&bh),
+        )
+        .await
+        .map_err(|e| RegistrarError::PolicyRefused(format!("registry session: {e:?}")))?;
+        let user = AuthedUser {
+            user_id: session.user_id,
+            csrf_token: String::new(),
+            password_proven: false,
+            admitted: true,
+            login_key_id: Some(key.id),
+            key_signed: true,
+            proved_emails: Vec::new(),
+        };
+        (user, parse(&body)?)
+    } else {
+        let user = require_session(&state, &cookies)?;
+        let req = parse(&body)?;
+        require_csrf(&user, &req.csrf)?;
+        (user, req)
+    };
 
     // Two-stage approval (eywc): which record state this call may act on.
     let stage = match req.stage.as_deref() {
