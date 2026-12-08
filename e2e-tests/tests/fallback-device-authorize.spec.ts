@@ -68,6 +68,15 @@ async function toPasswordForm(page: Page) {
   await expect(page.locator('#login-form')).toBeVisible();
 }
 
+// Opens the page and waits until it has asked for its code. A code read
+// earlier can be one an earlier step left pending for the same address, and
+// the newest code replaces that one.
+async function openCodeFirst(page: Page, baseURL: string, email: string): Promise<void> {
+  const staged = page.waitForResponse((r) => r.url().includes('/wsapi/stage_mailbox_code'));
+  await page.goto(pageUrl(baseURL, email));
+  await staged;
+}
+
 async function mailboxCode(context: BrowserContext, baseURL: string, email: string): Promise<string> {
   let code: string | undefined;
   await expect.poll(async () => {
@@ -242,7 +251,7 @@ test.describe('fallback device-authorize: mailed code first', () => {
   test('a never-seen address gets certs and a registry login from the code alone', async ({ context, page, baseURL }) => {
     const email = uniqueEmail('new');
     await stubReturn(page);
-    await page.goto(pageUrl(baseURL!, email));
+    await openCodeFirst(page, baseURL!, email);
     await expect(page.locator('#mcode-form')).toBeVisible();
     await page.fill('#mcode', await mailboxCode(context, baseURL!, email));
     await page.click('#mcode-btn');
@@ -256,7 +265,7 @@ test.describe('fallback device-authorize: mailed code first', () => {
     await createAccount(context, baseURL!, email);
     await context.clearCookies();
     await stubReturn(page);
-    await page.goto(pageUrl(baseURL!, email));
+    await openCodeFirst(page, baseURL!, email);
     await page.fill('#mcode', await mailboxCode(context, baseURL!, email));
     await page.click('#mcode-btn');
 
@@ -287,7 +296,7 @@ test.describe('fallback device-authorize: mailed code first', () => {
     await a.waitForSuccess();
 
     await stubReturn(page);
-    await page.goto(pageUrl(baseURL!, email));
+    await openCodeFirst(page, baseURL!, email);
     await page.fill('#mcode', await mailboxCode(context, baseURL!, email));
     await page.click('#mcode-btn');
     await expect(page.locator('#add-code')).not.toHaveText('···-···');
@@ -311,7 +320,7 @@ test.describe('fallback device-authorize: mailed code first', () => {
     await createAccount(context, baseURL!, email);
     await context.clearCookies();
     await stubReturn(page);
-    await page.goto(pageUrl(baseURL!, email));
+    await openCodeFirst(page, baseURL!, email);
     await page.fill('#mcode', await mailboxCode(context, baseURL!, email));
     await page.click('#mcode-btn');
     await page.click('#add-not-mine');
@@ -330,7 +339,7 @@ test.describe('fallback device-authorize: mailed code first', () => {
     await createAccount(context, baseURL!, email);
     await context.clearCookies();
     await stubReturn(page);
-    await page.goto(pageUrl(baseURL!, email));
+    await openCodeFirst(page, baseURL!, email);
     await page.fill('#mcode', await mailboxCode(context, baseURL!, email));
     await page.click('#mcode-btn');
     await page.click('#add-password');
@@ -349,7 +358,7 @@ test.describe('fallback device-authorize: mailed code first', () => {
     await createAccount(context, baseURL!, email);
     await context.clearCookies();
     await stubReturn(page);
-    await page.goto(pageUrl(baseURL!, email));
+    await openCodeFirst(page, baseURL!, email);
     await page.fill('#mcode', await mailboxCode(context, baseURL!, email));
     await page.click('#mcode-btn');
     await expect(page.locator('#add')).toBeVisible();
