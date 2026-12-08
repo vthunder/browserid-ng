@@ -28,14 +28,27 @@ env:
   BROWSERID_INSECURE_OFFLINE_DNS_FOR_TESTS: "1"
 
 jobs:
+  # Two jobs so the wall time is the slower half: the broker's 50 test
+  # binaries are most of the compile. Each package set is tested with the
+  # features it is built with on its own, as the Dockerfile builds the broker.
   rust:
-    name: rc / rust
+    name: rc / rust (${{ matrix.part }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [broker, rest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The same toolchain as the Dockerfile's builder stage; checked below.
       - uses: dtolnay/rust-toolchain@633c1125191e55c620c8ae7d364073c0ead621c1 # 1.93.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Bump when a profile changes: the key does not cover profiles, and
+          # an exact hit is never saved again, so the cache would keep
+          # artifacts no build uses (v1: dependencies optimized, 2026-12-08).
+          prefix-key: v1-rust
+          key: ${{ matrix.part }}
       - name: toolchain is exactly the one the Dockerfile's pinned image carries
         run: |
           ref="$(sed -nE 's/^FROM (rust:[^ ]+) AS builder.*/\1/p' Dockerfile | head -1)"
@@ -44,9 +57,14 @@ jobs:
           have="$(rustc --version | awk '{print $2}')"
           echo "Dockerfile tag $tag, image carries $img, this job runs $have"
           [ "$tag" = "$img" ] && [ "$img" = "$have" ] || { echo "::error::toolchain mismatch: tag $tag, image $img, CI $have"; exit 1; }
-      - name: workspace tests
-        run: cargo test --workspace --locked
+      - name: broker tests
+        if: matrix.part == 'broker'
+        run: cargo test --locked -p browserid-broker
+      - name: every other crate's tests
+        if: matrix.part == 'rest'
+        run: cargo test --workspace --exclude browserid-broker --locked
       - name: conformance vectors (core + hosted verifier)
+        if: matrix.part == 'rest'
         run: |
           cargo test --locked -p browserid-core --test audit_2026_11_ws2_generate --test audit_2026_11_ws2_runner -- --nocapture
           cargo test --locked -p browserid-verifier --test audit_2026_11_ws2_runner -- --nocapture
