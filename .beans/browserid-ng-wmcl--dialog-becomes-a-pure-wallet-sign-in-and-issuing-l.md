@@ -5,7 +5,7 @@ status: todo
 type: feature
 priority: high
 created_at: 2026-12-08T22:59:30Z
-updated_at: 2026-12-08T23:04:29Z
+updated_at: 2026-12-08T23:18:51Z
 parent: browserid-ng-9yyk
 ---
 
@@ -13,7 +13,7 @@ Decided by Dan 2026-12-08: do this as soon as the remaining 71vt items are settl
 
 Why: the dialog and the sign-in page each implement password, mailed code, add-this-browser, reset and the bridges. Two paths for the same thing is what hid the password-less bugs (eepj).
 
-- [ ] Audit: what the dialog does that the sign-in page does not (add an address, primary hand-offs, parent substitution, reset by proofs, managed disclosure, anything else); size the work
+- [x] Audit: what the dialog does that the sign-in page does not (see Audit section below)
 - [ ] Plan back to Dan before building
 - [ ] Build, moving the browser tests with it
 - [ ] Delete the dialog's duplicate sign-in screens and the cookie endpoints only it used
@@ -28,3 +28,33 @@ Notes: I suggested having the scripted staging run (mbag) first as a safety net;
 - Agent approvals: the card signs with the login key; from an enrolled browser the server requires that; the cookie counts only for a password typed in that session (to build before this bean, under 71vt).
 
 - [ ] bjiv: the chooser reads the registry's roster; delete the remembered-chooser cache (recallAccountEmails)
+
+## Audit 2026-12-09 (read-only sweep by a subagent; line refs not re-checked by me)
+
+Blocker: /device-authorize is in the strict CSP tier (X-Frame-Options DENY, frame-ancestors 'none'; routes/mod.rs csp_tier). Only /authorize may be framed, by the same origin. The page also returns only via window.opener or by navigating to return_url; neither works inside the dialog's iframe.
+
+Already in the sign-in page: password, mailed code, add-this-browser after a mailed code (approval or password), reset after a mailed-code proof, 'Not your account?', password before linking a bridge, re-verify a stale address, Google and Bluesky (popup only).
+
+Missing from the sign-in page:
+- cold 'forgot password' (stage/complete_signin_code)
+- reset by identity proofs (page says 'finish at origin')
+- same-tab fallback when a bridge popup is blocked (dialog has one)
+- add an address to the account
+- primary<->secondary transition states (page ignores address_info.state)
+- it passes no holder (issuer assigns a fresh one); the dialog keeps one holder per browser
+- it always asks for a click on a live session; issues by cookie only
+
+Stays in the dialog as wallet work: keys, presentations, /access/mint, primary IdP popups (already driven the native way), consent/admission cards, managed disclosure, takeover prompt, parent substitution logic.
+
+Account reads the dialog takes from the cookie today, to move to key-signed calls:
+- list_emails (chooser: roster, agents, derived, proof class): /api/v1 roster has only identity + state
+- browser_holder: /api/v1/holders gives prefixes
+- parent_of / set_parent: no /api/v1 route; needs a spec section
+- auth_with_presentation (join a primary to the account, finish holder moves): no /api/v1 route; account/attach probably covers it (unverified)
+- registry_login_hints / registry_login_proofs: the registry login page's backend
+
+Tests: 19 of 27 e2e specs (about 110 tests, upper bound) drive the dialog's own sign-in screens; 2 specs (21 tests) already drive /device-authorize.
+
+Native caller of the page today: the Electron wallet (wallet/src/bootstrap.js), return_url lane only, picks up the login token. Correction to my earlier note: I have not confirmed which client, if any, issues on the login key apart from the web pages since 71vt.
+
+Fits the spec as: the sign-in page for a first proof or adding the device; key-signed re-issue (fallback-idp §3.3) for mailbox and agent addresses once enrolled, which the dialog already does since 71vt.
