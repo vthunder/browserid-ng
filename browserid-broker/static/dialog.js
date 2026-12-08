@@ -1121,10 +1121,17 @@
   /// session already owns the address it proves control by itself — set the
   /// password in-session, no mailed code (browserid-ng-iudv). Otherwise the
   /// unified sign-in code screen sets it (8gqm: the one code-mailing lane).
+  ///
+  /// A browser that already holds certs for the address was added to the
+  /// account once (a mailed code is a whole sign-up, bean zjyw): it signs in
+  /// on those, as a bridged address does, and is not asked for a password
+  /// the account never had (browserid-ng-eepj).
   async function handleNoPasswordTransition(email) {
     state.email = email;
     document.querySelectorAll('.email-display').forEach(el => el.textContent = email);
     if (await sessionOwnsEmail(email)) {
+      const issuer = state.brokerDomain || location.hostname;
+      if (await storedDevicePair(issuer, email)) return await completeSignIn(email);
       showScreen('setPassword');
       return;
     }

@@ -52,7 +52,34 @@ test.describe('New User Signup Flow', () => {
     await dialogPage.waitForSuccess();
   });
 
-  test('a mailed code alone does not open an account that has a password', async ({ dialogPage, request }) => {
+  test('an account made with a code signs in again here without choosing a password', async ({ dialogPage, request }) => {
+    const email = generateTestEmail();
+    const baseUrl = process.env.BROKER_URL || 'http://localhost:3000';
+    const page = dialogPage.page;
+    await dialogPage.goto('http://example.com');
+    await dialogPage.enterEmail(email);
+    await dialogPage.waitForScreen('verify');
+    const pending = await (await request.get(
+      `${baseUrl}/wsapi/test/pending_verification?email=${encodeURIComponent(email)}&type=mailbox_proof`
+    )).json();
+    await dialogPage.enterVerificationCode(pending.code);
+    await dialogPage.waitForSuccess();
+
+    // The same browser, a second request (another site, or an approval):
+    // it is already a device of the account (bean eepj).
+    await page.goto(`/dialog/dialog.html?origin=${encodeURIComponent('http://other.example.com')}`);
+    await page.waitForSelector('#email-screen.active, #pick-email-screen.active', { timeout: 10000 });
+    if (await page.locator('#pick-email-screen.active').count()) {
+      await page.click('#pick-email-form button[type="submit"]');
+    } else {
+      await dialogPage.enterEmail(email);
+    }
+    await page.waitForSelector('#success-screen.active, #set-password-screen.active, #password-screen.active, #error-screen.active', { timeout: 15000 });
+    await expect(page.locator('#set-password-screen')).not.toHaveClass(/active/);
+    await expect(page.locator('#success-screen')).toHaveClass(/active/);
+  });
+
+  test('a mailed code alone does not open an account that has a password',async ({ dialogPage, request }) => {
     const email = generateTestEmail();
     const password = generateTestPassword();
     const baseUrl = process.env.BROKER_URL || 'http://localhost:3000';
