@@ -5,7 +5,7 @@ status: todo
 type: feature
 priority: high
 created_at: 2026-12-07T21:20:05Z
-updated_at: 2026-12-07T21:20:05Z
+updated_at: 2026-12-08T14:43:36Z
 blocked_by:
     - browserid-ng-zjyw
 ---
@@ -31,3 +31,10 @@ Four bugs reached production on cutover day because the rehearsal did not includ
 - [ ] Release workflow in the five repos: checks -> build once, push image by sha -> deploy staging -> scripted run -> promote the same image to production on approval (shared with at88)
 - [ ] Decide what staging's daemon follows (its own chain/app id) and how it is reset
 - [ ] Update CLAUDE.md release section, runbook and memory; remove the v2-image workflows once replaced
+
+## 2026-12-08 (Dan): scope and promote
+
+- Promote is manual and not per push: several pushes go to staging, Dan tests by hand, then promotes when satisfied. No automatic promote planned.
+- The scripted staging run is split out (browserid-ng-mbag); this bean is only the staging setup.
+- Dan is undecided on whether to do this now (cost vs return). Will not grow a host to 4 GB for it.
+- Measured 2026-12-08: hobby host 1 vCPU / 1 GB, 406 MB available, 205 MB swap in use, 18 containers totalling about 170 MB; the three rehearsal apps use about 35 MB. Identity host 1 vCPU / 2 GB, 1 GB available. Memory is not the limit; one vCPU serializing deploys (about 90 s each) is.
