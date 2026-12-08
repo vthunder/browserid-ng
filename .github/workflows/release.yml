@@ -1,13 +1,19 @@
-# Push to main = release. Every release-candidate check runs once on the
-# pushed commit; each app whose files changed since the last successful
-# release then deploys, and only if every check passed. A failed check
-# blocks the deploy, not the push: main can be briefly ahead of production,
-# and the next push (or a re-run) picks the change up again, because
-# "changed" is measured from the last successful release, not from the
-# previous push.
+# Push to main = STAGE. Every release-candidate check runs once on the
+# pushed commit; each app whose files changed since the last successful run
+# is then built and pushed as :<commit> and :staging, and only if every
+# check passed. The broker is also deployed to the staging broker
+# (id-staging.dsp.fyi, hobby host). Nothing here touches production.
 #
-# Deploy workflows keep workflow_dispatch for a manual deploy that skips the
-# checks.
+# Production changes only through promote.yml, started by hand: it deploys
+# whatever is tagged :staging, by digest, without rebuilding. So main can be
+# several pushes ahead of production; a promote carries all of them.
+#
+# A failed check blocks the staging, not the push: the next push (or a
+# re-run) picks the change up again, because "changed" is measured from the
+# last successful run, not from the previous push.
+#
+# The stage workflows keep workflow_dispatch to stage one app by hand
+# without the checks.
 name: release
 
 on:
@@ -15,7 +21,8 @@ on:
     branches: [main]
   workflow_dispatch: {}
 
-# One release at a time, never cancelled half-way through a deploy.
+# One release or promote at a time (promote.yml shares the group), never
+# cancelled half-way through a deploy.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -60,57 +67,59 @@ jobs:
             if [ "$files" = ALL ] || grep -qE "$2" <<<"$files"; then v=true; else v=false; fi
             echo "$1=$v" | tee -a "$GITHUB_OUTPUT"
           }
-          app broker          '^(browserid-(core|registrar|broker|agent|rp)/|Cargo\.toml$|Cargo\.lock$|Dockerfile$|\.github/workflows/deploy-broker\.yml$)'
-          app guestbook       '^(guestbook-mcp/|\.github/workflows/deploy-guestbook\.yml$)'
-          app mcp-demo        '^(mcp-demo/|sdk/mcp-auth/|\.github/workflows/deploy-mcp-demo\.yml$)'
-          app python-mcp-demo '^(python-mcp-demo/|sdk/python-mcp-auth/|\.github/workflows/deploy-python-mcp-demo\.yml$)'
-          app wallet          '^(wallet-service/|sdk/agent/|sdk/js/|\.github/workflows/deploy-wallet\.yml$)'
-          app www             '^(marketing/|\.github/workflows/deploy-www\.yml$)'
+          app broker          '^(browserid-(core|registrar|broker|agent|rp)/|Cargo\.toml$|Cargo\.lock$|Dockerfile$|\.github/workflows/stage-broker\.yml$)'
+          app guestbook       '^(guestbook-mcp/|\.github/workflows/stage-guestbook\.yml$)'
+          app mcp-demo        '^(mcp-demo/|sdk/mcp-auth/|\.github/workflows/stage-mcp-demo\.yml$)'
+          app python-mcp-demo '^(python-mcp-demo/|sdk/python-mcp-auth/|\.github/workflows/stage-python-mcp-demo\.yml$)'
+          app wallet          '^(wallet-service/|sdk/agent/|sdk/js/|\.github/workflows/stage-wallet\.yml$)'
+          app www             '^(marketing/|\.github/workflows/stage-www\.yml$)'
 
   checks:
     uses: ./.github/workflows/release-candidate.yml
 
-  deploy-broker:
+  stage-broker:
     needs: [changes, checks]
     if: needs.changes.outputs.broker == 'true'
-    uses: ./.github/workflows/deploy-broker.yml
+    uses: ./.github/workflows/stage-broker.yml
     secrets: inherit
     permissions: { contents: read, packages: write }
 
-  deploy-guestbook:
+  stage-guestbook:
     needs: [changes, checks]
     if: needs.changes.outputs.guestbook == 'true'
-    uses: ./.github/workflows/deploy-guestbook.yml
+    uses: ./.github/workflows/stage-guestbook.yml
     secrets: inherit
     permissions: { contents: read, packages: write }
 
-  deploy-mcp-demo:
+  stage-mcp-demo:
     needs: [changes, checks]
     if: needs.changes.outputs.mcp-demo == 'true'
-    uses: ./.github/workflows/deploy-mcp-demo.yml
+    uses: ./.github/workflows/stage-mcp-demo.yml
     secrets: inherit
     permissions: { contents: read, packages: write }
 
-  deploy-python-mcp-demo:
+  stage-python-mcp-demo:
     needs: [changes, checks]
     if: needs.changes.outputs.python-mcp-demo == 'true'
-    uses: ./.github/workflows/deploy-python-mcp-demo.yml
+    uses: ./.github/workflows/stage-python-mcp-demo.yml
     secrets: inherit
     permissions: { contents: read, packages: write }
 
-  deploy-wallet:
+  stage-wallet:
     needs: [changes, checks]
     if: needs.changes.outputs.wallet == 'true'
-    uses: ./.github/workflows/deploy-wallet.yml
+    uses: ./.github/workflows/stage-wallet.yml
     secrets: inherit
     permissions: { contents: read, packages: write }
 
-  deploy-www:
+  stage-www:
     needs: [changes, checks]
     if: needs.changes.outputs.www == 'true'
-    uses: ./.github/workflows/deploy-www.yml
+    uses: ./.github/workflows/stage-www.yml
     secrets: inherit
     permissions: { contents: read, packages: write }
 
   # npm and PyPI publishing is publish.yml, which runs by itself after this
-  # workflow succeeds (the registries refuse it as a job of this one).
+  # workflow succeeds (the registries refuse it as a job of this one). So a
+  # version bump publishes once it passes the checks on main, before any
+  # promote.

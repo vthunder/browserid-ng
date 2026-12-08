@@ -1,5 +1,12 @@
+# STAGE: builds this app's image, pushes it as :<commit> and :staging,
+# and deploys nothing (this app has no staging copy).
+# Production changes only through promote.yml, which deploys the image
+# tagged :staging, by digest, without rebuilding.
+# (Comments below that speak of deploying describe the one-time dokku
+# setup of the production app.)
+#
 # Build the MCP-auth demo in CI and deploy the IMAGE to dokku — same pattern
-# as deploy-guestbook.yml (the host never builds; git:from-image pulls it).
+# as stage-guestbook.yml (the host never builds; git:from-image pulls it).
 #
 # One-time setup (on the id-host, done at first deploy via mini-ops):
 #     dokku apps:create mcp-demo
@@ -15,10 +22,10 @@
 # no-op unless DOKKU_HOST is set + the CI key is authorized (bean o7ip); the
 # working release path is a manual `git:from-image` with the mini-ops key.
 
-name: deploy-mcp-demo
+name: stage-mcp-demo
 
 # Runs from release.yml after every release-candidate check passed on the
-# pushed commit, when this app's files changed. workflow_dispatch deploys
+# pushed commit, when this app's files changed. workflow_dispatch stages
 # by hand without the checks (escape hatch).
 on:
   workflow_call: {}
@@ -32,7 +39,7 @@ env:
   IMAGE: ghcr.io/vthunder/browserid-ng/mcp-demo
 
 jobs:
-  build-and-deploy:
+  build-and-stage:
     # Only the canonical repo deploys/publishes (forks run this file too).
     if: github.repository == 'vthunder/browserid-ng'
     runs-on: ubuntu-latest
@@ -64,37 +71,8 @@ jobs:
           push: true
           tags: |
             ${{ env.IMAGE }}:${{ github.sha }}
-            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:staging
+          # promote.yml reads the commit back from this label.
+          labels: org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-
-      - name: Join the tailnet (the host's SSH is not reachable from the internet)
-        if: ${{ vars.DOKKU_HOST != '' }}
-        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: tag:ci
-          # 1.106 is the first release whose WireGuard handshakes include ML-KEM-768.
-          version: 1.106.3
-          ping: ${{ vars.DOKKU_HOST }}
-      - name: Deploy to dokku
-        if: ${{ vars.DOKKU_HOST != '' }}
-        env:
-          DOKKU_SSH_KEY: ${{ secrets.DOKKU_SSH_KEY }}
-          DOKKU_HOST: ${{ vars.DOKKU_HOST }}
-          DOKKU_KNOWN_HOSTS: ${{ vars.DOKKU_KNOWN_HOSTS }}
-        run: |
-          mkdir -p ~/.ssh
-          echo "$DOKKU_SSH_KEY" > ~/.ssh/dokku_key
-          chmod 600 ~/.ssh/dokku_key
-          # The host key is pinned (repo variable), and only its RSA key is accepted.
-          echo "$DOKKU_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          # `git:from-image` exits 1 on an unchanged image digest — a re-run of an
-          # already-released sha is a no-op, not a failure.
-          out=$(ssh -i ~/.ssh/dokku_key -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=rsa-sha2-512 \
-            "dokku@$DOKKU_HOST" git:from-image mcp-demo "$IMAGE:$GITHUB_SHA" 2>&1) \
-            || { echo "$out" | grep -q "No changes detected" \
-                 && echo "no-op: image digest unchanged (already deployed)" \
-                 || { echo "$out" | tail -30; exit 1; }; }
-          echo "$out" | tail -5

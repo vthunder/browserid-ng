@@ -6,25 +6,27 @@
 #   make audit            cargo-audit + npm audit + pip-audit + gitleaks (CI: supply-chain.yml)
 #   make fuzz-smoke       run every cargo-fuzz target for FUZZ_SECS (default 60) — see fuzz/README.md
 #   make fuzz-smoke-install  (dev box) install the weekly launchd agent org.sandmill.fuzz-smoke
-#   make push             push HEAD to origin (triggers the CI image builds)
+#   make push             push HEAD to origin (on main: runs the checks, then stages)
 #   make watch            watch CI runs for HEAD until they all finish
-#   make release          release HEAD's images to dokku (all apps)
-#   make release-<app>    one app: broker | www | wallet | mcp-demo | python-mcp-demo | guestbook
-#   make deploy           push + watch (CI releases the images itself)
+#   make deploy           push + watch
+#   make promote-plan     list what a promote would change in production
+#   make promote          deploy what is staged to production (APPS=broker,www to pick)
+#   make release-<app>    fallback by hand: broker | www | wallet | mcp-demo | python-mcp-demo | guestbook
 #
-# Deploy model: CI builds GHCR images per app (.github/workflows/deploy-*.yml)
-# and releases them itself (browserid-ng-ci dokku key, fixed 2026-08-11 — bean
-# o7ip). `release` is the manual fallback via the mini-ops key, e.g. for
-# re-releasing an already-built image. `git:from-image` exits 1 on an unchanged
-# image digest ("No changes detected") — expected when an app's paths didn't
-# change — so release targets tolerate it.
+# Release model (.github/workflows/release.yml, promote.yml): a push to main
+# runs every check, then builds each changed app's image and tags it
+# :staging; the broker also goes to the staging broker (id-staging.dsp.fyi).
+# Production changes only on `make promote`, which deploys the staged images
+# by digest without rebuilding. `release-<app>` is the manual fallback via
+# the mini-ops key for an already-built image. `git:from-image` exits 1 on an
+# unchanged image digest ("No changes detected"), so those targets tolerate it.
 
 SHA  := $(shell git rev-parse HEAD)
 HOST ?= dokku@browserid.me
 SSH  := ssh -i $(HOME)/.ssh/mini-ops -o StrictHostKeyChecking=accept-new
 REG  := ghcr.io/vthunder/browserid-ng
 
-.PHONY: release-check build test audit fuzz-smoke fuzz-smoke-install push watch release deploy publish-status \
+.PHONY: release-check build test audit fuzz-smoke fuzz-smoke-install push watch release deploy promote promote-plan publish-status \
         release-broker release-www release-wallet release-mcp-demo \
         release-python-mcp-demo release-guestbook
 
@@ -89,3 +91,13 @@ release-guestbook:       ; -$(SSH) $(HOST) git:from-image guestbook-mcp    $(REG
 release: release-broker release-www release-wallet release-mcp-demo release-python-mcp-demo release-guestbook
 
 deploy: push watch
+
+APPS ?= all
+promote-plan:
+	gh workflow run promote.yml --ref main -f apps=$(APPS) -f dry_run=true
+	@sleep 8; gh run watch $$(gh run list --workflow promote.yml --limit 1 --json databaseId -q '.[0].databaseId') --exit-status >/dev/null; \
+	  gh run view $$(gh run list --workflow promote.yml --limit 1 --json databaseId -q '.[0].databaseId') --log | grep -E ': (not selected|nothing staged|production already|[0-9a-f]+ -> )' | sed -E 's/^.*Z //'
+
+promote:
+	gh workflow run promote.yml --ref main -f apps=$(APPS)
+	@sleep 8; gh run watch $$(gh run list --workflow promote.yml --limit 1 --json databaseId -q '.[0].databaseId') --exit-status

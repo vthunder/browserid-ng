@@ -178,14 +178,14 @@ jobs:
           done
           echo "::error::${{ matrix.app }} image did not become healthy"; docker logs rc; exit 1
 
-  # The broker image: built exactly as deploy-broker builds it, probed
+  # The broker image: built exactly as stage-broker builds it, probed
   # under the production-shaped config (it must refuse to start on a
   # production domain without SMTP), then run in test mode for the
   # Playwright suite. The e2e therefore exercises the image that ships.
   #
   # The suite is split into shards, each with its own broker, so the wall
   # time is the slowest shard. The build shares its layer cache with
-  # deploy-broker (same Dockerfile, context and cache), so the deploy's
+  # stage-broker (same Dockerfile, context and cache), so the deploy's
   # own build is a cache hit and the image is compiled once per release.
   broker:
     name: rc / broker image + e2e (${{ matrix.shard }}/4)

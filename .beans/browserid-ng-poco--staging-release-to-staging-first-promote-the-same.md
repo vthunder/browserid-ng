@@ -1,11 +1,11 @@
 ---
 # browserid-ng-poco
 title: 'Staging: release to staging first, promote the same image to production'
-status: todo
+status: in-progress
 type: feature
 priority: high
 created_at: 2026-12-07T21:20:05Z
-updated_at: 2026-12-08T14:43:36Z
+updated_at: 2026-12-08T15:03:53Z
 blocked_by:
     - browserid-ng-zjyw
 ---
@@ -38,3 +38,11 @@ Four bugs reached production on cutover day because the rehearsal did not includ
 - The scripted staging run is split out (browserid-ng-mbag); this bean is only the staging setup.
 - Dan is undecided on whether to do this now (cost vs return). Will not grow a host to 4 GB for it.
 - Measured 2026-12-08: hobby host 1 vCPU / 1 GB, 406 MB available, 205 MB swap in use, 18 containers totalling about 170 MB; the three rehearsal apps use about 35 MB. Identity host 1 vCPU / 2 GB, 1 GB available. Memory is not the limit; one vCPU serializing deploys (about 90 s each) is.
+
+## 2026-12-08: built (v2 branch, not yet on main)
+
+- Dan: also rename, mingo is enough as the staging site. Names: id-staging / mingo-staging / da-staging on dsp.fyi (apps and hostnames).
+- Hobby host: the three apps renamed (apps:rename, storage moved), both old and new hostnames served with certificates, audit clean; sandmill-infra 963ceb4.
+- browserid-ng workflows: deploy-*.yml became stage-*.yml (build, push :<commit> and :staging; the broker also deploys to id-staging); promote.yml (by hand) deploys :staging by digest to production and moves :production and :latest; make promote / promote-plan; v2-image.yml removed.
+- publish.yml unchanged: a version bump still publishes when it passes the checks on main, before any promote.
+- Waiting on Dan: _browserid TXT records for the two new names; a browserid-ng CI key on the hobby host (hosts/hobby.conf excludes it today); go-ahead to put the workflows on main.
