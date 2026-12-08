@@ -1,11 +1,11 @@
 ---
 # browserid-ng-wmcl
 title: 'Dialog becomes a pure wallet: sign-in and issuing live only in the sign-in page'
-status: todo
+status: in-progress
 type: feature
 priority: high
 created_at: 2026-12-08T22:59:30Z
-updated_at: 2026-12-08T23:18:51Z
+updated_at: 2026-12-08T23:51:59Z
 parent: browserid-ng-9yyk
 ---
 
@@ -58,3 +58,18 @@ Tests: 19 of 27 e2e specs (about 110 tests, upper bound) drive the dialog's own 
 Native caller of the page today: the Electron wallet (wallet/src/bootstrap.js), return_url lane only, picks up the login token. Correction to my earlier note: I have not confirmed which client, if any, issues on the login key apart from the web pages since 71vt.
 
 Fits the spec as: the sign-in page for a first proof or adding the device; key-signed re-issue (fallback-idp §3.3) for mailbox and agent addresses once enrolled, which the dialog already does since 71vt.
+
+## Decisions 2026-12-09 (Dan)
+
+- Sign-in page UX is fine as the surviving set of screens. /account signs in through the dialog (its own form is deleted), added to slice 2.
+- Registry API additions approved: attach gains optional derived_from; roster entries gain optional derived_from and agent. No API for proof class (cert prov vs address_info), primary join (attach), browsers prefix (holders). Agent public names drop from the chooser.
+- Open: registry-login page overlaps the sign-in page's add-this-device step; settle during slice 2.
+
+## Slices
+
+- [x] 1. Sign-in page embeddable by the dialog (same origin), returns certs to it, reuses the browser's holder (optional holder fragment param, fallback-idp §3.1/§3.2)
+- [ ] 2. Dialog embeds the page for password, mailed code, add-this-browser, reset; page gains cold forgot-password and reset by proofs; /account signs in through the dialog; dialog screens deleted
+- [ ] 3. Google and Bluesky through the page, with the blocked-popup fallback
+- [ ] 4. Add an address through the page
+- [ ] 5. Account reads on key-signed calls (roster with derived_from/agent, holders prefix, attach for primaries); spec + registrar
+- [ ] 6. Delete the cookie endpoints only the dialog used; dialog no longer depends on a session cookie

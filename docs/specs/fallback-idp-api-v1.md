@@ -68,8 +68,9 @@ its one issuance core also serves the web dialog (the legacy
 
 The wallet opens `device-authorization` with fragment parameters
 `email`, `device_pubkey`, `config_pubkey`, `return_origin`,
-`return_url`. The two keys are typed keys (core §2). Fragments are
-never sent to the server. The wallet
+`return_url`, and optionally `holder`. The two keys are typed keys
+(core §2); `holder` is one this issuer assigned the wallet at an
+earlier issuance. Fragments are never sent to the server. The wallet
 intercepts the navigation to `return_url`:
 
     return_url#device_cert=…&config_cert=…      success
@@ -146,10 +147,11 @@ satisfy:
   reset), the page re-runs the mailbox ceremony before returning
   certs. (Not yet enforced by the broker: `verified_at` is currently
   write-only.)
-- **A fresh holder.** The certs bind the fragment's keys to a holder
-  the issuer assigns fresh — never taken from the page's own browser
-  session. The resulting device is the wallet, not the browser the
-  ceremony ran in. Same rule as the primary lane.
+- **The wallet's holder.** The certs bind the fragment's keys to the
+  `holder` the wallet named, when it is one of the account's device
+  holders, else to one the issuer assigns fresh — never one taken from
+  the page's own browser session. The resulting device is the wallet,
+  not the browser the ceremony ran in. Same rule as the primary lane.
 - **An issuer session is an identity session until the device is
   enrolled.** An issuer that is also the registry MUST NOT let an
   issuer session (a browser cookie, say) read or manage the account

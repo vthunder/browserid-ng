@@ -464,3 +464,86 @@ test.describe('fallback device-authorize: bridge-verified identities', () => {
     await expect(page.locator('#bridge-form')).toBeVisible({ timeout: 10000 });
   });
 });
+
+// Embedded by this origin's own web wallet, the login dialog (bean wmcl):
+// the page may be framed by its own origin and by nothing else, answers the
+// embedding window by postMessage, and binds the holder the wallet names.
+test.describe('fallback device-authorize: embedded by the dialog', () => {
+  const holderOf = (cert: string) =>
+    JSON.parse(Buffer.from(cert.split('.')[1], 'base64url').toString()).holder as string;
+
+  // A same-origin host standing in for the dialog: it frames the page and
+  // records the one message the frame posts.
+  async function embed(page: Page, baseURL: string, email: string, holder?: string) {
+    await page.route('**/wallet-host', (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<html><body><iframe id="f" style="width:460px;height:640px"></iframe></body></html>' }));
+    await page.goto(`${baseURL}/wallet-host`);
+    const src = pageUrl(baseURL, email).replace(/&return_url=[^&]*/, '')
+      + (holder ? `&holder=${encodeURIComponent(holder)}` : '');
+    await page.evaluate((src) => {
+      const f = document.getElementById('f') as HTMLIFrameElement;
+      (window as any).answer = new Promise((resolve) => {
+        window.addEventListener('message', (e) => {
+          if (e.origin === location.origin && e.source === f.contentWindow) resolve(e.data);
+        });
+      });
+      f.src = src;
+    }, src);
+    return page.frameLocator('#f');
+  }
+
+  test('is framed by its own origin only', async ({ request, baseURL }) => {
+    const r = await request.get(`${baseURL}/device-authorize`);
+    expect(r.headers()['content-security-policy']).toContain("frame-ancestors 'self'");
+    expect(r.headers()['x-frame-options']).toBe('SAMEORIGIN');
+  });
+
+  test('answers the embedding window, and the frame stays put', async ({ context, page, baseURL }) => {
+    const email = `embed-${Date.now()}@example.com`;
+    const frame = await embed(page, baseURL!, email);
+    await expect(frame.locator('#mcode-form')).toBeVisible();
+    await frame.locator('#mcode').fill(await mailboxCode(context, baseURL!, email));
+    await frame.locator('#mcode-btn').click();
+    const msg: any = await page.evaluate(() => (window as any).answer);
+    expect(msg.type).toBe('browserid:device_certs');
+    expect(msg.login).toBeTruthy();
+    expect(holderOf(msg.config_cert)).toBe(holderOf(msg.device_cert));
+    expect(new URL(page.url()).pathname).toBe('/wallet-host');
+  });
+
+  test('binds the holder the wallet names, when it is the account\'s', async ({ context, page, baseURL }) => {
+    const email = `embed-holder-${Date.now()}@example.com`;
+    await createAccount(context, baseURL!, email);
+    // The password once; after that the live session asks for one click.
+    let signedIn = false;
+    const issue = async (holder?: string) => {
+      const frame = await embed(page, baseURL!, email, holder);
+      if (signedIn) {
+        await frame.locator('#confirm-btn').click();
+      } else {
+        await frame.locator('#mcode-password').click();
+        await frame.locator('#password').fill(PASSWORD);
+        await frame.locator('#login-btn').click();
+        signedIn = true;
+      }
+      const msg: any = await page.evaluate(() => (window as any).answer);
+      expect(msg.type, JSON.stringify(msg)).toBe('browserid:device_certs');
+      return holderOf(msg.device_cert);
+    };
+    const holder = await issue();
+    expect(await issue(holder)).toBe(holder);
+    // Not this account's: a fresh one in its place, not a refusal.
+    const other = await issue('zzzz.not-mine');
+    expect(other).not.toBe('zzzz.not-mine');
+    expect(other).not.toBe(holder);
+  });
+
+  test('cancel answers the embedding window with an error', async ({ page, baseURL }) => {
+    const frame = await embed(page, baseURL!, `embed-cancel-${Date.now()}@example.com`);
+    await expect(frame.locator('#mcode-form')).toBeVisible();
+    await frame.locator('#mcode-cancel').click();
+    const msg: any = await page.evaluate(() => (window as any).answer);
+    expect(msg.type).toBe('browserid:device_error');
+    expect(msg.reason).toBe('cancelled');
+  });
+});

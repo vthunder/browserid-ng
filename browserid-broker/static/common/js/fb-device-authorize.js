@@ -25,6 +25,14 @@
   var configPubkey = params.get("config_pubkey") || "";
   var returnUrl = params.get("return_url") || "";
   var returnOriginRaw = params.get("return_origin") || "";
+  // A holder this issuer assigned the wallet before (§3.1): reused when it
+  // is still on the account, else a fresh one is assigned.
+  var walletHolder = params.get("holder") || "";
+  // Embedded by this origin's own web wallet, the login dialog (bean wmcl;
+  // the response headers allow no other framer). Results go to the parent
+  // by postMessage; the frame is never navigated away.
+  var embedded = window.parent !== window;
+  if (embedded) document.documentElement.classList.add("embedded");
   // Accepted return origins (fallback-idp-api-v1 §3.1): loopback and
   // custom-scheme origins always (only code on the user's machine can
   // receive them); http(s) only if the issuer lists it in `wallet-origins`
@@ -74,16 +82,22 @@
   // lane must never navigate to a foreign origin: honor return_url only
   // when it is same-origin with the validated return_origin (bean 9it0).
   if (returnUrl && !sameOrigin(returnUrl)) returnUrl = "";
+  if (embedded) returnUrl = "";
   // Drop the fragment from the address bar (defense in depth).
   try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
 
   function post(type, extra) {
     // postMessage needs an http(s) target; a custom-scheme wallet only has
     // the return_url lane.
-    if (!returnOrigin || !/^https?:/.test(returnOrigin) || !window.opener) return;
+    if (!returnOrigin || !/^https?:/.test(returnOrigin)) return;
+    // The embedding dialog is this origin and nothing else.
+    var target = embedded
+      ? (returnOrigin === window.location.origin ? window.parent : null)
+      : window.opener;
+    if (!target) return;
     var msg = { type: type };
     if (extra) for (var k in extra) msg[k] = extra[k];
-    window.opener.postMessage(msg, returnOrigin);
+    target.postMessage(msg, returnOrigin);
   }
 
   function fail(reason) {
@@ -169,10 +183,10 @@
   }
 
   // --- Issuance over the session core ---------------------------------------
-  // /device/issue enforces ownership + the mint chokepoint server-side; no
-  // holder is passed, so the issuer assigns a fresh one — the device is the
-  // WALLET that opened this page, never this browser session
-  // (fallback-idp-api-v1 §3.2).
+  // /device/issue enforces ownership + the mint chokepoint server-side. The
+  // device is the WALLET that opened this page, never this browser session
+  // (fallback-idp-api-v1 §3.2): its holder is the one the wallet names from
+  // an earlier issuance, or a fresh one the issuer assigns.
   function issueCerts() {
     return api("/wsapi/session_context").then(function (ctx) {
       if (!ctx.body.authenticated || !ctx.body.csrf_token) {
@@ -180,7 +194,7 @@
         e.step_up = true;
         throw e;
       }
-      return api("/device/issue", {
+      var body = {
         csrf: ctx.body.csrf_token,
         email: email,
         device_pubkey: devicePubkey,
@@ -191,6 +205,18 @@
         // registry login token rides along and the wallet needs no second
         // ceremony. The wallet uses it only if its registry is this origin.
         want_login: true,
+      };
+      if (!walletHolder) return api("/device/issue", body);
+      var withHolder = {};
+      for (var k in body) withHolder[k] = body[k];
+      withHolder.holder = walletHolder;
+      return api("/device/issue", withHolder).then(function (res) {
+        // Not this account's holder (the wallet last signed in to another
+        // account here): a fresh one, as for a wallet that named none.
+        if (!res.ok && /holder is not in this account/i.test(String(res.body.reason || ""))) {
+          return api("/device/issue", body);
+        }
+        return res;
       });
     }).then(function (res) {
       if (res && res.ok && res.body.device_cert) return res.body;

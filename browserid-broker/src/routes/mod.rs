@@ -503,7 +503,8 @@ enum CspTier {
     /// The login dialog: strict, framing denied, but connect-src open to any
     /// web origin (it POSTs to primary IdPs' mint APIs discovered at runtime).
     Dialog,
-    /// The agent approval card (/authorize): strict, framed ONLY by this
+    /// The agent approval card (/authorize) and the sign-in page
+    /// (/device-authorize): strict, framed ONLY by this
     /// origin — the dialog embeds it for `request("provision")` (present
     /// lane, spec §7.3); every other framer is refused.
     StrictSelfFramed,
@@ -516,7 +517,9 @@ fn csp_tier(path: &str) -> CspTier {
     if path.starts_with("/dialog/") || path == "/sign" {
         return CspTier::Dialog;
     }
-    if path == "/authorize" {
+    // The sign-in page is framed by this origin's own wallet, the dialog
+    // (bean wmcl), as the approval card is.
+    if path == "/authorize" || path == "/device-authorize" {
         return CspTier::StrictSelfFramed;
     }
     // The winchan relay is framed cross-origin by the RP page during a dialog
@@ -923,6 +926,8 @@ mod csp_tests {
     fn csp_tiers_route_correctly() {
         assert!(matches!(csp_tier("/account"), CspTier::Strict));
         assert!(matches!(csp_tier("/authorize"), CspTier::StrictSelfFramed));
+        assert!(matches!(csp_tier("/device-authorize"), CspTier::StrictSelfFramed));
+        assert!(matches!(csp_tier("/idp/device-authorize"), CspTier::Strict));
         assert!(matches!(csp_tier("/consent"), CspTier::Strict));
         assert!(matches!(csp_tier("/dialog/dialog.html"), CspTier::Dialog));
         assert!(matches!(csp_tier("/sign"), CspTier::Dialog));
