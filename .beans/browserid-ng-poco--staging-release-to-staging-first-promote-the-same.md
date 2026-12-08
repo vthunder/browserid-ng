@@ -5,7 +5,7 @@ status: in-progress
 type: feature
 priority: high
 created_at: 2026-12-07T21:20:05Z
-updated_at: 2026-12-08T15:03:53Z
+updated_at: 2026-12-08T15:17:02Z
 blocked_by:
     - browserid-ng-zjyw
 ---
@@ -46,3 +46,5 @@ Four bugs reached production on cutover day because the rehearsal did not includ
 - browserid-ng workflows: deploy-*.yml became stage-*.yml (build, push :<commit> and :staging; the broker also deploys to id-staging); promote.yml (by hand) deploys :staging by digest to production and moves :production and :latest; make promote / promote-plan; v2-image.yml removed.
 - publish.yml unchanged: a version bump still publishes when it passes the checks on main, before any promote.
 - Waiting on Dan: _browserid TXT records for the two new names; a browserid-ng CI key on the hobby host (hosts/hobby.conf excludes it today); go-ahead to put the workflows on main.
+
+- 2026-12-08 later: Dan set the two _browserid TXT records (and A records for both names) and removed the -v2 records. Attester signs both new names. Key browserid-ng-staging-ci made and authorized on the hobby host only (identity skips it); repo secret DOKKU_STAGING_SSH_KEY, variables DOKKU_STAGING_HOST and DOKKU_STAGING_KNOWN_HOSTS set. Staging broker now BROKER_DOMAIN=id-staging.dsp.fyi (sandmill-infra aed4130). Left: push workflows to main (Dan's go-ahead), mingo-staging hostname switch with a new staging genesis, drop old hostnames, delete v2 branches, CLAUDE.md and memory.
