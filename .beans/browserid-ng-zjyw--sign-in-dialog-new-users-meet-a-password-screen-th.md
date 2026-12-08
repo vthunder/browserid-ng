@@ -1,11 +1,11 @@
 ---
 # browserid-ng-zjyw
 title: 'Sign-in dialog: new users meet a password screen they cannot pass'
-status: in-progress
+status: completed
 type: bug
 priority: high
 created_at: 2026-12-07T15:01:55Z
-updated_at: 2026-12-08T09:22:19Z
+updated_at: 2026-12-08T14:27:28Z
 ---
 
 Dan, 2026-12-07 (found on the v2 rehearsal broker, not caused by v2): signing in with an address the broker has never seen shows 'Enter your password'. He expected to be asked to make an account, prove the email, or go to his IdP, and tried saved passwords instead. 'Email me a code' is a small link under the field. Unacceptable; fix right after v2 ships (Dan's call: after, not before).
@@ -15,7 +15,7 @@ Cause: the M7 enumeration hardening. address_info no longer says whether an acco
 Second cause in Dan's case: sandmill.org published only a v1 record, so the v2 broker did not treat it as an issuer and never sent him to his IdP. After cutover a primary domain with a v2 record goes to its IdP; check that path too.
 
 - [x] Design pass on the cold screen (e.g. code-first for unknown addresses, or password and code as equal choices) without restoring the enumeration oracle
-- [ ] Copy that covers a new user
+- [x] Copy that covers a new user
 - [x] e2e for a never-seen address
 - [x] Check the primary-IdP path for a v2 issuer domain
 
@@ -74,7 +74,7 @@ Added work:
 - [x] Native wallet: do not keep or use the pair when enrolment is abandoned
 - [x] Reset from the add-this-browser step reuses the mailbox proof just made (no second mail); multi-address accounts still need their further proofs
 - [x] Confirmed (Dan): an account whose ONLY address is the one just proven, with no password, is enrolled by that single proof, for a primary as for a mailbox
-- [ ] Copy for the secondary choice on the code screen: something like a link 'I have a password' (Dan; needs workshopping). New users without a password must not feel lost; users with one must see what to do
+- [x] Copy for the secondary choice on the code screen: something like a link 'I have a password' (Dan; needs workshopping). New users without a password must not feel lost; users with one must see what to do
 
 ## Built 2026-12-07: server step (v2 branch, not released)
 
@@ -138,3 +138,7 @@ Decision 2026-12-08 (Dan): keep the transfer on the mailbox path as built; no wa
 Not done here:
 - The server-side hold for Google and Bluesky is its own bean (browserid-ng-hzzw).
 - Copy on the code screen and its secondary link: Dan's wording call (the two open boxes above).
+
+## Summary of Changes
+
+Released to main 2026-12-08 (2100315), broker deployed and checked on production. Mailbox code is the first step for plain mailboxes in the dialog and on /device-authorize; reset reuses the mailbox proof; /registry-login leads with approval; the native wallet keeps no pair unless the device was added. Code-screen copy stays as shipped (Dan, 2026-12-08). The Google/Bluesky hold is parked in browserid-ng-hzzw; a new native wallet build is deferred (separate bean).
