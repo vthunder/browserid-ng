@@ -1,11 +1,11 @@
 ---
 # browserid-ng-eepj
 title: A code-only account must choose a password before it can approve an agent
-status: completed
+status: in-progress
 type: bug
 priority: normal
 created_at: 2026-12-08T15:55:34Z
-updated_at: 2026-12-08T20:53:36Z
+updated_at: 2026-12-08T21:26:52Z
 ---
 
 Seen on staging 2026-12-08: a user who signed up with a mailed code alone (no password) joins a mingo community; the approval dialog (/authorize?code=apr_...) first shows 'Choose a password' (set-password-screen) and only then the approval. Decide whether approvals should need a password for such accounts, or whether the fresh mailbox proof / this enrolled device is enough. Found by scripts/v2-rehearsal/mingo-post.mjs, which now passes the step.
@@ -16,3 +16,12 @@ Not an approval rule: the dialog sent any session-owned, password-less plain-mai
 
 - browserid-broker/static/dialog.js: handleNoPasswordTransition
 - e2e-tests/tests/new-user-signup.spec.ts: 'an account made with a code signs in again here without choosing a password' (fails without the fix)
+
+## Reopened 2026-12-08
+
+The dialog fix (7110d51) removed the 'Choose a password' screen for an enrolled browser, but that screen was what made the session Full. A code-only account now reaches the approval card and Approve answers 401 'password required' (agent mint rule, audit Q6; run on the local broker). Staging only; not promoted.
+
+Root cause: every web page asks for certs with the cookie, and the cookie path reads only the session level, never the login key's enrolment or the account's mint rule. Same cause behind: adding a second mailbox address, and renewing certs after 90 days (both read from code, not run).
+
+- [ ] Dan to choose: an admitted session issues on its key's standing (recommended), or move the pages to the login-key path. Either revises Q6.
+- [ ] Do not promote the broker until this is settled.
