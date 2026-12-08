@@ -189,6 +189,10 @@ function primaryHop({ deviceAuthUrl, email, devicePub, configPub, testPassword }
         win.webContents.executeJavaScript(`(function retry(n) {
           var c = document.getElementById('confirm-form');
           if (c && !c.classList.contains('hidden')) { c.requestSubmit(); return; }
+          // A cold plain mailbox meets the code screen first; the test
+          // lane signs in with its password.
+          var m = document.getElementById('mcode-form');
+          if (m && !m.classList.contains('hidden')) { document.getElementById('mcode-password').click(); }
           var f = document.getElementById('login-form');
           if (f && !f.classList.contains('hidden')) {
             document.getElementById('password').value = ${JSON.stringify(testPassword)};

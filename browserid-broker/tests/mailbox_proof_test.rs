@@ -376,3 +376,78 @@ async fn changing_a_password_that_does_not_exist_is_refused_cleanly() {
     let (status, body) = post(&ctx, &session, "/wsapi/update_password", json!({ "oldpass": "", "newpass": "chosen-password" })).await;
     assert!(status == 400 || status == 403, "not a server error: {status} {body}");
 }
+
+async fn sign_in(ctx: &TestContext, email: &str, pass: &str) -> u16 {
+    ctx.server
+        .post("/wsapi/authenticate_user")
+        .json(&json!({ "email": email, "pass": pass }))
+        .await
+        .status_code()
+        .as_u16()
+}
+
+/// "Forgot your password?" after the code: the reset starts from the proof
+/// just made, with no second mail. On a one-address account it applies at
+/// once, and ends every session, this one included.
+#[tokio::test]
+async fn a_reset_reuses_the_mailbox_proof() {
+    let ctx = create_test_context();
+    let email = "forgot@example.com";
+    let old_session = create_user(&ctx.server, &ctx.email_sender, email, "originalpass").await;
+    let (body, session) = prove(&ctx, email).await;
+    assert_eq!(body["enrolled"], false, "{body}");
+    let mails_before = ctx.email_sender.sent.read().unwrap().len();
+
+    let (status, body) = post(&ctx, &session, "/wsapi/mailbox_reset", json!({ "email": email, "pass": "short" })).await;
+    assert_eq!(status, 400, "{body}");
+    let (status, body) = post(&ctx, &session, "/wsapi/mailbox_reset", json!({ "email": email, "pass": "a-new-password" })).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.get("recovery").is_none() || body["recovery"].is_null(), "{body}");
+    assert_eq!(ctx.email_sender.sent.read().unwrap().len(), mails_before, "no second code");
+
+    assert_eq!(sign_in(&ctx, email, "originalpass").await, 401);
+    assert_eq!(sign_in(&ctx, email, "a-new-password").await, 200);
+    use browserid_broker::store::SessionId;
+    assert!(ctx.session_store.get(&SessionId(old_session)).unwrap().is_none(), "old sessions end");
+    assert!(ctx.session_store.get(&SessionId(session)).unwrap().is_none(), "the proof session is spent");
+}
+
+/// An account with two addresses wants its further proof before the reset
+/// applies: the password is unchanged until then.
+#[tokio::test]
+async fn a_reset_on_two_addresses_waits_for_the_other_proof() {
+    let ctx = create_test_context();
+    let email = "forgot2@example.com";
+    create_user(&ctx.server, &ctx.email_sender, email, "originalpass").await;
+    let uid = ctx.user_store.get_user_by_email(email).unwrap().unwrap().id;
+    ctx.user_store.add_email(uid, "other2@example.com", true).unwrap();
+    let (_, session) = prove(&ctx, email).await;
+
+    let (status, body) = post(&ctx, &session, "/wsapi/mailbox_reset", json!({ "email": email, "pass": "a-new-password" })).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["recovery"]["needed"], 2, "{body}");
+    assert_eq!(body["recovery"]["proven"], json!([email]), "{body}");
+    assert_eq!(sign_in(&ctx, email, "originalpass").await, 200, "nothing changed yet");
+    assert_eq!(sign_in(&ctx, email, "a-new-password").await, 401);
+}
+
+/// Only the session a mailbox proof just opened may reset this way.
+#[tokio::test]
+async fn a_reset_needs_a_fresh_mailbox_proof_of_that_address() {
+    let ctx = create_test_context();
+    let email = "forgot3@example.com";
+    let password_session = create_user(&ctx.server, &ctx.email_sender, email, "originalpass").await;
+    let uid = ctx.user_store.get_user_by_email(email).unwrap().unwrap().id;
+    let body = json!({ "email": email, "pass": "a-new-password" });
+
+    let (status, r) = post(&ctx, &password_session, "/wsapi/mailbox_reset", body.clone()).await;
+    assert_eq!(status, 403, "a password session: {r}");
+    let old = ctx.session_store.create(uid, SessionLevel::Lightweight, vec![email.to_string()]).unwrap();
+    ctx.session_store.backdate_for_tests(&old.id, chrono::Duration::hours(2));
+    let (status, r) = post(&ctx, &old.id.0, "/wsapi/mailbox_reset", body.clone()).await;
+    assert_eq!(status, 403, "a stale proof: {r}");
+    let other = ctx.session_store.create(uid, SessionLevel::Lightweight, vec!["else@example.com".to_string()]).unwrap();
+    let (status, r) = post(&ctx, &other.id.0, "/wsapi/mailbox_reset", body).await;
+    assert_eq!(status, 403, "a proof of another address: {r}");
+    assert_eq!(sign_in(&ctx, email, "originalpass").await, 200);
+}

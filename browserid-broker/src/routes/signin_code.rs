@@ -187,14 +187,14 @@ where
             // since (e.g. a parallel create flow) — that turns this into the
             // reset branch, never a duplicate account.
             match state.user_store.get_user_by_email(&pending.email)? {
-                Some(user) => recovery = begin_reset(&state, user.id, &pending)?,
+                Some(user) => recovery = begin_reset(&state, user.id, &pending.email, password_hash.clone())?,
                 None => {
                     let user_id = state.user_store.create_user(&password_hash)?;
                     state.user_store.add_email(user_id, &pending.email, true)?;
                 }
             }
         }
-        Some(user_id) => recovery = begin_reset(&state, user_id, &pending)?,
+        Some(user_id) => recovery = begin_reset(&state, user_id, &pending.email, password_hash.clone())?,
     }
 
     state.user_store.delete_pending(&pending.secret)?;
@@ -232,18 +232,15 @@ fn masked_hints<U: UserStore, S: SessionStore, E: EmailSender>(state: &AppState<
 fn begin_reset<U, S, E>(
     state: &AppState<U, S, E>,
     user_id: UserId,
-    pending: &PendingVerification,
+    email: &str,
+    password_hash: String,
 ) -> Result<Option<RecoveryInfo>, BrokerError>
 where
     U: UserStore,
     S: SessionStore,
     E: EmailSender,
 {
-    let password_hash = pending
-        .password_hash
-        .clone()
-        .ok_or(BrokerError::InvalidVerificationCode)?;
-    let proven = vec![pending.email.to_lowercase()];
+    let proven = vec![email.to_lowercase()];
     let needed = reset_needed(state, user_id)?;
     if proven.len() as u32 >= needed {
         apply_reset(state, user_id, &password_hash, &proven)?;
@@ -254,7 +251,7 @@ where
     state.user_store.create_recovery(RecoveryAttempt {
         id: id.clone(),
         user_id,
-        email: pending.email.to_lowercase(),
+        email: email.to_lowercase(),
         password_hash,
         proven: proven.clone(),
         created_at: now,
@@ -668,4 +665,56 @@ where
     let login = crate::account_auth::mint_login_token(store, session.user_id, &outcome)?;
     tracing::info!(method = %token.method, identity = %crate::crypto::log_id(&email), "mailbox proof: device admitted");
     Ok(Json(MailboxAdmitResponse { success: true, login }))
+}
+
+#[derive(Deserialize)]
+pub struct MailboxResetRequest {
+    pub email: String,
+    /// The new password.
+    pub pass: String,
+    pub csrf: String,
+}
+
+/// POST /wsapi/mailbox_reset
+/// "Forgot your password?" from the add-this-browser step: the mailbox was
+/// proven by code moments ago in this session, so the reset starts from
+/// that proof instead of mailing a second code. From here it is the same
+/// reset as `complete_signin_code`: it applies now when the one proof is
+/// all the account asks for, and otherwise waits for the further proofs at
+/// `/wsapi/recovery_proofs`. No session survives an applied reset, this one
+/// included; the client signs in with the new password.
+pub async fn mailbox_reset<U, S, E>(
+    State(state): State<Arc<AppState<U, S, E>>>,
+    cookies: tower_cookies::Cookies,
+    Json(req): Json<MailboxResetRequest>,
+) -> Result<Json<SigninCodeResponse>, BrokerError>
+where
+    U: UserStore,
+    S: SessionStore,
+    E: EmailSender,
+{
+    let session = super::session::get_session_from_cookies(&cookies, state.session_store.as_ref())
+        .ok_or(BrokerError::NotAuthenticated)?;
+    super::session::require_csrf(&session, &req.csrf)?;
+    if req.pass.len() < MIN_PASSWORD_LENGTH {
+        return Err(BrokerError::PasswordTooShort);
+    }
+    if req.pass.len() > MAX_PASSWORD_LENGTH {
+        return Err(BrokerError::PasswordTooLong);
+    }
+    let email = req.email.to_lowercase();
+    let store = state.user_store.as_ref();
+    let fresh_proof = !session.admitted()
+        && session.level == crate::store::SessionLevel::Lightweight
+        && session.proved(&email)
+        && Utc::now() - session.created_at <= chrono::Duration::seconds(MAILBOX_PROOF_SECONDS);
+    if !fresh_proof || !plain_mailbox(store, session.user_id, &email)? {
+        return Err(BrokerError::PolicyRefused("prove the mailbox again to reset the password".into()));
+    }
+    let password_hash = hash_password(&req.pass).map_err(|e| BrokerError::Internal(e.to_string()))?;
+    let recovery = begin_reset(&state, session.user_id, &email, password_hash)?;
+    // The proof is spent on the reset either way.
+    state.session_store.delete(&session.id).ok();
+    tracing::info!(waiting = recovery.is_some(), identity = %crate::crypto::log_id(&email), "mailbox proof: password reset");
+    Ok(Json(SigninCodeResponse { success: true, recovery }))
 }

@@ -24,8 +24,53 @@
       <label for="password">browserid.me password</label>
       <input type="password" id="password" placeholder="browserid.me password" autocomplete="current-password" autofocus />
       <button type="submit" id="login-btn">Sign in</button>
+      <button type="button" class="secondary hidden" id="login-code">Email me a code instead</button>
+      <button type="button" class="secondary hidden" id="login-forgot">Forgot your password?</button>
       <button type="button" class="secondary" id="login-cancel">Cancel</button>
       <div class="err" id="login-err"></div>
+    </form>
+
+    <!-- A plain mailbox, cold (bean zjyw): a mailed code first. What the
+         code is worth is decided by the server after it is entered. -->
+    <form id="mcode-form" class="hidden">
+      <label for="mcode">6-digit code</label>
+      <input id="mcode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" />
+      <button type="submit" id="mcode-btn">Continue</button>
+      <button type="button" class="secondary" id="mcode-password">I have a password</button>
+      <button type="button" class="secondary" id="mcode-cancel">Cancel</button>
+      <div class="err" id="mcode-err"></div>
+    </form>
+
+    <!-- The mailbox is proven but the account wants more before a new
+         device joins it. Nothing is issued until this step is passed. -->
+    <div id="add" class="hidden">
+      <p>On a device already signed in to this account, open the account page or your wallet and enter this code:</p>
+      <div class="code" id="add-code">···-···</div>
+      <div class="wait" id="add-wait"><span class="dot"></span><span>Waiting for that device…</span></div>
+      <div class="err" id="add-err"></div>
+      <button type="button" class="secondary" id="add-password">Use the password instead</button>
+      <button type="button" class="secondary" id="add-cancel">Cancel</button>
+      <p class="muted"><a href="#" id="add-not-mine">Not your account?</a></p>
+    </div>
+
+    <div id="notmine" class="hidden">
+      <p><span class="mono" id="notmine-email" style="font-family:ui-monospace,Menlo,monospace;color:#17171a"></span> is currently connected to a browserid account. If it's not
+        your account, you can transfer this email to a new account. The previous owner will no longer be able to sign in with it.</p>
+      <button type="button" id="notmine-go">Transfer to a new account</button>
+      <button type="button" class="secondary" id="notmine-back">Back</button>
+      <div class="err" id="notmine-err"></div>
+    </div>
+
+    <!-- Forgot the password, with the mailbox already proven: only the new
+         password is asked for. -->
+    <form id="newpass-form" class="hidden">
+      <label for="newpass">New password</label>
+      <input type="password" id="newpass" placeholder="8+ characters" autocomplete="new-password" minlength="8" maxlength="80" />
+      <label for="newpass2">Confirm password</label>
+      <input type="password" id="newpass2" placeholder="Same again" autocomplete="new-password" />
+      <button type="submit" id="newpass-btn">Reset password</button>
+      <button type="button" class="secondary" id="newpass-back">Back</button>
+      <div class="err" id="newpass-err"></div>
     </form>
 
     <!-- Bridge-verified identities (Google / Bluesky): the proof runs at the

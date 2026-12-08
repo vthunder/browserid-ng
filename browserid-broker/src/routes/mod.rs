@@ -291,6 +291,7 @@ where
         .route("/wsapi/complete_mailbox_code", post(signin_code::complete_mailbox_code))
         .route("/wsapi/mailbox_transfer", post(signin_code::mailbox_transfer))
         .route("/wsapi/mailbox_admit", post(signin_code::mailbox_admit))
+        .route("/wsapi/mailbox_reset", post(signin_code::mailbox_reset))
         // The agent guestbook demo (a public RP only agents can sign).
         .route("/guestbook", get(guestbook::page).post(guestbook::sign))
         .route("/public-name", get(guestbook::public_name))

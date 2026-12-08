@@ -48,3 +48,11 @@ button.secondary:hover:not(:disabled) { color: #17171a; background: none; }
 .err { margin-top: 6px; font-size: 12px; color: #9d2f26; min-height: 18px; }
 .muted { margin: 14px 0 0 0; text-align: center; font-size: 11px; color: #8a8a93; }
 .muted a { color: #1f6feb; text-decoration: none; }
+
+/* The approval code a new device shows, and the waiting line under it. */
+.code { margin: 8px 0 14px; padding: 16px 12px; text-align: center; font: 600 30px/1 ui-monospace, Menlo, monospace;
+        letter-spacing: 0.12em; color: #17171a; background: #f5f5f4; border-radius: 9px; }
+.wait { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #6b6b74; margin: 0 0 12px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: #17171a; opacity: 0.35; animation: ceremony-pulse 1.2s ease-in-out infinite; }
+@keyframes ceremony-pulse { 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .dot { animation: none; opacity: 0.7; } }

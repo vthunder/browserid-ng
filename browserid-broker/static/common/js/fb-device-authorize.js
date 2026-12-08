@@ -133,7 +133,7 @@
 
   // --- Screens --------------------------------------------------------------
   function show(id) {
-    ["confirm-form", "login-form", "verify-form", "bridge-form", "fatal"].forEach(function (s) {
+    ["confirm-form", "login-form", "verify-form", "bridge-form", "mcode-form", "add", "notmine", "newpass-form", "fatal"].forEach(function (s) {
       $(s).classList.toggle("hidden", s !== id);
     });
   }
@@ -149,10 +149,16 @@
   }
 
   function showLogin(err) {
+    dropApproval();
     $("title").textContent = "Sign in";
     $("subtitle").textContent = email;
+    // A plain mailbox has two more ways on from here: a mailed code, or,
+    // once that code is entered, a reset that reuses it.
+    $("login-code").classList.toggle("hidden", !(mailbox.plain && !mailbox.proven));
+    $("login-forgot").classList.toggle("hidden", !mailbox.proven);
+    $("login-btn").disabled = false;
     show("login-form");
-    if (err) $("login-err").textContent = err;
+    $("login-err").textContent = err || "";
     $("password").focus();
   }
 
@@ -367,6 +373,221 @@
     });
   }
 
+  // --- A plain mailbox, cold: a mailed code first (bean zjyw) ---------------
+  // The code alone proves the mailbox. The server then says whether that
+  // enrols this device (a new address, or an account whose add-a-device
+  // rule the one proof meets). If not, nothing is issued and the person
+  // adds the device another way: approval from a signed-in device, the
+  // password, a reset, or moving the address to a new account. Same steps
+  // as the sign-in dialog.
+  var mailbox = { plain: false, proven: false, account: null, hasPassword: false };
+
+  function passwordUsedHere() {
+    try { return localStorage.getItem("browserid:pw:" + email) === "1"; } catch (e) { return false; }
+  }
+  function rememberPasswordUsed() {
+    try { localStorage.setItem("browserid:pw:" + email, "1"); } catch (e) {}
+  }
+  function csrfThen(fn) {
+    return api("/wsapi/session_context").then(function (ctx) { return fn(ctx.body.csrf_token || ""); });
+  }
+  // Leaving after a proof without adding the device: the identity session
+  // the proof opened is of no further use.
+  function dropProofSession() {
+    if (!mailbox.proven) return Promise.resolve();
+    mailbox.proven = false;
+    return csrfThen(function (csrf) { return api("/wsapi/logout", { csrf: csrf }); }).catch(function () {});
+  }
+  function cancel() {
+    dropApproval();
+    dropProofSession().then(function () { fail("cancelled"); });
+  }
+
+  function startMailboxCode() {
+    dropApproval();
+    $("title").textContent = "Check your email";
+    $("subtitle").textContent = email;
+    $("mcode").value = "";
+    $("mcode-err").textContent = "";
+    $("mcode-btn").disabled = false;
+    show("mcode-form");
+    api("/wsapi/stage_mailbox_code", { email: email }).then(function (res) {
+      if (!res.ok) $("mcode-err").textContent = res.body.reason || "Could not send a code. Try again in a minute.";
+      $("mcode").focus();
+    }).catch(function () {
+      $("mcode-err").textContent = "Could not send a code. Try again in a minute.";
+    });
+  }
+
+  // Approval from a device already signed in (registry-api-v1 §5.2.8).
+  var approval = { id: null, timer: null, deadline: 0 };
+  function dropApproval() {
+    if (approval.timer) { clearTimeout(approval.timer); approval.timer = null; }
+    if (approval.id) {
+      fetch("/api/v1/approvals/" + encodeURIComponent(approval.id) + "/cancel", { method: "POST", credentials: "same-origin" }).catch(function () {});
+      approval.id = null;
+    }
+  }
+  function showAdd() {
+    $("title").textContent = "Add this device to your account";
+    $("subtitle").textContent = email;
+    $("add-err").textContent = "";
+    $("add-wait").classList.remove("hidden");
+    $("add-code").textContent = "···-···";
+    $("add-password").classList.toggle("hidden", !mailbox.hasPassword);
+    show("add");
+    api("/api/v1/approvals", { account: mailbox.account }).then(function (r) {
+      if (!(r.ok && r.body.id && r.body.code)) {
+        $("add-wait").classList.add("hidden");
+        $("add-err").textContent = r.status === 403
+          ? "Too many devices are waiting for this account. Try again in a few minutes."
+          : "Approval by code is not available right now.";
+        return;
+      }
+      approval.id = r.body.id;
+      approval.deadline = Date.parse(r.body.expires_at) || (Date.now() + 5 * 60 * 1000);
+      $("add-code").textContent = r.body.code;
+      pollApproval();
+    });
+  }
+  function pollApproval() {
+    if (!approval.id) return;
+    if (Date.now() > approval.deadline) { approvalOver("That code expired. Cancel and sign in again."); return; }
+    api("/api/v1/approvals/" + encodeURIComponent(approval.id)).then(function (r) {
+      if (!approval.id) return;
+      var j = r.body || {};
+      if (j.status === "approved" && j.login) {
+        approval.id = null;
+        admit(j.login);
+        return;
+      }
+      if (j.status === "denied") { approvalOver("That device said no."); return; }
+      if (j.status === "expired") { approvalOver("That code expired. Cancel and sign in again."); return; }
+      approval.timer = setTimeout(pollApproval, 2000);
+    }, function () { approval.timer = setTimeout(pollApproval, 4000); });
+  }
+  function approvalOver(msg) {
+    if (approval.timer) { clearTimeout(approval.timer); approval.timer = null; }
+    approval.id = null;
+    $("add-wait").classList.add("hidden");
+    $("add-err").textContent = msg;
+  }
+  // The add-a-device step was passed (the token): the broker releases the
+  // address to this device once, and answers with a token of the same
+  // method for the wallet's registry login.
+  function admit(login) {
+    csrfThen(function (csrf) {
+      return api("/wsapi/mailbox_admit", { email: email, login: login, csrf: csrf });
+    }).then(function (res) {
+      if (!res.ok || !res.body.login) throw new Error(res.body.reason || "this device was not added");
+      mailbox.proven = false;  // the session is now what issuance runs on
+      return issueCerts().then(function (certs) {
+        if (!certs.login) certs.login = res.body.login;
+        deliver(certs);
+      });
+    }).catch(function (e) {
+      fatal(String(e.message || e), "policy_refused");
+    });
+  }
+
+  $("mcode-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var code = $("mcode").value.trim();
+    if (code.length !== 6) { $("mcode-err").textContent = "Enter the 6-digit code from the email."; return; }
+    var btn = $("mcode-btn");
+    btn.disabled = true;
+    $("mcode-err").textContent = "";
+    api("/wsapi/complete_mailbox_code", { email: email, token: code }).then(function (res) {
+      if (!res.ok || !res.body.success) throw new Error(res.body.reason || "wrong or expired code");
+      mailbox.proven = true;
+      if (res.body.enrolled) {
+        mailbox.proven = false;
+        return issueAndDeliver();
+      }
+      mailbox.account = res.body.account || null;
+      mailbox.hasPassword = !!res.body.has_password;
+      showAdd();
+    }).catch(function (err) {
+      $("mcode-err").textContent = String(err.message || err);
+      btn.disabled = false;
+    });
+  });
+  $("mcode-password").addEventListener("click", function () { showLogin(""); });
+  $("mcode-cancel").addEventListener("click", cancel);
+  $("login-code").addEventListener("click", startMailboxCode);
+  $("add-password").addEventListener("click", function () { showLogin(""); });
+  $("add-cancel").addEventListener("click", cancel);
+
+  // "Not your account?": move the address to a new account (registry-api-v1
+  // §4.1 rule 1) under the proof just made.
+  $("add-not-mine").addEventListener("click", function (e) {
+    e.preventDefault();
+    dropApproval();
+    $("title").textContent = "Not your account?";
+    $("subtitle").textContent = "";
+    $("notmine-email").textContent = email;
+    $("notmine-err").textContent = "";
+    $("notmine-go").disabled = false;
+    show("notmine");
+  });
+  $("notmine-back").addEventListener("click", showAdd);
+  $("notmine-go").addEventListener("click", function () {
+    $("notmine-go").disabled = true;
+    csrfThen(function (csrf) {
+      return api("/wsapi/mailbox_transfer", { email: email, csrf: csrf });
+    }).then(function (res) {
+      if (!res.ok || !res.body.success) throw new Error(res.body.reason || "could not set up a new account");
+      mailbox.proven = false;
+      return issueAndDeliver();
+    }).catch(function (err) {
+      $("notmine-err").textContent = String(err.message || err);
+      $("notmine-go").disabled = false;
+    });
+  });
+
+  // "Forgot your password?" with the mailbox already proven: the reset
+  // starts from that proof, no second mail.
+  $("login-forgot").addEventListener("click", function () {
+    $("title").textContent = "Choose a new password";
+    $("subtitle").textContent = email;
+    $("newpass").value = ""; $("newpass2").value = "";
+    $("newpass-err").textContent = "";
+    $("newpass-btn").disabled = false;
+    show("newpass-form");
+    $("newpass").focus();
+  });
+  $("newpass-back").addEventListener("click", function () { showLogin(""); });
+  $("newpass-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var pass = $("newpass").value;
+    if (pass.length < 8) { $("newpass-err").textContent = "Password must be at least 8 characters."; return; }
+    if (pass !== $("newpass2").value) { $("newpass-err").textContent = "Passwords do not match."; return; }
+    var btn = $("newpass-btn");
+    btn.disabled = true;
+    $("newpass-err").textContent = "";
+    csrfThen(function (csrf) {
+      return api("/wsapi/mailbox_reset", { email: email, pass: pass, csrf: csrf });
+    }).then(function (res) {
+      if (!res.ok || !res.body.success) throw new Error(res.body.reason || "could not reset the password");
+      mailbox.proven = false;  // the proof is spent
+      if (res.body.recovery) {
+        // More addresses on the account must be proven before the reset
+        // applies; this page has no wallet to ask.
+        fatal("This account has other addresses, and resetting its password needs one more of them proven. " +
+          "Finish the reset at " + location.origin + ", then sign in here again.", "cancelled");
+        return;
+      }
+      return api("/wsapi/authenticate_user", { email: email, pass: pass }).then(function (auth) {
+        if (!auth.ok || !auth.body.success) throw new Error(auth.body.reason || "sign-in failed");
+        rememberPasswordUsed();
+        return issueAndDeliver();
+      });
+    }).catch(function (err) {
+      $("newpass-err").textContent = String(err.message || err);
+      btn.disabled = false;
+    });
+  });
+
   // --- Preconditions --------------------------------------------------------
   if (!email || !devicePubkey || !configPubkey || !returnOrigin) {
     fatal("This sign-in link is malformed. Close this window and try again.");
@@ -404,8 +625,14 @@
       // Bridge unavailable: fall through — issuance will refuse and the
       // reason shows readably instead of a dead button.
     }
+    mailbox.plain = info.proof === "smtp";
     if (ctx.body.authenticated) {
       showConfirm();
+    } else if (mailbox.plain && !passwordUsedHere()) {
+      // Code first: a new person gets what they expect, and "I have a
+      // password" is one click away. Password first only where this
+      // browser has signed in to the address with one before.
+      startMailboxCode();
     } else {
       showLogin("");
     }
@@ -418,7 +645,7 @@
     issueAndDeliver();
   });
   $("confirm-cancel").addEventListener("click", function () { fail("cancelled"); });
-  $("login-cancel").addEventListener("click", function () { fail("cancelled"); });
+  $("login-cancel").addEventListener("click", cancel);
   $("verify-cancel").addEventListener("click", function () { fail("cancelled"); });
   $("bridge-cancel").addEventListener("click", function () { fail("cancelled"); });
   $("bridge-form").addEventListener("submit", function (e) {
@@ -462,6 +689,9 @@
         if (!res.ok || !res.body.success) {
           throw new Error(res.body.reason || "sign-in failed");
         }
+        // The password session replaces the one a mailbox proof opened.
+        mailbox.proven = false;
+        rememberPasswordUsed();
         if (afterLogin) {
           var next = afterLogin;
           afterLogin = null;

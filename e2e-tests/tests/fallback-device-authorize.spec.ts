@@ -60,6 +60,25 @@ async function stubReturn(page: Page) {
     route.fulfill({ contentType: 'text/html', body: '<html><body>return</body></html>' }));
 }
 
+// A cold plain mailbox meets the code screen first (bean zjyw); the
+// password is one click away.
+async function toPasswordForm(page: Page) {
+  await expect(page.locator('#mcode-form')).toBeVisible();
+  await page.click('#mcode-password');
+  await expect(page.locator('#login-form')).toBeVisible();
+}
+
+async function mailboxCode(context: BrowserContext, baseURL: string, email: string): Promise<string> {
+  let code: string | undefined;
+  await expect.poll(async () => {
+    const r = await context.request.get(
+      `${baseURL}/wsapi/test/pending_verification?email=${encodeURIComponent(email)}&type=mailbox_proof`);
+    code = (await r.json()).code;
+    return !!code;
+  }, { timeout: 10000 }).toBeTruthy();
+  return code!;
+}
+
 function uniqueEmail(tag: string): string {
   return `fb-da-${tag}-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.com`;
 }
@@ -72,7 +91,7 @@ test.describe('fallback device-authorize ceremony', () => {
 
     await stubReturn(page);
     await page.goto(pageUrl(baseURL!, email));
-    await expect(page.locator('#login-form')).toBeVisible();
+    await toPasswordForm(page);
     await expect(page.locator('#subtitle')).toContainText(email);
     await page.fill('#password', PASSWORD);
     await page.click('#login-btn');
@@ -117,7 +136,7 @@ test.describe('fallback device-authorize ceremony', () => {
 
     await stubReturn(page);
     await page.goto(pageUrl(baseURL!, email));
-    await expect(page.locator('#login-form')).toBeVisible();
+    await toPasswordForm(page);
     await page.click('#login-cancel');
     await page.waitForURL((url) => url.pathname === '/wallet-return', { timeout: 10000 });
     expect(new URL(page.url()).hash).toContain('device_error=cancelled');
@@ -202,11 +221,140 @@ test.describe('fallback device-authorize ceremony', () => {
 
     await stubReturn(page);
     await page.goto(pageUrl(baseURL!, email));
-    await expect(page.locator('#login-form')).toBeVisible();
+    await toPasswordForm(page);
     await page.fill('#password', 'not-the-password');
     await page.click('#login-btn');
     await expect(page.locator('#login-err')).not.toHaveText('', { timeout: 10000 });
     expect(new URL(page.url()).pathname).toBe('/device-authorize');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A plain mailbox proven by a mailed code (bean zjyw): the same steps as the
+// sign-in dialog. Nothing is issued until the device is added to the account.
+// ---------------------------------------------------------------------------
+test.describe('fallback device-authorize: mailed code first', () => {
+  async function returned(page: Page) {
+    await page.waitForURL((url) => url.pathname === '/wallet-return', { timeout: 15000 });
+    return new URL(page.url()).hash;
+  }
+
+  test('a never-seen address gets certs and a registry login from the code alone', async ({ context, page, baseURL }) => {
+    const email = uniqueEmail('new');
+    await stubReturn(page);
+    await page.goto(pageUrl(baseURL!, email));
+    await expect(page.locator('#mcode-form')).toBeVisible();
+    await page.fill('#mcode', await mailboxCode(context, baseURL!, email));
+    await page.click('#mcode-btn');
+    const frag = await returned(page);
+    expect(frag).toContain('device_cert=');
+    expect(frag).toContain('&login=');
+  });
+
+  test('an account with a password: the code issues nothing, the password adds the device', async ({ context, page, baseURL }) => {
+    const email = uniqueEmail('pw');
+    await createAccount(context, baseURL!, email);
+    await context.clearCookies();
+    await stubReturn(page);
+    await page.goto(pageUrl(baseURL!, email));
+    await page.fill('#mcode', await mailboxCode(context, baseURL!, email));
+    await page.click('#mcode-btn');
+
+    await expect(page.locator('#add')).toBeVisible();
+    await expect(page.locator('#add-code')).not.toHaveText('···-···');
+    expect(new URL(page.url()).pathname).toBe('/device-authorize');
+
+    await page.click('#add-password');
+    await page.fill('#password', PASSWORD);
+    await page.click('#login-btn');
+    const frag = await returned(page);
+    expect(frag).toContain('device_cert=');
+    expect(frag).toContain('&login=');
+  });
+
+  test('approval from a signed-in browser adds the device', async ({ browser, context, page, baseURL }) => {
+    const email = uniqueEmail('approve');
+    // Browser A: an enrolled device of the account (signs up in the dialog).
+    const { DialogPage } = await import('../pages/dialog');
+    const ctxA = await browser.newContext();
+    const a = new DialogPage(await ctxA.newPage());
+    await a.goto('http://example.com');
+    await a.signUpNewUser(email, PASSWORD);
+    await a.waitForScreen('verify');
+    const signup = await (await ctxA.request.get(
+      `${baseURL}/wsapi/test/pending_verification?email=${encodeURIComponent(email)}&type=signin_code`)).json();
+    await a.enterVerificationCode(signup.code);
+    await a.waitForSuccess();
+
+    await stubReturn(page);
+    await page.goto(pageUrl(baseURL!, email));
+    await page.fill('#mcode', await mailboxCode(context, baseURL!, email));
+    await page.click('#mcode-btn');
+    await expect(page.locator('#add-code')).not.toHaveText('···-···');
+    const approvalCode = (await page.locator('#add-code').textContent())!.trim();
+
+    const account = await ctxA.newPage();
+    await account.goto(`${baseURL}/account`);
+    const form = account.locator('form[data-approval]').first();
+    await form.waitFor({ timeout: 20000 });
+    await form.locator('input[name=code]').fill(approvalCode);
+    await form.locator('button[type=submit]').click();
+
+    const frag = await returned(page);
+    expect(frag).toContain('device_cert=');
+    expect(frag).toContain('&login=');
+    await ctxA.close();
+  });
+
+  test('"Not your account?" moves the address to a new account and signs in', async ({ context, page, baseURL }) => {
+    const email = uniqueEmail('move');
+    await createAccount(context, baseURL!, email);
+    await context.clearCookies();
+    await stubReturn(page);
+    await page.goto(pageUrl(baseURL!, email));
+    await page.fill('#mcode', await mailboxCode(context, baseURL!, email));
+    await page.click('#mcode-btn');
+    await page.click('#add-not-mine');
+    await expect(page.locator('#notmine-email')).toHaveText(email);
+    await page.click('#notmine-go');
+    const frag = await returned(page);
+    expect(frag).toContain('device_cert=');
+    expect(frag).toContain('&login=');
+    // The old password no longer opens the address.
+    const r = await context.request.post(`${baseURL}/wsapi/authenticate_user`, { data: { email, pass: PASSWORD } });
+    expect(r.ok()).toBeFalsy();
+  });
+
+  test('a forgotten password is reset from the code just entered', async ({ context, page, baseURL }) => {
+    const email = uniqueEmail('forgot');
+    await createAccount(context, baseURL!, email);
+    await context.clearCookies();
+    await stubReturn(page);
+    await page.goto(pageUrl(baseURL!, email));
+    await page.fill('#mcode', await mailboxCode(context, baseURL!, email));
+    await page.click('#mcode-btn');
+    await page.click('#add-password');
+    await page.click('#login-forgot');
+    await page.fill('#newpass', 'a-brand-new-password');
+    await page.fill('#newpass2', 'a-brand-new-password');
+    await page.click('#newpass-btn');
+    const frag = await returned(page);
+    expect(frag).toContain('device_cert=');
+    const r = await context.request.post(`${baseURL}/wsapi/authenticate_user`, { data: { email, pass: 'a-brand-new-password' } });
+    expect(r.ok()).toBeTruthy();
+  });
+
+  test('cancel after the code returns device_error=cancelled', async ({ context, page, baseURL }) => {
+    const email = uniqueEmail('cancel2');
+    await createAccount(context, baseURL!, email);
+    await context.clearCookies();
+    await stubReturn(page);
+    await page.goto(pageUrl(baseURL!, email));
+    await page.fill('#mcode', await mailboxCode(context, baseURL!, email));
+    await page.click('#mcode-btn');
+    await expect(page.locator('#add')).toBeVisible();
+    await page.click('#add-cancel');
+    expect(await returned(page)).toContain('device_error=cancelled');
   });
 });
 

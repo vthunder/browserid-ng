@@ -59,6 +59,7 @@
     completeMailboxCode: '/wsapi/complete_mailbox_code',
     mailboxTransfer: '/wsapi/mailbox_transfer',
     mailboxAdmit: '/wsapi/mailbox_admit',
+    mailboxReset: '/wsapi/mailbox_reset',
     authenticate: '/wsapi/authenticate_user',
     listEmails: '/wsapi/list_emails',
     deviceIssue: '/device/issue',
@@ -216,7 +217,7 @@
   // "Not your account?" moves the address to a new account instead.
   async function mailboxAddBrowser(email, account, hasPassword) {
     try {
-      const login = await enrolStep(account, email, [], { noPassword: !hasPassword });
+      const login = await enrolStep(account, email, [], { noPassword: !hasPassword, reset: hasPassword });
       showScreen('loading', 'Finishing sign-in...');
       const r = await apiCall(API.mailboxAdmit, 'POST', { email, login });
       state.registryLoginToken = r.login || null;
@@ -230,6 +231,12 @@
           return showError('Could not set up a new account: ' + e2.message);
         }
       }
+      // "Forgot your password?": the code just entered already proved the
+      // mailbox, so only the new password is asked for (no second mail).
+      if (e && e.reset) {
+        state.resetUnderProof = true;
+        return showSigninCodeScreen();
+      }
       try { await apiCall('/wsapi/logout', 'POST', {}); } catch (x) { /* best-effort */ }
       if (/cancelled/i.test(String((e && e.message) || e))) return showScreen('email');
       showError('This browser was not added to your account: ' + ((e && e.message) || e));
@@ -242,7 +249,36 @@
   function showSigninCodeScreen() {
     document.getElementById('create-password').value = '';
     document.getElementById('confirm-password').value = '';
+    const reset = !!state.resetUnderProof;
+    document.getElementById('create-title').textContent = reset ? 'Choose a new password' : 'Get a sign-in code';
+    document.getElementById('create-lead').textContent = reset
+      ? 'Your email is confirmed. Choose a new password for'
+      : "Choose a password, and we'll email a code to";
+    document.getElementById('create-submit').textContent = reset ? 'Reset password' : 'Email me a code';
     showScreen('create');
+  }
+
+  // After a reset was asked for (by the choose-a-password code lane, or
+  // from the add-this-browser step under a mailbox proof). A reset on a
+  // multi-identity account waits for more proofs (bean yz4y): prove what
+  // this browser already holds; otherwise say what is missing and keep the
+  // attempt so a later sign-in can finish it. Then sign in with the new
+  // password for a Full session so the mint proceeds; on failure
+  // completeSignIn's step-up asks.
+  async function finishReset(done) {
+    if (done && done.recovery) {
+      const finished = await continueRecovery(done.recovery);
+      if (!finished) return;
+    }
+    if (state.pendingCreatePass) {
+      const pass = state.pendingCreatePass;
+      state.pendingCreatePass = null;
+      try {
+        await apiCall(API.authenticate, 'POST', { email: state.email, pass, ephemeral: false });
+        state.typedPassword = pass;
+      } catch (e2) { /* step-up covers it */ }
+    }
+    await completeSignIn(state.email);
   }
 
   function showError(message) {
@@ -610,6 +646,10 @@
       document.getElementById('enrol-password-form').hidden = true;
       // An account with no password has no "other way" here.
       document.getElementById('enrol-other').parentElement.hidden = !!(opts && opts.noPassword);
+      // Offered where a reset can start from a proof already made (the
+      // mailbox path); elsewhere the reset is the code lane's.
+      document.getElementById('enrol-forgot-row').hidden = !(opts && opts.reset);
+      enrolPending.reset = () => { const err = new Error('reset'); err.reset = true; finish(reject, err); };
       showScreen('enrol');
       // Approval by code.
       const poll = async () => {
@@ -1088,6 +1128,7 @@
       showScreen('setPassword');
       return;
     }
+    state.resetUnderProof = false;
     showSigninCodeScreen();
   }
 
@@ -3101,6 +3142,21 @@
 
       showScreen('loading');
 
+      // Reset from the add-this-browser step: the mailbox is already proven
+      // in this session, so the new password is all that is needed.
+      if (state.resetUnderProof) {
+        try {
+          const done = await apiCall(API.mailboxReset, 'POST', { email: state.email, pass: password });
+          state.resetUnderProof = false;
+          state.pendingCreatePass = password;
+          await finishReset(done);
+        } catch (e) {
+          showScreen('create');
+          document.getElementById('create-password-error').textContent = e.message;
+        }
+        return;
+      }
+
       try {
         await apiCall(API.stageSigninCode, 'POST', {
           email: state.email,
@@ -3142,26 +3198,9 @@
           return await mailboxAddBrowser(state.email, proof.account, !!proof.has_password);
         }
         const done = await apiCall(API.completeSigninCode, 'POST', { email: state.email, token: code });
-        // A reset on a multi-identity account waits for more proofs (bean
-        // yz4y): prove what this browser already holds; otherwise say what
-        // is missing and keep the attempt so a later sign-in can finish it.
-        if (done && done.recovery) {
-          const finished = await continueRecovery(done.recovery);
-          if (!finished) return;
-        }
         // Completion set the staged password on the (new or existing)
-        // account but minted no session — sign in with it for a Full
-        // session so the E3 mint proceeds. Fall through on failure:
-        // completeSignIn's step-up will ask.
-        if (state.pendingCreatePass) {
-          const pass = state.pendingCreatePass;
-          state.pendingCreatePass = null;
-          try {
-            await apiCall(API.authenticate, 'POST', { email: state.email, pass, ephemeral: false });
-            state.typedPassword = pass;
-          } catch (e2) { /* step-up covers it */ }
-        }
-        await completeSignIn(state.email);
+        // account but minted no session.
+        await finishReset(done);
       } catch (e) {
         showScreen('verify');
         document.getElementById('verify-error').textContent = e.message;
@@ -3195,6 +3234,7 @@
     // confirming with the mailed code IS the reset).
     document.getElementById('forgot-password-link').addEventListener('click', (e) => {
       e.preventDefault();
+      state.resetUnderProof = false;
       showSigninCodeScreen();
     });
 
@@ -3409,6 +3449,7 @@
     // Back buttons
     document.querySelectorAll('.back').forEach(btn => {
       btn.addEventListener('click', () => {
+        state.resetUnderProof = false;
         showScreen('email');
       });
     });
@@ -3456,6 +3497,10 @@
       document.getElementById('enrol-password-form').hidden = false;
       document.getElementById('enrol-other').parentElement.hidden = true;
       document.getElementById('enrol-password').focus();
+    });
+    document.getElementById('enrol-forgot').addEventListener('click', (e) => {
+      e.preventDefault();
+      if (enrolPending && enrolPending.reset) enrolPending.reset();
     });
     document.getElementById('enrol-cancel').addEventListener('click', () => {
       if (enrolPending) enrolPending.cancel();

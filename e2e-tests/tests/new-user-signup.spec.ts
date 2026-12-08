@@ -81,6 +81,38 @@ test.describe('New User Signup Flow', () => {
     await dialogPage.waitForSuccess();
   });
 
+  test('a forgotten password is reset from the code just entered, with no second mail', async ({ dialogPage, request }) => {
+    const email = generateTestEmail();
+    const baseUrl = process.env.BROKER_URL || 'http://localhost:3000';
+    const code = async (type: string) => (await (await request.get(
+      `${baseUrl}/wsapi/test/pending_verification?email=${encodeURIComponent(email)}&type=${type}`
+    )).json()).code;
+    await request.post(`${baseUrl}/wsapi/stage_signin_code`, { data: { email, pass: generateTestPassword() } });
+    await request.post(`${baseUrl}/wsapi/complete_signin_code`, { data: { email, token: await code('signin_code') } });
+
+    await dialogPage.goto('http://example.com');
+    await dialogPage.enterEmail(email);
+    await dialogPage.waitForScreen('verify');
+    await dialogPage.enterVerificationCode(await code('mailbox_proof'));
+    await dialogPage.page.waitForSelector('#enrol-screen.active');
+
+    // Behind "Other ways": the password, and a reset that asks only for the
+    // new password (the mailbox is already proven).
+    await dialogPage.page.click('#enrol-other');
+    await dialogPage.page.click('#enrol-forgot');
+    await dialogPage.waitForScreen('create');
+    await expect(dialogPage.page.locator('#create-title')).toHaveText('Choose a new password');
+    const fresh = generateTestPassword();
+    await dialogPage.page.fill('#create-password', fresh);
+    await dialogPage.page.fill('#confirm-password', fresh);
+    await dialogPage.page.click('#create-submit');
+    await dialogPage.waitForSuccess();
+
+    // The new password is the account's password now.
+    const r = await request.post(`${baseUrl}/wsapi/authenticate_user`, { data: { email, pass: fresh } });
+    expect(r.status()).toBe(200);
+  });
+
   test('a mailed code plus approval from a signed-in browser adds the new browser', async ({ browser, request }) => {
     const { DialogPage } = await import('../pages/dialog');
     const email = generateTestEmail();
