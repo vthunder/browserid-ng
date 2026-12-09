@@ -19,7 +19,7 @@ test.describe('New User Signup Flow', () => {
     // a code either way (bean zjyw).
     await dialogPage.enterEmail(newEmail);
     await dialogPage.waitForScreen('verify');
-    await expect(dialogPage.signin.locator('#mcode-form')).toBeVisible();
+    await expect(dialogPage.signin.locator('html[data-ready] #mcode-form')).toBeVisible();
     await expect(dialogPage.signin.locator('#mcode-password')).toHaveText('I have a password');
 
     // "I have a password": a neutral password step, the same for everyone.

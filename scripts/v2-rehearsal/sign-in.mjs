@@ -59,7 +59,7 @@ try {
   // Code first for a plain mailbox; the password is one link away.
   // The dialog embeds the issuer's sign-in page for this step.
   const sf = popup.frameLocator("#signin-frame");
-  await sf.locator("#mcode-form:visible, #login-form:visible").waitFor({ timeout: 20000 });
+  await sf.locator("html[data-ready] #mcode-form:visible, html[data-ready] #login-form:visible").waitFor({ timeout: 20000 });
   if (await sf.locator("#mcode-password").isVisible()) await sf.locator("#mcode-password").click();
   await sf.locator("#password").fill(PASSWORD);
   await sf.locator("#login-btn").click();

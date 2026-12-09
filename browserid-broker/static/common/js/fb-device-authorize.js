@@ -147,6 +147,9 @@
 
   // --- Screens --------------------------------------------------------------
   function show(id) {
+    // The first step is on screen (and the stylesheet, which scripts wait
+    // for, is in): what drives this page waits for this, not for markup.
+    document.documentElement.setAttribute("data-ready", "1");
     ["confirm-form", "login-form", "verify-form", "bridge-form", "mcode-form", "add", "notmine", "newpass-form", "scode-form", "fatal"].forEach(function (s) {
       $(s).classList.toggle("hidden", s !== id);
     });

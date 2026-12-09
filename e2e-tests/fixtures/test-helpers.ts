@@ -152,7 +152,7 @@ export async function accountPasswordSignIn(page: any, email: string, pass: stri
   await page.fill('#si-email', email);
   await page.click('#si-btn');
   const sf = page.frameLocator('#signin-frame');
-  await sf.locator('#mcode-form:visible, #login-form:visible').waitFor({ timeout: 15000 });
+  await sf.locator('html[data-ready] #mcode-form:visible, html[data-ready] #login-form:visible').waitFor({ timeout: 15000 });
   if (await sf.locator('#mcode-password').isVisible()) await sf.locator('#mcode-password').click();
   await sf.locator('#password').fill(pass);
   await sf.locator('#login-btn').click();

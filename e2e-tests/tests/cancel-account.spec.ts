@@ -139,11 +139,11 @@ test.describe('Cancel Account Flow', () => {
     await newPage.click('#email-form button[type="submit"]');
 
     const sf = newPage.frameLocator('#signin-frame');
-    await sf.locator('#mcode-form:visible, #login-form:visible').waitFor();
+    await sf.locator('html[data-ready] #mcode-form:visible, html[data-ready] #login-form:visible').waitFor();
     if (await sf.locator('#mcode-password').isVisible()) await sf.locator('#mcode-password').click();
-    await sf.locator('#login-form').waitFor();
+    await sf.locator('html[data-ready] #login-form').waitFor();
     await sf.locator('#login-forgot').click();
-    await sf.locator('#newpass-form').waitFor();
+    await sf.locator('html[data-ready] #newpass-form').waitFor();
     await expect(sf.locator('#newpass')).toBeVisible();
 
     await newPage.close();

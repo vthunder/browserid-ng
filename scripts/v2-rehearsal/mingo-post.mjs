@@ -63,12 +63,12 @@ try {
   // Code first for a plain mailbox; the password is one link away.
   // The dialog embeds the issuer's sign-in page for this step.
   const sf = popup.frameLocator("#signin-frame");
-  await sf.locator("#mcode-form:visible, #login-form:visible").waitFor({ timeout: 20000 });
+  await sf.locator("html[data-ready] #mcode-form:visible, html[data-ready] #login-form:visible").waitFor({ timeout: 20000 });
   if (CODE_CMD) {
     // A new user: the mailed code is all it takes. CODE_CMD prints the code
     // (staging prints it to the app log as well as mailing it:
     // EMAIL_ALSO_LOG_CODES_ON; read it with `dokku logs id-staging`).
-    await sf.locator("#mcode-form").waitFor({ timeout: 20000 });
+    await sf.locator("html[data-ready] #mcode-form").waitFor({ timeout: 20000 });
     // The log still holds older codes; the mail goes out first, so the new
     // one can take a few seconds. Wait for a code that is not the old one.
     let code = "";

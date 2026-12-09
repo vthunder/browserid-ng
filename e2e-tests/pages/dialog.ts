@@ -53,9 +53,9 @@ export class DialogPage {
     this.loadingScreen = page.locator('#loading.active');
     this.emailScreen = page.locator('#email-screen');
     this.signin = page.frameLocator('#signin-frame');
-    this.passwordScreen = this.signin.locator('#login-form');
-    this.createScreen = this.signin.locator('#newpass-form');
-    this.verifyScreen = this.signin.locator('#mcode-form:visible, #scode-form:visible');
+    this.passwordScreen = this.signin.locator('html[data-ready] #login-form');
+    this.createScreen = this.signin.locator('html[data-ready] #newpass-form');
+    this.verifyScreen = this.signin.locator('html[data-ready] #mcode-form:visible, html[data-ready] #scode-form:visible');
     this.successScreen = page.locator('#success-screen');
     this.errorScreen = page.locator('#error-screen');
     this.pickEmailScreen = page.locator('#pick-email-screen');
@@ -128,7 +128,7 @@ export class DialogPage {
    * tolerates landing on the password screen directly.
    */
   async coldToPassword() {
-    await this.signin.locator('#mcode-form:visible, #login-form:visible').waitFor({ timeout: 10000 });
+    await this.signin.locator('html[data-ready] #mcode-form:visible, html[data-ready] #login-form:visible').waitFor({ timeout: 10000 });
     if (await this.signin.locator('#mcode-password').isVisible()) {
       await this.signin.locator('#mcode-password').click();
     }

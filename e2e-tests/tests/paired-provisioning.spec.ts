@@ -84,7 +84,7 @@ test.describe('Paired agent provisioning (74u1)', () => {
     await page.fill('#email', email);
     await page.click('#email-form button[type="submit"]');
     const sf = page.frameLocator('#signin-frame');
-    await sf.locator('#mcode-form').waitFor();
+    await sf.locator('html[data-ready] #mcode-form').waitFor();
     const pending = await (
       await request.get(`${baseUrl}/wsapi/test/pending_verification?email=${encodeURIComponent(email)}&type=mailbox_proof`)
     ).json();

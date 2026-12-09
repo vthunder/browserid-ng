@@ -27,7 +27,7 @@ try {
   // /account signs in through the dialog, which embeds the sign-in page.
   await page.fill("#si-email", EMAIL); await page.click("#si-btn");
   const sf = page.frameLocator("#signin-frame");
-  await sf.locator("#mcode-form:visible, #login-form:visible").waitFor({ timeout: 20000 });
+  await sf.locator("html[data-ready] #mcode-form:visible, html[data-ready] #login-form:visible").waitFor({ timeout: 20000 });
   if (await sf.locator("#mcode-password").isVisible()) await sf.locator("#mcode-password").click();
   await sf.locator("#password").fill(PASSWORD); await sf.locator("#login-btn").click();
   await page.waitForSelector("#app", { state: "visible", timeout: 20000 });

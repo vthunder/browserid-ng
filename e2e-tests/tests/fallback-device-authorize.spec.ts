@@ -63,9 +63,9 @@ async function stubReturn(page: Page) {
 // A cold plain mailbox meets the code screen first (bean zjyw); the
 // password is one click away.
 async function toPasswordForm(page: Page) {
-  await expect(page.locator('#mcode-form')).toBeVisible();
+  await expect(page.locator('html[data-ready] #mcode-form')).toBeVisible();
   await page.click('#mcode-password');
-  await expect(page.locator('#login-form')).toBeVisible();
+  await expect(page.locator('html[data-ready] #login-form')).toBeVisible();
 }
 
 // Opens the page and waits until it has asked for its code. A code read
@@ -162,7 +162,7 @@ test.describe('fallback device-authorize ceremony', () => {
     await page.goto(url);
     await expect(page.locator('#fatal')).toBeVisible();
     await expect(page.locator('#fatal-msg')).toContainText('return_origin_not_allowed');
-    await expect(page.locator('#login-form')).toBeHidden();
+    await expect(page.locator('html[data-ready] #login-form')).toBeHidden();
     await page.waitForTimeout(1500);
     expect(evilHit).toBe(false);
     expect(new URL(page.url()).pathname).toBe('/device-authorize');
@@ -252,7 +252,7 @@ test.describe('fallback device-authorize: mailed code first', () => {
     const email = uniqueEmail('new');
     await stubReturn(page);
     await openCodeFirst(page, baseURL!, email);
-    await expect(page.locator('#mcode-form')).toBeVisible();
+    await expect(page.locator('html[data-ready] #mcode-form')).toBeVisible();
     await page.fill('#mcode', await mailboxCode(context, baseURL!, email));
     await page.click('#mcode-btn');
     const frag = await returned(page);
@@ -413,7 +413,7 @@ test.describe('fallback device-authorize: bridge-verified identities', () => {
     await page.goto(pageUrl(baseURL!, email));
     await expect(page.locator('#bridge-form')).toBeVisible();
     await expect(page.locator('#bridge-btn')).toContainText('Continue with Google');
-    await expect(page.locator('#login-form')).toBeHidden();
+    await expect(page.locator('html[data-ready] #login-form')).toBeHidden();
     // No issuance without the gesture.
     await page.waitForTimeout(1200);
     expect(new URL(page.url()).pathname).toBe('/device-authorize');
@@ -457,7 +457,7 @@ test.describe('fallback device-authorize: bridge-verified identities', () => {
     await page.click('#bridge-btn');
 
     // kts0: the page collects the password, then offers the bridge again.
-    await expect(page.locator('#login-form')).toBeVisible({ timeout: 10000 });
+    await expect(page.locator('html[data-ready] #login-form')).toBeVisible({ timeout: 10000 });
     await expect(page.locator('#login-err')).toContainText('Confirm your password');
     await page.fill('#password', PASSWORD);
     await page.click('#login-btn');
@@ -501,7 +501,7 @@ test.describe('fallback device-authorize: embedded by the dialog', () => {
   test('answers the embedding window, and the frame stays put', async ({ context, page, baseURL }) => {
     const email = `embed-${Date.now()}@example.com`;
     const frame = await embed(page, baseURL!, email);
-    await expect(frame.locator('#mcode-form')).toBeVisible();
+    await expect(frame.locator('html[data-ready] #mcode-form')).toBeVisible();
     await frame.locator('#mcode').fill(await mailboxCode(context, baseURL!, email));
     await frame.locator('#mcode-btn').click();
     const msg: any = await page.evaluate(() => (window as any).answer);
@@ -540,7 +540,7 @@ test.describe('fallback device-authorize: embedded by the dialog', () => {
 
   test('cancel answers the embedding window with an error', async ({ page, baseURL }) => {
     const frame = await embed(page, baseURL!, `embed-cancel-${Date.now()}@example.com`);
-    await expect(frame.locator('#mcode-form')).toBeVisible();
+    await expect(frame.locator('html[data-ready] #mcode-form')).toBeVisible();
     await frame.locator('#mcode-cancel').click();
     const msg: any = await page.evaluate(() => (window as any).answer);
     expect(msg.type).toBe('browserid:device_error');

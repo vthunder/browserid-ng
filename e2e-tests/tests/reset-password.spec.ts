@@ -104,9 +104,9 @@ test.describe('Reset Password Flow (unified sign-in code)', () => {
     await newPage.fill('#email', testEmail);
     await newPage.click('#email-form button[type="submit"]');
     const sf = newPage.frameLocator('#signin-frame');
-    await sf.locator('#mcode-form:visible, #login-form:visible').waitFor();
+    await sf.locator('html[data-ready] #mcode-form:visible, html[data-ready] #login-form:visible').waitFor();
     if (await sf.locator('#mcode-password').isVisible()) await sf.locator('#mcode-password').click();
-    await sf.locator('#login-form').waitFor();
+    await sf.locator('html[data-ready] #login-form').waitFor();
 
     await sf.locator('#password').fill(newPassword);
     await sf.locator('#login-btn').click();
@@ -163,9 +163,9 @@ test.describe('Reset Password Flow (unified sign-in code)', () => {
     await newPage.fill('#email', testEmail);
     await newPage.click('#email-form button[type="submit"]');
     const sf = newPage.frameLocator('#signin-frame');
-    await sf.locator('#mcode-form:visible, #login-form:visible').waitFor();
+    await sf.locator('html[data-ready] #mcode-form:visible, html[data-ready] #login-form:visible').waitFor();
     if (await sf.locator('#mcode-password').isVisible()) await sf.locator('#mcode-password').click();
-    await sf.locator('#login-form').waitFor();
+    await sf.locator('html[data-ready] #login-form').waitFor();
 
     await sf.locator('#password').fill(oldPassword);
     await sf.locator('#login-btn').click();
