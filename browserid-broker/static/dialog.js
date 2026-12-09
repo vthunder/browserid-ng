@@ -31,7 +31,6 @@
     derived: {},  // subordinate identity -> controlling parent email (mingo-cm8z)
     agents: [],       // agent identities (subset of emails) — collapsed section in the picker
     publicNames: {},  // agent identity -> public display name (shown in the picker + success)
-    newEmail: null,  // Email being added to account
     pendingAddressInfo: null,  // Stored addressInfo for transition flows
     acceptedFallbacks: null,   // RP's accepted fallback IdPs (spec §8.1); null = default {this broker}
     brokerDomain: null,        // this broker's own issuer domain (from session_context)
@@ -56,9 +55,7 @@
     deviceIssue: '/device/issue',
     browserHolder: '/wsapi/browser_holder',
     accessMint: '/access/mint',
-    addressInfo: '/wsapi/address_info',
-    stageEmail: '/wsapi/stage_email',
-    completeEmailAddition: '/wsapi/complete_email_addition'
+    addressInfo: '/wsapi/address_info'
   };
 
   // DOM elements
@@ -67,7 +64,6 @@
     email: document.getElementById('email-screen'),
     pickEmail: document.getElementById('pick-email-screen'),
     addEmail: document.getElementById('add-email-screen'),
-    addEmailVerify: document.getElementById('add-email-verify-screen'),
     primaryTransition: document.getElementById('primary-transition-screen'),
     primaryAuthContinue: document.getElementById('primary-auth-continue-screen'),
     managedConsent: document.getElementById('managed-consent-screen'),
@@ -86,7 +82,7 @@
 
   // Screens where the FedCM "auto sign-in next time" checkbox belongs — the
   // ones that complete a sign-in and return a presentation.
-  const FEDCM_OPTIN_SCREENS = { pickEmail: 1, password: 1 };
+  const FEDCM_OPTIN_SCREENS = { pickEmail: 1 };
 
   // The checkbox lives outside the screen cards in markup; each .screen is
   // absolutely-positioned, so we MOVE the one checkbox element into the active
@@ -173,6 +169,7 @@
         if (e.origin !== location.origin || e.source !== frame.contentWindow) return;
         const d = e.data || {};
         if (d.type === 'browserid:device_certs' || d.type === 'browserid:device_error') return done(d);
+        if (d.type === 'browserid:added' && opts.add) return done(d);
         if (d.type === 'browserid:open' && d.id && /^https?:\/\//i.test(String(d.url || ''))) {
           const win = window.open(d.url, String(d.name || 'browserid_signin'), 'width=600,height=700');
           if (win) {
@@ -226,6 +223,7 @@
         + (holder ? '&holder=' + encodeURIComponent(holder) : '')
         + (state.redirect ? '&hop=redirect' : '')
         + (opts.bridge ? '&bridge=1' : '')
+        + (opts.add ? '&add=1' : '')
         + (opts.resumed ? '&resumed=1' : '')
         + (opts.attestation ? '&handle_attestation=' + encodeURIComponent(opts.attestation) : '')
         + (opts.bridgeError ? '&bridge_error=' + encodeURIComponent(opts.bridgeError) : '');
@@ -234,9 +232,15 @@
     frame.src = 'about:blank';
     if (answer.type === 'browserid:device_error') {
       if (answer.reason === 'recovery_pending') return;
-      if (answer.reason === 'cancelled') return showScreen('email');
+      if (answer.reason === 'cancelled' || answer.reason === 'not_signed_in') {
+        // An address being added goes back to the chooser it came from.
+        return showScreen(opts.add && answer.reason === 'cancelled' && state.emails.length ? 'pickEmail' : 'email');
+      }
       return showError('Sign-in failed: ' + answer.reason);
     }
+    // A mailbox added to the account: this browser is the account's device
+    // already and asks for the certs as one (its login key).
+    if (answer.type === 'browserid:added') return await completeSignIn(email);
     showScreen('loading', 'Finishing sign-in...');
     if (answer.login) state.registryLoginToken = answer.login;
     // The certs say which address they are for: the issuer's own normal
@@ -2822,8 +2826,6 @@
         return;
       }
 
-      state.newEmail = email;
-      document.querySelectorAll('.new-email-display').forEach(el => el.textContent = email);
 
       showScreen('loading');
 
@@ -2840,45 +2842,13 @@
           return;
         }
 
-        // A Google or Bluesky address is proven at its provider, which is
-        // the sign-in page's to run; what it proves attaches to the
-        // signed-in account.
-        if (addressInfo.proof === 'atproto' || addressInfo.proof === 'oidc') {
-          await signInAtIssuer(email, { bridge: true });
-          return;
-        }
-
-        await apiCall(API.stageEmail, 'POST', { email });
-        showScreen('addEmailVerify');
+        // Any other address this broker issues is proven on its sign-in
+        // page (a mailed code, or Google or Bluesky), which adds it to the
+        // signed-in account and issues its certs.
+        await signInAtIssuer(email, { add: true });
       } catch (e) {
         showScreen('addEmail');
         document.getElementById('add-email-error').textContent = e.message;
-      }
-    });
-
-    // Add email verification form
-    document.getElementById('add-email-verify-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const code = document.getElementById('add-email-code').value.trim();
-
-      if (!code || code.length !== 6) {
-        document.getElementById('add-email-verify-error').textContent = 'Please enter the 6-digit code';
-        return;
-      }
-
-      showScreen('loading');
-
-      try {
-        await apiCall(API.completeEmailAddition, 'POST', { email: state.newEmail, token: code });
-        // Email added successfully - use it to sign in
-        state.email = state.newEmail;
-        // An account with no password stays without one (bean 71vt):
-        // the browser is enrolled, so the new address's certs are issued
-        // on its login key.
-        await completeSignIn(state.email);
-      } catch (e) {
-        showScreen('addEmailVerify');
-        document.getElementById('add-email-verify-error').textContent = e.message;
       }
     });
 

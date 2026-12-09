@@ -99,9 +99,10 @@ test.describe('New User Signup Flow', () => {
     await page.waitForSelector('#add-email-screen.active');
     await page.fill('#new-email', second);
     await page.click('#add-email-form button[type="submit"]');
-    await page.waitForSelector('#add-email-verify-screen.active', { timeout: 10000 });
-    await page.fill('#add-email-code', await code(second, 'add_email'));
-    await page.click('#add-email-verify-form button[type="submit"]');
+    const frame = page.frameLocator('#signin-frame');
+    await expect(frame.locator('html[data-ready] #verify-form')).toBeVisible({ timeout: 10000 });
+    await frame.locator('#code').fill(await code(second, 'add_email'));
+    await frame.locator('#verify-btn').click();
 
     // Signed in as the new address; no password screen of any kind (71vt).
     await page.waitForSelector('#success-screen.active, #password-screen.active, #create-screen.active, #error-screen.active, #verify-screen.active', { timeout: 20000 });

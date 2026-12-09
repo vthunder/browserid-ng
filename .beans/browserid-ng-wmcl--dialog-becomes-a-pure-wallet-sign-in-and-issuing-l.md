@@ -5,7 +5,7 @@ status: in-progress
 type: feature
 priority: high
 created_at: 2026-12-08T22:59:30Z
-updated_at: 2026-12-09T00:39:28Z
+updated_at: 2026-12-09T00:45:45Z
 parent: browserid-ng-9yyk
 ---
 
@@ -72,7 +72,7 @@ Fits the spec as: the sign-in page for a first proof or adding the device; key-s
 - [x] 2b. scripts/v2-rehearsal (sign-in.mjs, mingo-post.mjs, chain-post.mjs) drive the embedded page (syntax-checked, not run). scripts/e2e/*.mjs were already stale before this (they expect a new address to open the create screen) and are left alone.
 - [ ] 2c. Registry-login page vs the sign-in page's add-this-device step: decide how they become one (the dialog's enrol screen and proveIdentities remain for now)
 - [x] 3. Google and Bluesky through the page: embedded, the page starts the provider window at once (the dialog opens it for the page, which has no click of its own, and relays its messages); blocked, the page shows its Continue button and opens the window itself; in redirect mode the page asks the dialog to navigate (browserid:bridge_redirect) and the resume entry points embed the page again (resumed=1 / handle_attestation / bridge_error). Dialog's password and one-more-tap screens deleted. Adding a Google or Bluesky address to a signed-in account goes the same way (bridge=1). e2e: tests/dialog-bridge.spec.ts (7), all faked providers; not exercised against real Google or Bluesky
-- [ ] 4. Add an address through the page
+- [x] 4. Add an address through the page (add=1): a mailbox gets the mailed code there and is added to the signed-in account, then the page says browserid:added and the dialog gets the certs on its login key (the page's cookie issue would ask a password-less account for a password); Google and Bluesky addresses go to the provider and the page issues on the grant. Dialog's add-code screen deleted. Primary addresses still go to their own issuer from the dialog
 - [ ] 5. Account reads on key-signed calls (roster with derived_from/agent, holders prefix, attach for primaries); spec + registrar
 - [ ] 6. Delete the cookie endpoints only the dialog used; dialog no longer depends on a session cookie
 

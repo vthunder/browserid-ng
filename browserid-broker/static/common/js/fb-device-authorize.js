@@ -42,7 +42,9 @@
   var resumeBridgeError = embedded ? (params.get("bridge_error") || "") : "";
   //   bridge=1              go to the provider even if the session could issue
   //   resumed=1             back from Google by navigation, attached
-  var forceBridge = embedded && params.get("bridge") === "1";
+  //   add=1                 add this address to the account signed in here
+  var adding = embedded && params.get("add") === "1";
+  var forceBridge = embedded && (params.get("bridge") === "1" || adding);
   var resumed = embedded && params.get("resumed") === "1";
   // Accepted return origins (fallback-idp-api-v1 §3.1): loopback and
   // custom-scheme origins always (only code on the user's machine can
@@ -500,6 +502,13 @@
 
   // --- Stale verification (uboq): fresh mailbox code, then retry ------------
   function startReverify() {
+    mailCodeUnderSession("It has been a while — we sent a fresh verification code to " + email + ".");
+  }
+  // --- Adding a mailbox to the signed-in account: the same mailed code ------
+  function startAdd() {
+    mailCodeUnderSession("We sent a verification code to " + email + ".");
+  }
+  function mailCodeUnderSession(sent) {
     api("/wsapi/session_context").then(function (ctx) {
       return api("/wsapi/stage_email", { email: email, csrf: ctx.body.csrf_token || "" });
     }).then(function (res) {
@@ -507,8 +516,7 @@
         throw new Error(res.body.reason || "could not send a verification code");
       }
       $("title").textContent = "Check your email";
-      $("subtitle").textContent =
-        "It has been a while — we sent a fresh verification code to " + email + ".";
+      $("subtitle").textContent = sent;
       show("verify-form");
       $("code").focus();
     }).catch(function (e) {
@@ -839,7 +847,12 @@
       // reason shows readably instead of a dead button.
     }
     mailbox.plain = info.proof === "smtp";
-    if (ctx.body.authenticated && embedded) {
+    if (adding) {
+      // Adding takes the session it is added to; without one there is
+      // nothing to add to, and a cold sign-in here would open a second
+      // account instead.
+      if (ctx.body.authenticated) startAdd(); else fail("not_signed_in");
+    } else if (ctx.body.authenticated && embedded) {
       // The dialog is the wallet and the person chose this address in it:
       // that was the gesture. A session that cannot have the address (it
       // is another account's, or proved something else) starts cold.
@@ -920,6 +933,9 @@
       if (!res.ok || !res.body.success) {
         throw new Error(res.body.reason || "wrong or expired code");
       }
+      // Added to the account. The wallet that asked is already this
+      // account's device: it gets the certs on its own login key.
+      if (adding) { post("browserid:added"); return; }
       return issueAndDeliver();
     }).catch(function (err) {
       $("verify-err").textContent = String(err.message || err);
