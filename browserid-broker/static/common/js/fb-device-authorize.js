@@ -33,6 +33,17 @@
   // by postMessage; the frame is never navigated away.
   var embedded = window.parent !== window;
   if (embedded) document.documentElement.classList.add("embedded");
+  // Only from the embedding dialog (same origin; ignored otherwise):
+  //   hop=redirect          its window can only navigate, not open others
+  //   handle_attestation=…  back from Bluesky by navigation: redeem this
+  //   bridge_error=…        back from Google by navigation, refused
+  var hopRedirect = embedded && params.get("hop") === "redirect";
+  var resumeAttestation = embedded ? (params.get("handle_attestation") || "") : "";
+  var resumeBridgeError = embedded ? (params.get("bridge_error") || "") : "";
+  //   bridge=1              go to the provider even if the session could issue
+  //   resumed=1             back from Google by navigation, attached
+  var forceBridge = embedded && params.get("bridge") === "1";
+  var resumed = embedded && params.get("resumed") === "1";
   // Accepted return origins (fallback-idp-api-v1 §3.1): loopback and
   // custom-scheme origins always (only code on the user's machine can
   // receive them); http(s) only if the issuer lists it in `wallet-origins`
@@ -288,98 +299,201 @@
     return local + "@" + domain;
   }
 
-  // Google: popup to /oidc/claim (302 → Google). COOP severs the window
-  // handle, so the result arrives on the dialog's same-origin
-  // BroadcastChannel from the broker's resume page.
-  function oidcPopup() {
-    return new Promise(function (resolve, reject) {
-      var popup = window.open(bridge.claim + "?email=" + encodeURIComponent(email),
-        "browserid_oidc_claim", "width=600,height=700");
-      if (!popup) return reject(new Error("The sign-in window was blocked. Allow popups and try again."));
-      var chan;
-      try { chan = new BroadcastChannel("browserid:oidc_claim_resume"); }
-      catch (e) { try { popup.close(); } catch (e2) {} return reject(new Error("This browser cannot complete the sign-in.")); }
-      var settled = false;
-      var tid = setTimeout(function () { finish(new Error("Timed out waiting for " + providerName() + " sign-in")); }, 3 * 60 * 1000);
-      function finish(err) {
-        if (settled) return;
-        settled = true;
-        clearTimeout(tid);
-        try { chan.close(); } catch (e) {}
-        if (err) reject(err); else resolve();
-      }
-      chan.onmessage = function (ev) {
-        var m = ev.data || {};
-        if (m.type !== "browserid:oidc_claim_result") return;
-        var anonymousError = !m.ok && !m.email;
-        if (!anonymousError && normalizeGoogleEmail(m.email) !== normalizeGoogleEmail(email)) return;
-        try { chan.postMessage({ type: "browserid:oidc_claim_ack", nonce: m.nonce }); } catch (e) {}
-        if (m.ok) finish(null);
-        else finish(new Error(m.reason || providerName() + " sign-in failed"));
-      };
-    });
-  }
-
-  // Bluesky: popup to the bridge's claim page (fragment contract), which
-  // postMessages an attestation back; redeem it at the broker.
-  function atprotoPopup() {
-    return new Promise(function (resolve, reject) {
-      var claimOrigin;
-      try { claimOrigin = new URL(bridge.claim).origin; }
-      catch (e) { return reject(new Error("The verification service is unavailable.")); }
-      var url = bridge.claim +
-        "#email=" + encodeURIComponent(email) +
-        "&return_origin=" + encodeURIComponent(window.location.origin);
-      var popup = window.open(url, "browserid_handle_claim", "width=600,height=700");
-      if (!popup) return reject(new Error("The sign-in window was blocked. Allow popups and try again."));
-      var settled = false;
-      var tid = setTimeout(function () { finish(new Error("Timed out waiting for Bluesky verification")); }, 3 * 60 * 1000);
-      function finish(err, attestation) {
-        if (settled) return;
-        settled = true;
-        clearTimeout(tid);
-        window.removeEventListener("message", onMessage);
-        if (err) reject(err); else resolve(attestation);
-      }
-      function onMessage(ev) {
-        if (ev.origin !== claimOrigin) return;
+  // The provider's window. This page opens it when it has a click of its
+  // own to open it with. Started without one (embedded, `relay`), the
+  // dialog opens it instead: its window still holds the click that chose
+  // the address, this frame was loaded after it. The dialog relays what
+  // the window posts to its opener and says when it closes. Resolves with
+  // a small handle, or null when the browser blocked the window.
+  var hopSeq = 0;
+  function openHop(url, name, relay) {
+    if (!relay) {
+      var w = window.open(url, name, "width=600,height=700");
+      if (!w) return Promise.resolve(null);
+      return Promise.resolve({
+        onMessage: function (fn) {
+          var h = function (ev) { if (ev.source === w) fn(ev.origin, ev.data || {}); };
+          window.addEventListener("message", h);
+          return function () { window.removeEventListener("message", h); };
+        },
+        onClosed: function (fn) {
+          var t = setInterval(function () { if (w.closed) { clearInterval(t); fn(); } }, 500);
+          return function () { clearInterval(t); };
+        },
+        close: function () { try { w.close(); } catch (e) {} },
+      });
+    }
+    var id = "hop" + (++hopSeq);
+    var here = window.location.origin;
+    return new Promise(function (resolve) {
+      var msgFns = [], closedFns = [];
+      function onParent(ev) {
+        if (ev.origin !== here || ev.source !== window.parent) return;
         var d = ev.data || {};
-        if (d.email && String(d.email).toLowerCase() !== email) return;
-        if (d.type === "browserid:handle_attestation") finish(null, d.attestation);
-        else if (d.type === "browserid:handle_error") finish(new Error(d.reason || "handle verification failed"));
+        if (d.id !== id) return;
+        if (d.type === "browserid:opened") {
+          if (!d.ok) { window.removeEventListener("message", onParent); return resolve(null); }
+          resolve({
+            onMessage: function (fn) { msgFns.push(fn); return function () { msgFns = msgFns.filter(function (f) { return f !== fn; }); }; },
+            onClosed: function (fn) { closedFns.push(fn); return function () { closedFns = closedFns.filter(function (f) { return f !== fn; }); }; },
+            close: function () {
+              window.removeEventListener("message", onParent);
+              window.parent.postMessage({ type: "browserid:close", id: id }, here);
+            },
+          });
+        } else if (d.type === "browserid:relay") {
+          msgFns.slice().forEach(function (fn) { fn(d.origin, d.data || {}); });
+        } else if (d.type === "browserid:window_closed") {
+          closedFns.slice().forEach(function (fn) { fn(); });
+        }
       }
-      window.addEventListener("message", onMessage);
+      window.addEventListener("message", onParent);
+      window.parent.postMessage({ type: "browserid:open", id: id, url: url, name: name }, here);
+    });
+  }
+  function blocked() {
+    var e = new Error("The sign-in window was blocked.");
+    e.blocked = true;
+    return e;
+  }
+
+  // Google: a window to /oidc/claim (302 → Google). COOP severs the window
+  // handle, so the result arrives on the same-origin BroadcastChannel from
+  // the broker's resume page. Resolves with the address the broker attached
+  // (its own normal form of the one asked for).
+  function oidcPopup(relay) {
+    return openHop(bridge.claim + "?email=" + encodeURIComponent(email), "browserid_oidc_claim", relay).then(function (win) {
+      if (!win) throw blocked();
+      return new Promise(function (resolve, reject) {
+        var chan;
+        try { chan = new BroadcastChannel("browserid:oidc_claim_resume"); }
+        catch (e) { win.close(); return reject(new Error("This browser cannot complete the sign-in.")); }
+        var settled = false;
+        var tid = setTimeout(function () { win.close(); finish(new Error("Timed out waiting for " + providerName() + " sign-in")); }, 3 * 60 * 1000);
+        function finish(err, attached) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(tid);
+          try { chan.close(); } catch (e) {}
+          if (err) reject(err); else resolve(attached);
+        }
+        chan.onmessage = function (ev) {
+          var m = ev.data || {};
+          if (m.type !== "browserid:oidc_claim_result") return;
+          var anonymousError = !m.ok && !m.email;
+          if (!anonymousError && normalizeGoogleEmail(m.email) !== normalizeGoogleEmail(email)) return;
+          try { chan.postMessage({ type: "browserid:oidc_claim_ack", nonce: m.nonce }); } catch (e) {}
+          if (m.ok) finish(null, m.email);
+          else finish(new Error(m.reason || providerName() + " sign-in failed"));
+        };
+      });
     });
   }
 
-  function runBridge() {
+  // Bluesky: a window to the bridge's claim page (fragment contract). The
+  // attestation comes back posted to the opener, or, once the OAuth hop has
+  // severed the opener, on the same-origin channel from the resume page.
+  function atprotoPopup(relay) {
+    var claimOrigin;
+    try { claimOrigin = new URL(bridge.claim).origin; }
+    catch (e) { return Promise.reject(new Error("The verification service is unavailable.")); }
+    var url = bridge.claim +
+      "#email=" + encodeURIComponent(email) +
+      "&return_origin=" + encodeURIComponent(window.location.origin);
+    return openHop(url, "browserid_handle_claim", relay).then(function (win) {
+      if (!win) throw blocked();
+      return new Promise(function (resolve, reject) {
+        var settled = false, expectingHandoff = false, chan = null;
+        var tid = setTimeout(function () { win.close(); finish(new Error("Timed out waiting for Bluesky verification")); }, 3 * 60 * 1000);
+        var offMsg = win.onMessage(function (origin, d) {
+          if (origin !== claimOrigin) return;
+          if (d.email && String(d.email).toLowerCase() !== email) return;
+          if (d.type === "browserid:handle_claim_pending") { expectingHandoff = true; return; }
+          if (d.type === "browserid:handle_attestation") finish(null, d.attestation);
+          else if (d.type === "browserid:handle_error") finish(new Error(d.reason || "handle verification failed"));
+        });
+        // A closed window is the person cancelling, unless the claim page
+        // said it was leaving for the OAuth hop.
+        var offClosed = win.onClosed(function () {
+          if (!expectingHandoff) finish(new Error("The verification window was closed"));
+        });
+        try {
+          chan = new BroadcastChannel("browserid:handle_claim_resume");
+          chan.onmessage = function (ev) {
+            var m = ev.data || {};
+            if (m.type !== "browserid:handle_claim_result") return;
+            if (String(m.email || "").toLowerCase() !== email) return;
+            try { chan.postMessage({ type: "browserid:handle_claim_ack", nonce: m.nonce }); } catch (e) {}
+            if (m.attestation) finish(null, m.attestation);
+            else finish(new Error(m.reason || "handle verification failed"));
+          };
+        } catch (e) { /* unsupported: the opener lane only */ }
+        function finish(err, attestation) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(tid);
+          offMsg(); offClosed();
+          if (chan) { try { chan.close(); } catch (e) {} }
+          if (err) reject(err); else resolve(attestation);
+        }
+      });
+    });
+  }
+
+  function redeemAttestation(attestation) {
+    return api("/wsapi/session_context").then(function (ctx) {
+      return api("/wsapi/complete_handle_claim", {
+        email: email, attestation: attestation, csrf: (ctx.body.csrf_token || ""),
+      });
+    }).then(function (res) {
+      if (!res.ok || res.body.success === false) {
+        throw new Error(res.body.reason || "handle verification failed");
+      }
+    });
+  }
+
+  // A password-backed account links the bridge only after a password
+  // confirm (kts0): collect it, then run the bridge hop again.
+  function confirmPasswordThenBridge() {
+    afterLogin = embedded ? function () { runBridge(true); } : function () { showBridge(""); };
+    showLogin("Confirm your password first, then continue with " + providerName() + ".");
+  }
+
+  // `auto`: started by this page (embedded, where choosing the address in
+  // the wallet was the gesture), not by the button.
+  function runBridge(auto) {
     $("bridge-btn").disabled = true;
     $("bridge-err").textContent = "";
+    if (hopRedirect) {
+      // The wallet's window can only navigate: it parks its own state, goes
+      // to the provider, and embeds this page again when it is back.
+      $("title").textContent = "Continue with " + providerName();
+      $("subtitle").textContent = email;
+      show("");
+      window.parent.postMessage({ type: "browserid:bridge_redirect", proof: bridge.proof }, window.location.origin);
+      return;
+    }
+    if (auto) {
+      $("title").textContent = "Continue with " + providerName();
+      $("subtitle").textContent = "Finish signing in as " + email + " in the " + providerName() + " window.";
+      $("bridge-btn").textContent = "Continue with " + providerName();
+      show("bridge-form");
+    }
     var hop = bridge.proof === "atproto"
-      ? atprotoPopup().then(function (attestation) {
-          return api("/wsapi/session_context").then(function (ctx) {
-            return api("/wsapi/complete_handle_claim", {
-              email: email, attestation: attestation, csrf: (ctx.body.csrf_token || ""),
-            });
-          }).then(function (res) {
-            if (!res.ok || res.body.success === false) {
-              throw new Error(res.body.reason || "handle verification failed");
-            }
-          });
-        })
-      : oidcPopup();
+      ? atprotoPopup(embedded && auto).then(redeemAttestation)
+      : oidcPopup(embedded && auto).then(function (attached) { if (attached) email = String(attached).toLowerCase(); });
     hop.then(function () {
       // The claim attached/created the broker session and recorded the mint
       // grant — issuance can now consume it.
       return issueAndDeliver();
     }).catch(function (e) {
-      // A password-backed account links the bridge only after a password
-      // confirm (kts0): collect it, then re-run the bridge hop.
-      if (/password required/i.test(String(e.message || ""))) {
-        afterLogin = function () { showBridge(""); };
-        showLogin("Confirm your password first, then continue with " + providerName() + ".");
+      if (e.blocked) {
+        // One more tap: the button's click is a gesture the browser honours.
+        showBridge(auto ? "" : "The sign-in window was blocked. Allow popups for this site and try again.");
+        if (auto) $("subtitle").textContent = "Your browser blocked the " + providerName() + " window. Continue to sign in as " + email + ".";
         return;
       }
+      if (/password required/i.test(String(e.message || ""))) return confirmPasswordThenBridge();
       showBridge(String(e.message || e));
     });
   }
@@ -719,6 +833,7 @@
     if (info.proof === "oidc" || info.proof === "atproto") {
       bridge.proof = info.proof;
       bridge.claim = info.claim || null;
+      if (bridge.claim && embedded) { embeddedBridge(ctx.body.authenticated); return; }
       if (bridge.claim) { showBridge(""); return; }
       // Bridge unavailable: fall through — issuance will refuse and the
       // reason shows readably instead of a dead button.
@@ -740,6 +855,30 @@
     }
   }).catch(function () { showLogin(""); });
   }
+  // A bridge-proven address, embedded: no button first (the address was
+  // chosen in the wallet). Back from the provider by navigation, finish
+  // what that started; with a session, issue on the grant it may still
+  // hold; otherwise, or when that is refused, the provider's window.
+  function embeddedBridge(authenticated) {
+    if (resumeBridgeError) {
+      var why = resumeBridgeError;
+      resumeBridgeError = "";
+      if (/password required/i.test(why)) return confirmPasswordThenBridge();
+      showBridge(why);
+      return;
+    }
+    if (resumeAttestation) {
+      var attestation = resumeAttestation;
+      resumeAttestation = "";
+      redeemAttestation(attestation).then(issueAndDeliver).catch(function (e) { showBridge(String(e.message || e)); });
+      return;
+    }
+    // Just back from the provider: issue on what it left, and if that is
+    // refused say so (going straight back would loop).
+    if (resumed) { issueAndDeliver(); return; }
+    if (!authenticated || forceBridge) { runBridge(true); return; }
+    issueCerts().then(deliver).catch(function () { runBridge(true); });
+  }
   // Code first: a new person gets what they expect, and "I have a
   // password" is one click away. Password first only where this browser
   // has signed in to the address with one before.
@@ -759,7 +898,7 @@
   $("bridge-cancel").addEventListener("click", function () { fail("cancelled"); });
   $("bridge-form").addEventListener("submit", function (e) {
     e.preventDefault();
-    runBridge();
+    runBridge(false);
   });
   $("fatal-close").addEventListener("click", function () {
     if (fatalReason) { fail(fatalReason); return; }

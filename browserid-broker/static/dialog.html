@@ -59,33 +59,6 @@
     <!-- Password confirm before a Google or Bluesky sign-in is linked to an
          address that has a password (kts0). Every other password step is
          the embedded sign-in page's (bean wmcl). -->
-    <section id="password-screen" class="screen">
-      <div class="content">
-        <div class="brand-row"><div class="brand-mark"></div><span>browserid</span></div>
-        <h2 id="password-heading">Welcome back</h2>
-        <p class="email-display"></p>
-        <!-- Set when a bridge claim needs the password confirmed first
-             (kts0): explains WHY the password screen appeared mid-Google. -->
-        <p id="password-hint" hidden></p>
-
-        <form id="password-form">
-          <div class="form-group">
-            <label for="password">Password</label>
-            <input type="password" id="password" name="password"
-                   placeholder="Password"
-                   autocomplete="current-password"
-                   required>
-            <div class="error" id="password-error"></div>
-          </div>
-
-          <div class="button-row">
-            <button type="submit" class="primary">Sign in</button>
-            <button type="button" class="back">Back</button>
-          </div>
-        </form>
-      </div>
-    </section>
-
     <!-- Email Selection Screen (for signed-in users). User addresses as a
          radio card; agent identities in a collapsed section below — one radio
          group spans both lists. -->
@@ -194,20 +167,6 @@
     <!-- Tap-to-continue for the primary-IdP device-authorization popup. Shown
          when the browser blocks window.open (e.g. on mobile, past the original
          tap). The button opens the popup inside its own fresh gesture. -->
-    <section id="claim-continue-screen" class="screen">
-      <div class="content">
-        <div class="brand-row"><div class="brand-mark"></div><span>browserid</span></div>
-        <h2>One more tap</h2>
-        <p>Your browser blocked the verification window. Tap continue to verify
-           <strong class="claim-handle"></strong> with <span class="claim-provider">Bluesky</span> and finish signing in.</p>
-
-        <div class="button-row">
-          <button type="button" id="continue-handle-claim" class="primary">Continue</button>
-          <button type="button" class="cancel">Cancel</button>
-        </div>
-      </div>
-    </section>
-
     <section id="primary-auth-continue-screen" class="screen">
       <div class="content">
         <div class="brand-row"><div class="brand-mark"></div><span>browserid</span></div>

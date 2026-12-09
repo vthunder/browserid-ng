@@ -43,7 +43,6 @@
     parentHint: null,      // with provisionEmail: the identity it derives from, honoured only from the identity's own domain
     loginHint: null,  // caller pre-filled the email (e.g. /account) → skip the email screen
     pendingPrimary: null,  // {email, info, keys} while waiting on tap-to-continue
-    pendingClaim: null,    // {email, info} while waiting on claim tap-to-continue
     // Full-page redirect mode (Arc / blocked popups): {returnTo, state}. The
     // response navigates back to the RP with the payload in the fragment
     // instead of using WinChan/postMessage.
@@ -53,28 +52,24 @@
   // API endpoints (relative to current origin)
   const API = {
     sessionContext: '/wsapi/session_context',
-    authenticate: '/wsapi/authenticate_user',
     listEmails: '/wsapi/list_emails',
     deviceIssue: '/device/issue',
     browserHolder: '/wsapi/browser_holder',
     accessMint: '/access/mint',
     addressInfo: '/wsapi/address_info',
     stageEmail: '/wsapi/stage_email',
-    completeEmailAddition: '/wsapi/complete_email_addition',
-    completeHandleClaim: '/wsapi/complete_handle_claim'
+    completeEmailAddition: '/wsapi/complete_email_addition'
   };
 
   // DOM elements
   const screens = {
     loading: document.getElementById('loading'),
     email: document.getElementById('email-screen'),
-    password: document.getElementById('password-screen'),
     pickEmail: document.getElementById('pick-email-screen'),
     addEmail: document.getElementById('add-email-screen'),
     addEmailVerify: document.getElementById('add-email-verify-screen'),
     primaryTransition: document.getElementById('primary-transition-screen'),
     primaryAuthContinue: document.getElementById('primary-auth-continue-screen'),
-    claimContinue: document.getElementById('claim-continue-screen'),
     managedConsent: document.getElementById('managed-consent-screen'),
     proveIdentities: document.getElementById('prove-identities-screen'),
     enrol: document.getElementById('enrol-screen'),
@@ -139,12 +134,6 @@
     placeFedcmOptin(screenId);
   }
 
-  // This browser signed in to `email` with a password: the sign-in page
-  // leads with the password next time (a fact kept on the device).
-  function rememberPasswordUsed(email) {
-    try { localStorage.setItem('browserid:pw:' + String(email).toLowerCase(), '1'); } catch (e) { /* best-effort */ }
-  }
-
   // Sign-in for an address this broker issues (bean wmcl). The dialog is a
   // wallet: it does not run the issuer's sign-in itself. It makes the keys,
   // embeds the issuer's sign-in page with them (same origin; navigating the
@@ -152,23 +141,70 @@
   // exactly as a native wallet does with fallback-idp-api-v1 §3. Everything
   // between is the page's: password, mailed code, adding this browser,
   // choosing or resetting a password.
+  // For Google and Bluesky addresses the page also needs the provider's
+  // window: the dialog opens it on the page's behalf and relays what it
+  // posts back, or, where this window can only navigate (redirect mode),
+  // parks its own state and goes there itself; the resume entry points
+  // embed the page again with what came back (`opts`).
   let signinRun = 0;
-  async function signInAtIssuer(email) {
+  async function signInAtIssuer(email, opts) {
+    opts = opts || {};
     state.email = email;
     document.querySelectorAll('.email-display').forEach(el => el.textContent = email);
     showScreen('loading');
-    const issuer = state.brokerDomain || location.hostname;
+    const issuer = state.brokerDomain || location.host;
     const keys = { device: await Keystore.generate(), config: await Keystore.generate() };
     const holder = await browserHolder();
     const frame = document.getElementById('signin-frame');
     const run = ++signinRun;
+    const hops = {};   // id -> { win, timer }: windows opened for the page
+    const toFrame = (m) => { try { frame.contentWindow.postMessage(m, location.origin); } catch (x) { /* gone */ } };
+    const endHops = () => {
+      for (const id of Object.keys(hops)) { clearInterval(hops[id].timer); delete hops[id]; }
+    };
     const answer = await new Promise((resolve) => {
-      const done = (d) => { window.removeEventListener('message', onMsg); resolve(d); };
+      const done = (d) => { window.removeEventListener('message', onMsg); endHops(); resolve(d); };
       const onMsg = async (e) => {
-        if (run !== signinRun) return window.removeEventListener('message', onMsg);
+        if (run !== signinRun) { endHops(); return window.removeEventListener('message', onMsg); }
+        // What a window opened for the page posts to its opener (us).
+        for (const id of Object.keys(hops)) {
+          if (e.source === hops[id].win) return toFrame({ type: 'browserid:relay', id, origin: e.origin, data: e.data });
+        }
         if (e.origin !== location.origin || e.source !== frame.contentWindow) return;
         const d = e.data || {};
         if (d.type === 'browserid:device_certs' || d.type === 'browserid:device_error') return done(d);
+        if (d.type === 'browserid:open' && d.id && /^https?:\/\//i.test(String(d.url || ''))) {
+          const win = window.open(d.url, String(d.name || 'browserid_signin'), 'width=600,height=700');
+          if (win) {
+            const timer = setInterval(() => {
+              if (!hops[d.id] || !win.closed) return;
+              clearInterval(timer);
+              delete hops[d.id];
+              toFrame({ type: 'browserid:window_closed', id: d.id });
+            }, 500);
+            hops[d.id] = { win, timer };
+          }
+          return toFrame({ type: 'browserid:opened', id: d.id, ok: !!win });
+        }
+        if (d.type === 'browserid:close' && hops[d.id]) {
+          clearInterval(hops[d.id].timer);
+          try { hops[d.id].win.close(); } catch (x) { /* gone */ }
+          delete hops[d.id];
+          return;
+        }
+        if (d.type === 'browserid:bridge_redirect') {
+          // Redirect mode: this window goes to the provider and comes back
+          // to a resume entry point (resumeOidcClaim / resumeHandleClaim).
+          try {
+            const info = await checkEmail(email);
+            if (!info.claim) throw new Error('the verification service is unavailable');
+            if (d.proof === 'atproto') await claimRedirectHop(email, info);
+            else await oidcRedirectHop(email, info);
+          } catch (x) {
+            done({ type: 'browserid:device_error', reason: (x && x.message) || String(x) });
+          }
+          return;
+        }
         if (d.type === 'browserid:recovery' && d.recovery) {
           // A reset waiting for more of the account's addresses: proving
           // them is wallet work (the certs are here). Unfinished, the
@@ -187,7 +223,12 @@
         + '&device_pubkey=' + encodeURIComponent(keys.device.publicKeyX)
         + '&config_pubkey=' + encodeURIComponent(keys.config.publicKeyX)
         + '&return_origin=' + encodeURIComponent(location.origin)
-        + (holder ? '&holder=' + encodeURIComponent(holder) : '');
+        + (holder ? '&holder=' + encodeURIComponent(holder) : '')
+        + (state.redirect ? '&hop=redirect' : '')
+        + (opts.bridge ? '&bridge=1' : '')
+        + (opts.resumed ? '&resumed=1' : '')
+        + (opts.attestation ? '&handle_attestation=' + encodeURIComponent(opts.attestation) : '')
+        + (opts.bridgeError ? '&bridge_error=' + encodeURIComponent(opts.bridgeError) : '');
       showScreen('signin');
     });
     frame.src = 'about:blank';
@@ -198,6 +239,11 @@
     }
     showScreen('loading', 'Finishing sign-in...');
     if (answer.login) state.registryLoginToken = answer.login;
+    // The certs say which address they are for: the issuer's own normal
+    // form of the one typed (Google ignores dots and +tags).
+    const named = (decodeJws(answer.device_cert) || {}).identities;
+    if (Array.isArray(named) && named.length === 1 && typeof named[0] === 'string') email = named[0];
+    state.email = email;
     await storeDevicePair(issuer, email, keys, answer);
     // First contact: the issuer assigned a holder in the account's browsers
     // namespace. Remember it under its prefix so every later issuance on
@@ -206,7 +252,11 @@
     if (issued && issued.includes('.')) {
       try { localStorage.setItem('browserid:holder:' + issued.slice(0, issued.indexOf('.')), issued); } catch (e) { /* best-effort */ }
     }
-    await completeSignIn(email);
+    try {
+      await finishSignIn(email, await storedDevicePair(issuer, email), issuer, API.accessMint);
+    } catch (e) {
+      showError('Failed to sign in: ' + ((e && e.message) || e));
+    }
   }
 
   function showError(message) {
@@ -739,7 +789,6 @@
         configCert: pair.config.cert, configPrivateKey: pair.config.privateKey
       },
       identity: email,
-      password: state.typedPassword || null,
       loginToken: state.registryLoginToken || null,
       askTakeover: askTakeover,
       proveIdentities: (account) => proveIdentities(account, email, pair, issuer)
@@ -912,7 +961,7 @@
   // Enforcement is still the RP's verifier (spec §6.1); this is fail-fast UX.
   function brokerFallbackAccepted() {
     if (!state.acceptedFallbacks) return true; // default {this broker}
-    const dom = (state.brokerDomain || location.hostname).toLowerCase();
+    const dom = (state.brokerDomain || location.host).toLowerCase();
     return state.acceptedFallbacks.indexOf(dom) !== -1;
   }
 
@@ -1068,10 +1117,6 @@
 
   async function handleEmailChosen(email, _substituted) {
     showScreen('loading');
-    // A fresh flow invalidates any parked claim step-up (kts0).
-    state.pendingClaimAfterAuth = null;
-    const pwHint = document.getElementById('password-hint');
-    if (pwHint) pwHint.hidden = true;
 
     try {
       // 0. Subordinate-identity substitution (mingo-cm8z) — see maybeSubstituteParent.
@@ -1115,7 +1160,7 @@
       // Fail fast if the RP didn't list this broker in acceptedFallbacks
       // (spec §8.1), rather than issuing and getting rejected at the RP.
       if (!brokerFallbackAccepted()) {
-        const dom = state.brokerDomain || location.hostname;
+        const dom = state.brokerDomain || location.host;
         const alt = (state.acceptedFallbacks || []).filter(f => f && f !== dom);
         showError('This site doesn’t accept email sign-in via ' + dom + '.' +
           (alt.length ? ' It accepts: ' + alt.join(', ') + '.'
@@ -1139,13 +1184,11 @@
       // pair on this browser (evidence of a past sign-in here) skips
       // straight to sign-in.
       if (addressInfo.proof === 'oidc' || addressInfo.proof === 'atproto') {
-        const issuer = state.brokerDomain || location.hostname;
+        const issuer = state.brokerDomain || location.host;
         if (await storedDevicePair(issuer, email)) {
           return await completeSignIn(email);
         }
-        return addressInfo.proof === 'oidc'
-          ? await handleOidcClaim(email, addressInfo)
-          : await handleAtprotoClaim(email, addressInfo);
+        return await signInAtIssuer(email);
       }
 
       // Plain-mailbox domain (proof smtp). When our session owns the address
@@ -1832,80 +1875,6 @@
   // return carrying a short-lived signed attestation, which we redeem at the
   // broker. From there completeSignIn runs unchanged.
 
-  // Popup lane. Resolves with the attestation string.
-  function claimPopupFlow(email, claimUrl) {
-    return new Promise((resolve, reject) => {
-      const claimOrigin = new URL(claimUrl).origin;
-      const url = claimUrl +
-        '#email=' + encodeURIComponent(email) +
-        '&return_origin=' + encodeURIComponent(window.location.origin);
-      const popup = window.open(url, 'browserid_handle_claim', 'width=600,height=700');
-      if (!popup) {
-        reject({ popupBlocked: true });
-        return;
-      }
-      showScreen('loading', 'Verifying your Bluesky handle...');
-
-      const TIMEOUT_MS = 3 * 60 * 1000;
-      let timeoutId = null;
-      let pollId = null;
-      let chan = null;
-      // Set when the claim page announces its OAuth navigation: a subsequent
-      // `popup.closed` is COOP severing the handle, not the user cancelling.
-      let expectingHandoff = false;
-      let settled = false;
-
-      function cleanup() {
-        clearTimeout(timeoutId);
-        clearInterval(pollId);
-        window.removeEventListener('message', onMessage);
-        if (chan) { try { chan.close(); } catch (e) { /* closed */ } chan = null; }
-      }
-      function finish(err, attestation) {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        if (err) reject(err); else resolve(attestation);
-      }
-
-      function onMessage(ev) {
-        if (ev.origin !== claimOrigin) return;
-        const d = ev.data || {};
-        if (d.email && String(d.email).toLowerCase() !== email.toLowerCase()) return;
-        if (d.type === 'browserid:handle_claim_pending') { expectingHandoff = true; return; }
-        if (d.type === 'browserid:handle_attestation') finish(null, d.attestation);
-        else if (d.type === 'browserid:handle_error') {
-          finish(new Error(d.reason || 'handle verification failed'));
-        }
-      }
-      window.addEventListener('message', onMessage);
-
-      // After the OAuth hop the popup's opener is severed; the result comes
-      // back through our resume page on this same-origin channel instead.
-      try {
-        chan = new BroadcastChannel(CLAIM_RESUME_CHANNEL);
-        chan.onmessage = (ev) => {
-          const m = ev.data || {};
-          if (m.type !== 'browserid:handle_claim_result') return;
-          if (String(m.email || '').toLowerCase() !== email.toLowerCase()) return;
-          try { chan.postMessage({ type: 'browserid:handle_claim_ack', nonce: m.nonce }); } catch (e) { /* closed */ }
-          if (m.attestation) finish(null, m.attestation);
-          else finish(new Error(m.reason || 'handle verification failed'));
-        };
-      } catch (e) { /* unsupported: postMessage lane only */ }
-
-      timeoutId = setTimeout(() => {
-        try { popup.close(); } catch (e) { /* gone */ }
-        finish(new Error('Timed out waiting for Bluesky verification'));
-      }, TIMEOUT_MS);
-      pollId = setInterval(() => {
-        if (popup.closed && !expectingHandoff) {
-          finish(new Error('The verification window was closed'));
-        }
-      }, 500);
-    });
-  }
-
   // Same-tab hop (redirect mode): park the dialog's state, navigate to the
   // claim page with a return_url back to our resume entry point. Unlike the
   // primary hop there are no keys to park — the attestation is the only
@@ -1932,45 +1901,6 @@
       '&return_origin=' + encodeURIComponent(window.location.origin) +
       '&return_url=' + encodeURIComponent(resume)
     );
-  }
-
-  // Redeem the attestation at the broker. apiCall attaches the session CSRF
-  // automatically when one exists (the add-to-signed-in-account case); a
-  // cold claim has no session and the broker requires none.
-  async function redeemHandleAttestation(email, attestation) {
-    return await apiCall(API.completeHandleClaim, 'POST', { email, attestation });
-  }
-
-  async function handleAtprotoClaim(email, info) {
-    if (!info.claim) {
-      showError('This identity needs Bluesky verification, but the service for it is unavailable.');
-      return;
-    }
-    if (state.redirect) return await claimRedirectHop(email, info);
-    let attestation;
-    try {
-      attestation = await claimPopupFlow(email, info.claim);
-    } catch (e) {
-      if (e && e.popupBlocked) {
-        // Blocked — re-run from a fresh tap gesture (mobile).
-        state.pendingClaim = { kind: 'atproto', email, info };
-        document.querySelectorAll('.claim-handle').forEach(el => {
-          el.textContent = email.split('@')[1];
-        });
-        document.querySelectorAll('.claim-provider').forEach(el => { el.textContent = 'Bluesky'; });
-        showScreen('claimContinue');
-        return;
-      }
-      showError('Bluesky verification failed: ' + (e.message || e));
-      return;
-    }
-    try {
-      showScreen('loading', 'Finishing sign-in...');
-      await redeemHandleAttestation(email, attestation);
-      await completeSignIn(email, true);
-    } catch (e) {
-      showError('Could not complete sign-in: ' + (e.message || e));
-    }
   }
 
   // Hand a claim result to the dialog window still waiting in
@@ -2066,8 +1996,7 @@
       return;
     }
     try {
-      await redeemHandleAttestation(claimed, attestation);
-      await completeSignIn(claimed, true);
+      await signInAtIssuer(claimed, { attestation });
     } catch (e) {
       showError(e.message || String(e));
     }
@@ -2107,85 +2036,6 @@
     return info.claim + '?email=' + encodeURIComponent(email);
   }
 
-  // A bridge claim refused with "password required" (kts0): the address
-  // belongs to a password-backed account, and mailbox/domain proof alone must
-  // not bind it (epic shyj). Confirm the password, then re-run the claim
-  // under that session — the attach leg links the bridge to the account
-  // (upgrading a grandfathered SMTP-proven record to E2) and records the
-  // mint grant, so sign-in completes without a second ceremony.
-  function passwordStepUpForClaim(kind, email, info, provider) {
-    state.email = email;
-    state.pendingClaimAfterAuth = { kind, email, info };
-    document.querySelectorAll('.email-display').forEach(el => el.textContent = email);
-    const hint = document.getElementById('password-hint');
-    if (hint) {
-      hint.textContent = 'Confirm your password once to link ' + provider +
-        ' sign-in to this address — after that, ' + provider + ' alone signs you in.';
-      hint.hidden = false;
-    }
-    showScreen('password');
-  }
-
-  // Popup lane. Resolves with the attached (broker-normalized) email.
-  function oidcPopupFlow(email, info) {
-    return new Promise((resolve, reject) => {
-      const popup = window.open(oidcClaimUrl(email, info), 'browserid_oidc_claim', 'width=600,height=700');
-      if (!popup) {
-        reject({ popupBlocked: true });
-        return;
-      }
-      showScreen('loading', 'Signing you in with Google...');
-
-      const TIMEOUT_MS = 3 * 60 * 1000;
-      let timeoutId = null;
-      let chan = null;
-      let settled = false;
-
-      function cleanup() {
-        clearTimeout(timeoutId);
-        if (chan) { try { chan.close(); } catch (e) { /* closed */ } chan = null; }
-      }
-      function finish(err, attachedEmail) {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        if (err) reject(err); else resolve(attachedEmail);
-      }
-
-      // The popup 302s straight to Google, whose COOP severs our window
-      // handle — popup.closed cannot distinguish "user closed it" from
-      // "still signing in", so there is no closed-poll here. The result
-      // arrives on this same-origin channel from the resume page;
-      // abandonment falls to the timeout.
-      try {
-        chan = new BroadcastChannel(OIDC_RESUME_CHANNEL);
-        chan.onmessage = (ev) => {
-          const m = ev.data || {};
-          if (m.type !== 'browserid:oidc_claim_result') return;
-          // An error may arrive without an email (the broker had no flow to
-          // name it with); any waiting claim accepts those — concurrent OIDC
-          // claims in one browser are not a real case.
-          const anonymousError = !m.ok && !m.email;
-          if (!anonymousError && !oidcEmailsMatch(email, m.email)) return;
-          try { chan.postMessage({ type: 'browserid:oidc_claim_ack', nonce: m.nonce }); } catch (e) { /* closed */ }
-          if (m.ok) finish(null, m.email);
-          else finish(new Error(m.reason || 'Google sign-in failed'));
-        };
-      } catch (e) {
-        // No BroadcastChannel: the popup result cannot reach us — use the
-        // same-tab lane instead of hanging until the timeout.
-        try { popup.close(); } catch (e2) { /* gone */ }
-        reject({ popupBlocked: true });
-        return;
-      }
-
-      timeoutId = setTimeout(() => {
-        try { popup.close(); } catch (e) { /* gone */ }
-        finish(new Error('Timed out waiting for Google sign-in'));
-      }, TIMEOUT_MS);
-    });
-  }
-
   // Same-tab hop (redirect mode): park the dialog's state and navigate. The
   // broker's callback redirects to our resume entry point by itself — no
   // return_url crosses, and no keys are parked (the session cookie is the
@@ -2206,39 +2056,6 @@
       }
     });
     window.location.assign(oidcClaimUrl(email, info));
-  }
-
-  async function handleOidcClaim(email, info) {
-    if (!info.claim) {
-      showError('This identity needs Google sign-in, but it is unavailable right now.');
-      return;
-    }
-    if (state.redirect) return await oidcRedirectHop(email, info);
-    let attached;
-    try {
-      attached = await oidcPopupFlow(email, info);
-    } catch (e) {
-      if (e && e.popupBlocked) {
-        // Blocked — re-run from a fresh tap gesture (mobile).
-        state.pendingClaim = { kind: 'oidc', email, info };
-        document.querySelectorAll('.claim-handle').forEach(el => { el.textContent = email; });
-        document.querySelectorAll('.claim-provider').forEach(el => { el.textContent = 'Google'; });
-        showScreen('claimContinue');
-        return;
-      }
-      // Password-backed account: link Google after a password confirm (kts0).
-      if (/password required/i.test(e && e.message || '')) {
-        return passwordStepUpForClaim('oidc', email, info, 'Google');
-      }
-      showError('Google sign-in failed: ' + (e.message || e));
-      return;
-    }
-    try {
-      showScreen('loading', 'Finishing sign-in...');
-      await completeSignIn(attached, true);
-    } catch (e) {
-      showError('Could not complete sign-in: ' + (e.message || e));
-    }
   }
 
   // Hand the claim outcome to the dialog window still waiting in
@@ -2334,11 +2151,8 @@
     if (!ok) {
       // Redirect lane's password-backed refusal (kts0): same step-up as the
       // popup lane — the claim re-runs after the password confirm.
-      if (/password required/i.test(errReason || '')) {
-        try {
-          const target = email || pending.email;
-          return passwordStepUpForClaim('oidc', target, await checkEmail(target), 'Google');
-        } catch (e) { /* fall through to the generic error */ }
+      if (/password required/i.test(errReason || '') && (email || pending.email)) {
+        return await signInAtIssuer(email || pending.email, { bridgeError: 'password required' });
       }
       showError('Google sign-in failed: ' + (errReason || 'try again'));
       return;
@@ -2352,19 +2166,18 @@
       showError('Sign-in state did not match — try again.');
       return;
     }
+    // The session the callback left holds the grant: the page issues on it.
     try {
-      await completeSignIn(claimed, true);
+      await signInAtIssuer(claimed, { resumed: true });
     } catch (e) {
       showError(e.message || String(e));
     }
   }
 
   // Complete sign-in for a broker-rooted (secondary) email: reuse or issue the
-  // device pair under the session, then present. `_afterBridge` marks the
-  // re-entry from a just-completed bridge proof, so a refused delegated mint
-  // can't loop back into the bridge forever; `_reissued` marks the one retry
-  // after dropping a dead cached pair.
-  async function completeSignIn(email, _afterBridge, _reissued) {
+  // device pair under the session, then present. `_reissued` marks the one
+  // retry after dropping a dead cached pair.
+  async function completeSignIn(email, _reissued) {
     try {
       showScreen('loading');
       // Session-first (v2nb, owner decision): cached certs are an ISSUANCE
@@ -2374,14 +2187,9 @@
       // and that path re-enters here with the session established.
       const sess = await apiCall(API.sessionContext);
       if (!sess.authenticated) {
-        if (!_afterBridge) {
-          const info = await checkEmail(email);
-          if (info.proof === 'oidc') return await handleOidcClaim(email, info);
-          if (info.proof === 'atproto') return await handleAtprotoClaim(email, info);
-        }
         return await signInAtIssuer(email);
       }
-      const issuer = state.brokerDomain || location.hostname;
+      const issuer = state.brokerDomain || location.host;
       // E3→E2 upgrade nudge (kts0 follow-up): a bridge-ceremony domain whose
       // RECORD is still SMTP-proven (grandfathered) upgrades on first dialog
       // use even under a live session — otherwise cached pre-upgrade certs
@@ -2391,31 +2199,27 @@
       // grants the mint) and drop the stale pair so re-entry issues the
       // fresh E2 certs. Self-extinguishing: the record reads oidc/atproto
       // after the first upgrade.
-      if (!_afterBridge) {
-        try {
-          const info = await checkEmail(email);
-          if (info.proof === 'oidc' || info.proof === 'atproto') {
-            const owned = await apiCall(API.listEmails);
-            state.proofs = owned.proofs || state.proofs;
-            const lower = email.toLowerCase();
-            // Agent (+tag) and derived identities ride their parent — the
-            // bridge proves the PARENT mailbox/handle, never these.
-            const excluded = (owned.agents || []).some(a => a.toLowerCase() === lower)
-              || (owned.derived || []).some(d => (d.email || '').toLowerCase() === lower);
-            const rec = (owned.proofs || []).find(
-              p => p.email.toLowerCase() === lower);
-            if (!excluded && rec && rec.proof === 'smtp') {
-              try {
-                await Keystore.delDevice(issuer, email, 'device');
-                await Keystore.delDevice(issuer, email, 'config');
-              } catch (e) { /* nothing cached */ }
-              return info.proof === 'oidc'
-                ? await handleOidcClaim(email, info)
-                : await handleAtprotoClaim(email, info);
-            }
+      try {
+        const info = await checkEmail(email);
+        if (info.proof === 'oidc' || info.proof === 'atproto') {
+          const owned = await apiCall(API.listEmails);
+          state.proofs = owned.proofs || state.proofs;
+          const lower = email.toLowerCase();
+          // Agent (+tag) and derived identities ride their parent — the
+          // bridge proves the PARENT mailbox/handle, never these.
+          const excluded = (owned.agents || []).some(a => a.toLowerCase() === lower)
+            || (owned.derived || []).some(d => (d.email || '').toLowerCase() === lower);
+          const rec = (owned.proofs || []).find(
+            p => p.email.toLowerCase() === lower);
+          if (!excluded && rec && rec.proof === 'smtp') {
+            try {
+              await Keystore.delDevice(issuer, email, 'device');
+              await Keystore.delDevice(issuer, email, 'config');
+            } catch (e) { /* nothing cached */ }
+            return await signInAtIssuer(email, { bridge: true });
           }
-        } catch (e) { /* nudge is best-effort; normal sign-in continues */ }
-      }
+        }
+      } catch (e) { /* nudge is best-effort; normal sign-in continues */ }
       let pair = await storedDevicePair(issuer, email);
       if (!pair) {
         pair = await issueDevicePair(email);
@@ -2433,22 +2237,17 @@
       // their authority, so drop the dead pair and re-enter once; issuance
       // then runs the proper ceremony for the address's provenance.
       if (!_reissued && /revoked|expired/i.test(e.message)) {
-        const issuer = state.brokerDomain || location.hostname;
+        const issuer = state.brokerDomain || location.host;
         try {
           await Keystore.delDevice(issuer, email, 'device');
           await Keystore.delDevice(issuer, email, 'config');
         } catch (e2) { /* nothing cached */ }
-        return await completeSignIn(email, _afterBridge, true);
+        return await completeSignIn(email, true);
       }
       // Delegated mint (u4xz/pr3a): an E2 address only mints against a live
-      // bridge proof. Run the bridge once — it may reuse a live Google/Bluesky
-      // session silently — and it re-enters here with the grant recorded.
-      if (!_afterBridge && /live bridge proof|delegated/i.test(e.message)) {
-        try {
-          const info = await checkEmail(email);
-          if (info.proof === 'oidc') return await handleOidcClaim(email, info);
-          if (info.proof === 'atproto') return await handleAtprotoClaim(email, info);
-        } catch (e2) { /* fall through to the generic error */ }
+      // bridge proof, which is the sign-in page's to get.
+      if (/live bridge proof|delegated/i.test(e.message)) {
+        return await signInAtIssuer(email);
       }
       showError('Failed to sign in: ' + e.message);
     }
@@ -2976,59 +2775,6 @@
       await handleEmailChosen(email);
     });
 
-    // Password form (sign in)
-    document.getElementById('password-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const password = document.getElementById('password').value;
-
-      if (!password) {
-        document.getElementById('password-error').textContent = 'Password is required';
-        return;
-      }
-
-      showScreen('loading');
-
-      try {
-        await apiCall(API.authenticate, 'POST', {
-          email: state.email,
-          pass: password,
-          ephemeral: false
-        });
-        // The registry login page's check is this same password: keep it
-        // for the session lane (registry-api-v1 §4.2) this run only.
-        state.typedPassword = password;
-        // Next time on this browser, lead with the password for this address.
-        rememberPasswordUsed(state.email);
-
-        // A bridge claim that was waiting on this password confirm (kts0):
-        // re-run it under the fresh session — the attach leg links/upgrades
-        // the record and records the mint grant, then completes sign-in.
-        const claim = state.pendingClaimAfterAuth;
-        if (claim) {
-          state.pendingClaimAfterAuth = null;
-          const info = claim.info || await checkEmail(claim.email);
-          return claim.kind === 'atproto'
-            ? await handleAtprotoClaim(claim.email, info)
-            : await handleOidcClaim(claim.email, info);
-        }
-        // Only NOW that the session owns the address can the server say
-        // whether it is re-verification-pending (kgb9) — a cold flow can't
-        // learn that before authenticating (audit M7). If so, stage the
-        // fresh SMTP challenge instead of a mint that would be refused.
-        const info = await checkEmail(state.email).catch(() => null);
-        if (info && info.state === 'unverified') {
-          await apiCall(API.stageEmail, 'POST', { email: state.email });
-          state.newEmail = state.email;
-          showScreen('addEmailVerify');
-          return;
-        }
-        await completeSignIn(state.email);
-      } catch (e) {
-        showScreen('password');
-        document.getElementById('password-error').textContent = e.message;
-      }
-    });
-
     // Pick email form
     document.getElementById('pick-email-form').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -3094,19 +2840,11 @@
           return;
         }
 
-        // A handle identity is proven at the bridge, not by mailed code —
-        // the same claim hop attaches it to the signed-in account, because
-        // complete_handle_claim lands on the session when one exists
-        // (browserid-ng-xcy6).
-        if (addressInfo.proof === 'atproto') {
-          await handleAtprotoClaim(email, addressInfo);
-          return;
-        }
-
-        // Same for a Google-hosted mailbox (browserid-ng-qer8): the OIDC
-        // callback attaches to the signed-in session when one exists.
-        if (addressInfo.proof === 'oidc') {
-          await handleOidcClaim(email, addressInfo);
+        // A Google or Bluesky address is proven at its provider, which is
+        // the sign-in page's to run; what it proves attaches to the
+        // signed-in account.
+        if (addressInfo.proof === 'atproto' || addressInfo.proof === 'oidc') {
+          await signInAtIssuer(email, { bridge: true });
           return;
         }
 
@@ -3180,17 +2918,6 @@
           primaryHopFailed(p.email, err.message || String(err));
         }
       }
-    });
-
-    // Tap-to-continue for a blocked claim popup (atproto browserid-ng-xcy6,
-    // OIDC browserid-ng-qer8): same shape as the primary one — re-run from a
-    // real user gesture.
-    document.getElementById('continue-handle-claim').addEventListener('click', async () => {
-      const p = state.pendingClaim;
-      if (!p) return showScreen('email');
-      state.pendingClaim = null;
-      if (p.kind === 'oidc') await handleOidcClaim(p.email, p.info);
-      else await handleAtprotoClaim(p.email, p.info);
     });
 
     // Back to pick email buttons
