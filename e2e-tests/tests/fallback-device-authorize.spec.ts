@@ -277,90 +277,18 @@ test.describe('fallback device-authorize: mailed code first', () => {
     expect(r.ok()).toBeTruthy();
   });
 
-  test('one code of two addresses issues nothing; the password adds the device', async ({ browser, context, page, baseURL }) => {
+  test('one code of two addresses returns certs for the address and no enrolment token', async ({ browser, context, page, baseURL }) => {
     const email = uniqueEmail('pw');
     await twoAddressAccount(browser, baseURL!, email, PASSWORD);
     await stubReturn(page);
     await openCodeFirst(page, baseURL!, email);
     await page.fill('#mcode', await mailboxCode(context, baseURL!, email));
     await page.click('#mcode-btn');
-
-    await expect(page.locator('#add')).toBeVisible();
-    await expect(page.locator('#add-code')).not.toHaveText('···-···');
-    expect(new URL(page.url()).pathname).toBe('/device-authorize');
-
-    await page.click('#add-password');
-    await page.fill('#password', PASSWORD);
-    await page.click('#login-btn');
+    // The address is proved, so it is issued. Adding this device to the
+    // account is the wallet's step with the registry, not this page's.
     const frag = await returned(page);
     expect(frag).toContain('device_cert=');
-    expect(frag).toContain('&login=');
-  });
-
-  test('approval from a signed-in browser adds the device', async ({ browser, context, page, baseURL }) => {
-    const email = uniqueEmail('approve');
-    // Browser A: an enrolled device of the account (signs up in the dialog).
-    const { DialogPage } = await import('../pages/dialog');
-    const ctxA = await browser.newContext();
-    const a = new DialogPage(await ctxA.newPage());
-    await a.goto('http://example.com');
-    await a.signUpNewUser(email, PASSWORD);
-    await a.waitForScreen('verify');
-    const signup = await (await ctxA.request.get(
-      `${baseURL}/wsapi/test/pending_verification?email=${encodeURIComponent(email)}&type=signin_code`)).json();
-    await a.enterVerificationCode(signup.code);
-    await a.waitForSuccess();
-    // A second address, so one mailed code is short of the rule.
-    await addSecondAddress(ctxA.request, baseURL!);
-
-    await stubReturn(page);
-    await openCodeFirst(page, baseURL!, email);
-    await page.fill('#mcode', await mailboxCode(context, baseURL!, email));
-    await page.click('#mcode-btn');
-    await expect(page.locator('#add-code')).not.toHaveText('···-···');
-    const approvalCode = (await page.locator('#add-code').textContent())!.trim();
-
-    const account = await ctxA.newPage();
-    await account.goto(`${baseURL}/account`);
-    const form = account.locator('form[data-approval]').first();
-    await form.waitFor({ timeout: 20000 });
-    await form.locator('input[name=code]').fill(approvalCode);
-    await form.locator('button[type=submit]').click();
-
-    const frag = await returned(page);
-    expect(frag).toContain('device_cert=');
-    expect(frag).toContain('&login=');
-    await ctxA.close();
-  });
-
-  test('"Not your account?" moves the address to a new account and signs in', async ({ browser, context, page, baseURL }) => {
-    const email = uniqueEmail('move');
-    await twoAddressAccount(browser, baseURL!, email, PASSWORD);
-    await stubReturn(page);
-    await openCodeFirst(page, baseURL!, email);
-    await page.fill('#mcode', await mailboxCode(context, baseURL!, email));
-    await page.click('#mcode-btn');
-    await page.click('#add-not-mine');
-    await expect(page.locator('#notmine-email')).toHaveText(email);
-    await page.click('#notmine-go');
-    const frag = await returned(page);
-    expect(frag).toContain('device_cert=');
-    expect(frag).toContain('&login=');
-    // The old password no longer opens the address.
-    const r = await context.request.post(`${baseURL}/wsapi/authenticate_user`, { data: { email, pass: PASSWORD } });
-    expect(r.ok()).toBeFalsy();
-  });
-
-  test('cancel after the code returns device_error=cancelled', async ({ browser, context, page, baseURL }) => {
-    const email = uniqueEmail('cancel2');
-    await twoAddressAccount(browser, baseURL!, email, PASSWORD);
-    await stubReturn(page);
-    await openCodeFirst(page, baseURL!, email);
-    await page.fill('#mcode', await mailboxCode(context, baseURL!, email));
-    await page.click('#mcode-btn');
-    await expect(page.locator('#add')).toBeVisible();
-    await page.click('#add-cancel');
-    expect(await returned(page)).toContain('device_error=cancelled');
+    expect(frag).not.toContain('&login=');
   });
 });
 

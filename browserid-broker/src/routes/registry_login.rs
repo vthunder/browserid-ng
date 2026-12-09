@@ -145,6 +145,8 @@ pub struct HintsResponse {
     pub proven: Vec<String>,
     /// How many distinct identities the rule wants.
     pub needed: u32,
+    /// Whether the account has a password (so the wallet offers it).
+    pub has_password: bool,
 }
 
 /// `d***@sandmill.org`: the first character and the domain.
@@ -252,7 +254,8 @@ where
         .filter(|(i, s)| *s == "active" && !proven.iter().any(|p| p.eq_ignore_ascii_case(i)))
         .map(|(i, _)| mask_address(&i))
         .collect();
-    Ok(Json(HintsResponse { hints, proven, needed }))
+    let has_password = state.user_store.has_password(user_id)?;
+    Ok(Json(HintsResponse { hints, proven, needed, has_password }))
 }
 
 /// `POST /wsapi/registry_login_proofs { account, presentations }` — the

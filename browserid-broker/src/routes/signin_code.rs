@@ -420,8 +420,9 @@ pub struct StageMailboxCodeRequest {
 #[derive(Serialize)]
 pub struct MailboxProofResponse {
     pub success: bool,
-    /// Whether this proof met the account's add-a-device rule: certs for
-    /// the address may now be issued to this browser.
+    /// Whether this proof also met the account's add-a-device rule. Certs
+    /// for the address may be issued to this browser either way; when this
+    /// is false the wallet still has to add the browser to the account.
     pub enrolled: bool,
     /// The account holding the address, when `enrolled` is false: what the
     /// add-a-device step names (`/api/v1/approvals`, `/wsapi/registry_login`).
@@ -548,15 +549,13 @@ where
             if !plain_mailbox(store, user.id, &email)? {
                 return Err(BrokerError::PolicyRefused("a mailed code does not prove this address".into()));
             }
-            // The one proof enrols the device when it meets the account's
-            // add-a-device rule, whether or not the account has a password:
-            // a password is one way to pass the rule, never a requirement.
+            // The code proved the mailbox: a fresh verification of the
+            // address, and certs for it may be issued (fallback-idp-api-v1
+            // §3.2). Whether the proof also adds this browser to the
+            // account is the account's add-a-device rule, which the wallet
+            // takes up with the registry afterwards.
+            store.verify_email(&email)?;
             let met = crate::account_auth::evaluate(store, user.id, &[crate::account_auth::Proof::Identity(email.clone())])?.met;
-            if met {
-                // The proof that enrols the device is also a fresh
-                // verification of the address.
-                store.verify_email(&email)?;
-            }
             (user.id, met)
         }
     };
@@ -565,9 +564,7 @@ where
         .session_store
         .create(user_id, crate::store::SessionLevel::Lightweight, vec![email.clone()])?;
     super::session::set_session_cookie(&cookies, &session.id.0, super::session::cookie_secure(&state.domain));
-    if enrolled {
-        state.record_mailbox_grant_for_session(user_id, &email, &session.id.0);
-    }
+    state.record_mailbox_grant_for_session(user_id, &email, &session.id.0);
     tracing::info!(enrolled, identity = %crate::crypto::log_id(&email), "mailbox proof");
     let (account, has_password) = if enrolled {
         (None, None)
@@ -728,7 +725,14 @@ where
         && session.level == crate::store::SessionLevel::Lightweight
         && session.proved(&email)
         && Utc::now() - session.created_at <= chrono::Duration::seconds(MAILBOX_PROOF_SECONDS);
-    if !fresh_proof || !plain_mailbox(store, session.user_id, &email)? {
+    // The address was proved in this session moments ago, by a mailed code
+    // or by a bridge sign-in that shows control of the mailbox.
+    let proved_mailbox = store.list_emails(session.user_id)?.iter().any(|e| {
+        e.email.eq_ignore_ascii_case(&email)
+            && e.email_type == EmailType::Secondary
+            && matches!(e.proof, ProofMethod::Smtp | ProofMethod::Oidc)
+    });
+    if !fresh_proof || !proved_mailbox {
         return Err(BrokerError::PolicyRefused("prove the mailbox again to reset the password".into()));
     }
     let password_hash = hash_password(&req.pass).map_err(|e| BrokerError::Internal(e.to_string()))?;

@@ -126,33 +126,75 @@ test.describe('New User Signup Flow', () => {
     await dialogPage.waitForSuccess();
   });
 
-  test('one mailed code of two addresses does not open the account', async ({ dialogPage, request, browser }) => {
+  // A mailed code proves the address and its certs are issued, but the
+  // dialog does not sign in until the browser is on the account: with two
+  // addresses one code is short of the rule, so the dialog shows its
+  // add-this-browser step (the only one there is).
+  const proveByCode = async (d: any, request: any, baseUrl: string, email: string) => {
+    await d.goto('http://example.com');
+    await d.enterEmail(email);
+    await d.waitForScreen('verify');
+    const code = (await (await request.get(
+      `${baseUrl}/wsapi/test/pending_verification?email=${encodeURIComponent(email)}&type=mailbox_proof`
+    )).json()).code;
+    await d.enterVerificationCode(code);
+    await d.page.locator('#enrol-screen.active').waitFor();
+    await expect(d.page.locator('#enrol-code')).not.toHaveText('···-···');
+  };
+
+  test('one mailed code of two addresses: the password adds the browser', async ({ dialogPage, request, browser }) => {
     const email = generateTestEmail();
     const password = generateTestPassword();
     const baseUrl = process.env.BROKER_URL || 'http://localhost:3000';
-    const code = async (type: string) => (await (await request.get(
-      `${baseUrl}/wsapi/test/pending_verification?email=${encodeURIComponent(email)}&type=${type}`
-    )).json()).code;
-    // An account with a password and two addresses.
     await twoAddressAccount(browser, baseUrl, email, password);
-
-    await dialogPage.goto('http://example.com');
-    await dialogPage.enterEmail(email);
-    await dialogPage.waitForScreen('verify');
-    await dialogPage.enterVerificationCode(await code('mailbox_proof'));
-
-    // Nothing is issued: the same add-this-browser step as any sign-in,
-    // with a code to approve from another device and "Not your account?".
-    const sf = dialogPage.signin;
-    await sf.locator('#add').waitFor();
-    await expect(sf.locator('#add-code')).not.toHaveText('···-···');
-    await expect(sf.locator('#add-not-mine')).toBeVisible();
-
-    // The password is the other way in, and finishes the sign-in.
-    await sf.locator('#add-password').click();
-    await sf.locator('#password').fill(password);
-    await sf.locator('#login-btn').click();
+    await proveByCode(dialogPage, request, baseUrl, email);
+    await expect(dialogPage.page.locator('#enrol-not-mine')).toBeVisible();
+    await dialogPage.page.locator('#enrol-other').click();
+    await dialogPage.page.locator('#enrol-password').fill(password);
+    await dialogPage.page.locator('#enrol-password-form button[type=submit]').click();
     await dialogPage.waitForSuccess();
+  });
+
+  test('one mailed code of two addresses: cancelling does not sign in', async ({ dialogPage, request, browser }) => {
+    const email = generateTestEmail();
+    const baseUrl = process.env.BROKER_URL || 'http://localhost:3000';
+    await twoAddressAccount(browser, baseUrl, email, generateTestPassword());
+    await proveByCode(dialogPage, request, baseUrl, email);
+    await dialogPage.page.locator('#enrol-cancel').click();
+    await dialogPage.waitForScreen('error');
+    await expect(dialogPage.page.locator('#error-screen')).toContainText('was not added to your account');
+  });
+
+  test('one mailed code of two addresses: "Not your account?" moves the address and signs in', async ({ dialogPage, request, browser }) => {
+    const email = generateTestEmail();
+    const password = generateTestPassword();
+    const baseUrl = process.env.BROKER_URL || 'http://localhost:3000';
+    await twoAddressAccount(browser, baseUrl, email, password);
+    await proveByCode(dialogPage, request, baseUrl, email);
+    await dialogPage.page.locator('#enrol-not-mine').click();
+    await dialogPage.page.locator('#new-account-go').click();
+    await dialogPage.waitForSuccess();
+    // The old password no longer opens the address.
+    const r = await request.post(`${baseUrl}/wsapi/authenticate_user`, { data: { email, pass: password } });
+    expect(r.ok()).toBeFalsy();
+  });
+
+  test('one mailed code of two addresses: "Forgot your password?" resets from that proof', async ({ dialogPage, request, browser }) => {
+    test.setTimeout(90000); // sets up an account, then two page loads and two password hashes
+    const email = generateTestEmail();
+    const baseUrl = process.env.BROKER_URL || 'http://localhost:3000';
+    await twoAddressAccount(browser, baseUrl, email, generateTestPassword());
+    await proveByCode(dialogPage, request, baseUrl, email);
+    await dialogPage.page.locator('#enrol-other').click();
+    await dialogPage.page.locator('#enrol-forgot').click();
+    // The sign-in page takes the new password; no second code is mailed.
+    const sf = dialogPage.signin;
+    await sf.locator('#newpass-form').waitFor();
+    await sf.locator('#newpass').fill('a-brand-new-password');
+    await sf.locator('#newpass2').fill('a-brand-new-password');
+    await sf.locator('#newpass-btn').click();
+    // Two addresses: the reset waits for the other one to be proved.
+    await dialogPage.page.locator('#prove-identities-screen.active').waitFor();
   });
 
   test('a mailed code plus approval from a signed-in browser adds the new browser', async ({ browser, request }) => {
@@ -176,17 +218,11 @@ test.describe('New User Signup Flow', () => {
     await addSecondAddress(ctxA.request, baseUrl);
 
     // Browser B: a new browser proves the mailbox by code. One code of two
-    // addresses is short of the rule, so nothing is issued and the approval
-    // code shows.
+    // addresses is short of the rule, so the dialog shows the approval code.
     const ctxB = await browser.newContext();
     const b = new DialogPage(await ctxB.newPage());
-    await b.goto('http://example.com');
-    await b.enterEmail(email);
-    await b.waitForScreen('verify');
-    await b.enterVerificationCode(await code('mailbox_proof'));
-    await b.signin.locator('#add').waitFor();
-    await expect(b.signin.locator('#add-code')).not.toHaveText('···-···');
-    const approvalCode = (await b.signin.locator('#add-code').textContent())!.trim();
+    await proveByCode(b, ctxB.request, baseUrl, email);
+    const approvalCode = (await b.page.locator('#enrol-code').textContent())!.trim();
 
     // Browser A approves it on the account page.
     const account = await ctxA.newPage();

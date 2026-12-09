@@ -41,26 +41,6 @@
       <div class="err" id="mcode-err"></div>
     </form>
 
-    <!-- The mailbox is proven but the account wants more before a new
-         device joins it. Nothing is issued until this step is passed. -->
-    <div id="add" class="hidden">
-      <p>On a device already signed in to this account, open the account page or your wallet and enter this code:</p>
-      <div class="code" id="add-code">···-···</div>
-      <div class="wait" id="add-wait"><span class="dot"></span><span>Waiting for that device…</span></div>
-      <div class="err" id="add-err"></div>
-      <button type="button" class="secondary" id="add-password">Use the password instead</button>
-      <button type="button" class="secondary" id="add-cancel">Cancel</button>
-      <p class="muted"><a href="#" id="add-not-mine">Not your account?</a></p>
-    </div>
-
-    <div id="notmine" class="hidden">
-      <p><span class="mono" id="notmine-email" style="font-family:ui-monospace,Menlo,monospace;color:#17171a"></span> is currently connected to a browserid account. If it's not
-        your account, you can transfer this email to a new account. The previous owner will no longer be able to sign in with it.</p>
-      <button type="button" id="notmine-go">Transfer to a new account</button>
-      <button type="button" class="secondary" id="notmine-back">Back</button>
-      <div class="err" id="notmine-err"></div>
-    </div>
-
     <!-- A chosen password: with the mailbox already proven only the new
          password is asked for; cold, a mailed code confirms it (the same
          steps for a new person, an account with no password, and a

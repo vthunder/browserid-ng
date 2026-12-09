@@ -466,12 +466,12 @@ async fn signed_in_claim_attaches_to_the_session_account() {
 // --- kts0: the reclaim table under the provenance epic ----------------------
 
 /// A Google sign-in shows control of the mailbox, as a mailed code does. On
-/// a password account whose rule one proof does not meet (two addresses), it
-/// neither signs in nor re-binds the address: the stable "password required"
-/// reason drives the page's step-up, and the session it opens is an identity
-/// session for that address only, which issues nothing.
+/// a password account whose rule one proof does not meet (two addresses),
+/// it proves the address and certs for that address are issued; the session
+/// it opens is an identity session, which gives nothing for a sibling and no
+/// enrolment token. Adding the browser to the account is the registry's.
 #[tokio::test]
-async fn cold_claim_short_of_the_account_rule_requires_the_password() {
+async fn cold_claim_short_of_the_account_rule_issues_for_the_address_only() {
     let (ctx, mock) = oidc_context().await;
     let owner = mail_proven_account(&ctx, "dan@gmail.com", "password123");
     ctx.user_store.add_email(owner, "dan@plain.test", true).unwrap();
@@ -483,31 +483,35 @@ async fn cold_claim_short_of_the_account_rule_requires_the_password() {
         .get(&format!("/oidc/callback?code=c&state={st}"))
         .add_cookie(flow)
         .await;
-    let loc = location_of(&resp);
-    assert!(loc.contains("oidc_error="), "must be refused: {loc}");
-    assert!(loc.contains("password"), "stable step-up reason: {loc}");
+    assert!(location_of(&resp).contains("status=ok"), "{}", location_of(&resp));
 
-    // The record is untouched: same account, still mail-proven.
+    // Same account; the address is now Google-proved.
     let rec = ctx.user_store.get_email("dan@gmail.com").unwrap().unwrap();
     assert_eq!(rec.user_id, owner);
-    assert_eq!(rec.proof, ProofMethod::Smtp);
+    assert_eq!(rec.proof, ProofMethod::Oidc);
 
-    // The identity session issues nothing, for this address or its sibling.
     let session = resp.cookie("browserid_session").value().to_string();
-    for email in ["dan@gmail.com", "dan@plain.test"] {
-        let csrf = common::get_csrf(&ctx.server, &session).await;
-        let r = ctx
-            .server
-            .post("/device/issue")
-            .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
-            .json(&json!({
-                "csrf": csrf, "email": email,
-                "device_pubkey": browserid_core::KeyPair::generate().public_key().to_typed(),
-                "config_pubkey": browserid_core::KeyPair::generate().public_key().to_typed(),
-            }))
-            .await;
-        assert!(r.status_code() == 401 || r.status_code() == 403, "{email}: {}", r.text());
-    }
+    let issue = |email: &'static str| {
+        let (server, session) = (&ctx.server, session.clone());
+        async move {
+            let csrf = common::get_csrf(server, &session).await;
+            server
+                .post("/device/issue")
+                .add_cookie(cookie::Cookie::new("browserid_session", session))
+                .json(&json!({
+                    "csrf": csrf, "email": email, "want_login": true,
+                    "device_pubkey": browserid_core::KeyPair::generate().public_key().to_typed(),
+                    "config_pubkey": browserid_core::KeyPair::generate().public_key().to_typed(),
+                }))
+                .await
+        }
+    };
+    let r = issue("dan@plain.test").await;
+    assert_eq!(r.status_code(), 403, "nothing for a sibling: {}", r.text());
+    let r = issue("dan@gmail.com").await;
+    assert_eq!(r.status_code(), 200, "{}", r.text());
+    let body: Value = r.json();
+    assert!(body.get("login").is_none() || body["login"].is_null(), "no enrolment token: {body}");
 
     // "Forgot your password?" starts from the Google sign-in just made, and
     // waits for the account's other address like any reset.

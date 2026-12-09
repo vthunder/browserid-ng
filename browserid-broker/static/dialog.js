@@ -220,6 +220,7 @@
         + (state.redirect ? '&hop=redirect' : '')
         + (opts.bridge ? '&bridge=1' : '')
         + (opts.add ? '&add=1' : '')
+        + (opts.reset ? '&reset=1' : '')
         + (opts.resumed ? '&resumed=1' : '')
         + (opts.attestation ? '&handle_attestation=' + encodeURIComponent(opts.attestation) : '')
         + (opts.bridgeError ? '&bridge_error=' + encodeURIComponent(opts.bridgeError) : '');
@@ -255,6 +256,7 @@
     try {
       await finishSignIn(email, await storedDevicePair(issuer, email), issuer, API.accessMint);
     } catch (e) {
+      if (e && e.handedOff) return;
       showError('Failed to sign in: ' + ((e && e.message) || e));
     }
   }
@@ -536,7 +538,12 @@
       // Not enough from what this browser holds: the add-a-device step, as
       // part of the sign-in (Dan, 2026-09-15): approval from a signed-in
       // device or the password; a missing address is named as a hint.
-      return await enrolStep(account, currentEmail, hints.filter(x => !proven.some(p => maskOf(p) === x)));
+      // The password is offered when the account has one; a reset, when
+      // the address is the broker's own (the sign-in page just proved it
+      // and can start the reset from that proof).
+      const ownIssuer = currentIssuer === (state.brokerDomain || location.host);
+      return await enrolStep(account, currentEmail, hints.filter(x => !proven.some(p => maskOf(p) === x)),
+        { noPassword: !h.data.has_password, reset: ownIssuer && !!h.data.has_password });
     }
     const t = await post('/wsapi/registry_login_proofs', { account, presentations, return_origin: window.location.origin });
     if (!(t.ok && t.data.login)) throw new Error('the registry refused the proofs');
@@ -806,6 +813,13 @@
     } catch (e) {
       console.warn('registry session unavailable:', e.message || e);
       try { await Keystore.delDevice(issuer, email, 'device'); await Keystore.delDevice(issuer, email, 'config'); } catch (x) { /* best-effort */ }
+      if (e && e.reset) {
+        // "Forgot your password?": the sign-in page takes the new password
+        // on the proof it just made (its session is kept for that) and
+        // hands back certs and an enrolment token; this attempt ends here.
+        setTimeout(() => { signInAtIssuer(email, { reset: true }); }, 0);
+        const handed = new Error('reset'); handed.handedOff = true; throw handed;
+      }
       try { await apiCall('/wsapi/logout', 'POST', {}); } catch (x) { /* best-effort */ }
       showScreen('loading');
       const cancelled = /cancelled/i.test(String(e.message || e));
@@ -2217,6 +2231,7 @@
       // Step-up from the mint chokepoint (u4xz): an SMTP-proven (E3) address
       // under a lightweight session needs the account password to mint. The
       // password form re-authenticates (full session) and re-enters here.
+      if (e && e.handedOff) return;
       if (/password required|verification expired/i.test(e.message)) {
         return await signInAtIssuer(email);
       }

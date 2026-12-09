@@ -107,10 +107,11 @@ async fn a_one_address_passwordless_account_is_enrolled_by_the_proof() {
     assert_eq!(status, 200, "{issued}");
 }
 
-/// One proof short of the rule: the mailbox alone issues nothing. The client
-/// is told which account to enrol on and that it has a password.
+/// One proof short of the account's rule: the code proved the address, so
+/// certs for that address are issued, short-lived and once. Nothing else
+/// follows from it: no enrolment token, nothing for a sibling address.
 #[tokio::test]
-async fn one_proof_of_two_does_not_open_a_password_account() {
+async fn one_proof_of_two_issues_for_the_address_and_nothing_more() {
     let ctx = create_test_context();
     let email = "owner@example.com";
     create_user(&ctx.server, &ctx.email_sender, email, "originalpass").await;
@@ -123,10 +124,15 @@ async fn one_proof_of_two_does_not_open_a_password_account() {
     assert!(body["account"].is_string(), "{body}");
     assert_eq!(body["has_password"], true, "{body}");
 
-    let (status, refused) = device_issue(&ctx, &session, email).await;
-    assert_eq!(status, 401, "no certs without the password: {refused}");
     let (status, refused) = device_issue(&ctx, &session, "second@example.com").await;
-    assert_eq!(status, 403, "nor for a sibling: {refused}");
+    assert_eq!(status, 403, "nothing for a sibling: {refused}");
+    let (status, issued) = device_issue(&ctx, &session, email).await;
+    assert_eq!(status, 200, "{issued}");
+    assert!(issued.get("login").is_none() || issued["login"].is_null(), "no enrolment token: {issued}");
+    let cert = browserid_core::device::DeviceCert::parse(issued["device_cert"].as_str().unwrap()).unwrap();
+    assert_eq!(cert.claims().exp - cert.claims().iat, 7 * 24 * 3600, "short-lived");
+    let (status, again) = device_issue(&ctx, &session, email).await;
+    assert_eq!(status, 401, "once: {again}");
 }
 
 /// With one address, the one proof meets the rule: the device is enrolled
@@ -145,8 +151,7 @@ async fn a_one_address_password_account_is_enrolled_by_the_proof() {
 }
 
 /// A passwordless account with two addresses wants two proofs. One mailed
-/// code issues nothing, and cannot set the account's first password to get
-/// past the rule that way.
+/// code cannot set the account's first password to get past the rule.
 #[tokio::test]
 async fn one_proof_of_two_cannot_set_a_first_password() {
     let ctx = create_test_context();
@@ -158,8 +163,6 @@ async fn one_proof_of_two_cannot_set_a_first_password() {
     let (body, session) = prove(&ctx, email).await;
     assert_eq!(body["enrolled"], false, "{body}");
     assert_eq!(body["has_password"], false, "{body}");
-    let (status, refused) = device_issue(&ctx, &session, email).await;
-    assert_eq!(status, 401, "{refused}");
 
     let (status, refused) = post(&ctx, &session, "/wsapi/set_password", json!({ "pass": "chosen-password" })).await;
     assert_eq!(status, 403, "{refused}");
@@ -377,8 +380,6 @@ async fn a_token_for_another_account_is_refused() {
     let login = r.json::<Value>()["login"].as_str().unwrap().to_string();
     let (status, body) = post(&ctx, &session, "/wsapi/mailbox_admit", json!({ "email": email, "login": login })).await;
     assert_eq!(status, 403, "{body}");
-    let (status, _) = device_issue(&ctx, &session, email).await;
-    assert_eq!(status, 401);
 }
 
 /// A derived identity (a handle a site issued on the strength of the

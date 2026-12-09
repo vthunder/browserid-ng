@@ -198,6 +198,16 @@ where
     .await
     .map_err(|e| BrokerError::PolicyRefused(format!("registry session: {e:?}")))?;
     if rec.user_id != session.user_id.0 || key.user_id != session.user_id.0 {
+        // An identity session (a proof of one address, no password) for
+        // another account than the one this browser's login key is on:
+        // left by a sign-in whose address has since moved ("Not your
+        // account?"). It is of no use to this browser, so it ends here,
+        // and there is then no session to admit. Any other session of
+        // another account is refused and left alone.
+        if !session.admitted() && session.level == crate::store::SessionLevel::Lightweight {
+            state.session_store.delete(&session.id).ok();
+            return Err(BrokerError::NotAuthenticated);
+        }
         return Err(BrokerError::PolicyRefused(
             "the registry session is not on this account".into(),
         ));

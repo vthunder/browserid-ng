@@ -388,6 +388,14 @@ where
                     return Err(BrokerError::PolicyRefused(crate::return_origin::REFUSAL.into()));
                 }
             }
+            // Issued on a proof of the address alone, to a browser that is
+            // not on the account and whose proofs do not meet its rule: a
+            // short cert, since this browser has no login key to renew on.
+            let on_account = session.admitted() || {
+                let proofs = crate::account_auth::proofs_of_session(session.level, &email);
+                crate::account_auth::evaluate(state.user_store.as_ref(), session.user_id, &proofs).map(|o| o.met).unwrap_or(false)
+            };
+            let ttl = if on_account { ttl } else { ttl.min(Duration::days(crate::state::BRIDGE_DEFAULT_TTL_DAYS)) };
             (session.user_id, email, ttl, prov, None)
         }
         IssueCaller::Key { user_id, key } => {
@@ -435,6 +443,8 @@ where
     ).map_err(ce)?;
     // The config cert also covers `+tag` sub-addresses so it can sign
     // warrants for the user's plus-named agent identities (design doc §3).
+    // (Listing the wildcard adds nothing a verifier would not grant anyway:
+    // a config cert for `user@d` vouches for `user+tag@d`, core §4.6.)
     let config_identities = match browserid_core::identity::email_parts(&email) {
         Some((local, domain)) => vec![email.clone(), format!("{local}+*@{domain}")],
         None => vec![email.clone()],

@@ -44,6 +44,9 @@
   //   resumed=1             back from Google by navigation, attached
   //   add=1                 add this address to the account signed in here
   var adding = embedded && params.get("add") === "1";
+  //   reset=1               choose a new password from the proof this
+  //                         session just made (the wallet's "forgot password")
+  var resetting = embedded && params.get("reset") === "1";
   var forceBridge = embedded && (params.get("bridge") === "1" || adding);
   var resumed = embedded && params.get("resumed") === "1";
   // Accepted return origins (fallback-idp-api-v1 §3.1): loopback and
@@ -163,7 +166,7 @@
     // The first step is on screen (and the stylesheet, which scripts wait
     // for, is in): what drives this page waits for this, not for markup.
     document.documentElement.setAttribute("data-ready", "1");
-    ["confirm-form", "login-form", "verify-form", "bridge-form", "mcode-form", "add", "notmine", "newpass-form", "scode-form", "fatal"].forEach(function (s) {
+    ["confirm-form", "login-form", "verify-form", "bridge-form", "mcode-form", "newpass-form", "scode-form", "fatal"].forEach(function (s) {
       $(s).classList.toggle("hidden", s !== id);
     });
   }
@@ -179,7 +182,6 @@
   }
 
   function showLogin(err) {
-    dropApproval();
     $("title").textContent = "Sign in";
     $("subtitle").textContent = email;
     // A plain mailbox has two more ways on from here: a mailed code, or,
@@ -457,10 +459,6 @@
   // A password-backed account links the bridge only after a password
   // confirm (kts0): collect it, then run the bridge hop again.
   function confirmPasswordThenBridge() {
-    // The provider's sign-in proved the mailbox and the broker opened an
-    // identity session for it, as after a mailed code: "Forgot your
-    // password?" resets from that proof.
-    mailbox.proven = true;
     afterLogin = embedded ? function () { runBridge(true); } : function () { showBridge(""); };
     showLogin("Confirm your password first, then continue with " + providerName() + ".");
   }
@@ -554,12 +552,10 @@
     return csrfThen(function (csrf) { return api("/wsapi/logout", { csrf: csrf }); }).catch(function () {});
   }
   function cancel() {
-    dropApproval();
     dropProofSession().then(function () { fail("cancelled"); });
   }
 
   function startMailboxCode() {
-    dropApproval();
     $("title").textContent = "Check your email";
     $("subtitle").textContent = email;
     $("mcode").value = "";
@@ -574,77 +570,6 @@
     });
   }
 
-  // Approval from a device already signed in (registry-api-v1 §5.2.8).
-  var approval = { id: null, timer: null, deadline: 0 };
-  function dropApproval() {
-    if (approval.timer) { clearTimeout(approval.timer); approval.timer = null; }
-    if (approval.id) {
-      fetch("/api/v1/approvals/" + encodeURIComponent(approval.id) + "/cancel", { method: "POST", credentials: "same-origin" }).catch(function () {});
-      approval.id = null;
-    }
-  }
-  function showAdd() {
-    $("title").textContent = "Add this device to your account";
-    $("subtitle").textContent = email;
-    $("add-err").textContent = "";
-    $("add-wait").classList.remove("hidden");
-    $("add-code").textContent = "···-···";
-    $("add-password").classList.toggle("hidden", !mailbox.hasPassword);
-    show("add");
-    api("/api/v1/approvals", { account: mailbox.account }).then(function (r) {
-      if (!(r.ok && r.body.id && r.body.code)) {
-        $("add-wait").classList.add("hidden");
-        $("add-err").textContent = r.status === 403
-          ? "Too many devices are waiting for this account. Try again in a few minutes."
-          : "Approval by code is not available right now.";
-        return;
-      }
-      approval.id = r.body.id;
-      approval.deadline = Date.parse(r.body.expires_at) || (Date.now() + 5 * 60 * 1000);
-      $("add-code").textContent = r.body.code;
-      pollApproval();
-    });
-  }
-  function pollApproval() {
-    if (!approval.id) return;
-    if (Date.now() > approval.deadline) { approvalOver("That code expired. Cancel and sign in again."); return; }
-    api("/api/v1/approvals/" + encodeURIComponent(approval.id)).then(function (r) {
-      if (!approval.id) return;
-      var j = r.body || {};
-      if (j.status === "approved" && j.login) {
-        approval.id = null;
-        admit(j.login);
-        return;
-      }
-      if (j.status === "denied") { approvalOver("That device said no."); return; }
-      if (j.status === "expired") { approvalOver("That code expired. Cancel and sign in again."); return; }
-      approval.timer = setTimeout(pollApproval, 2000);
-    }, function () { approval.timer = setTimeout(pollApproval, 4000); });
-  }
-  function approvalOver(msg) {
-    if (approval.timer) { clearTimeout(approval.timer); approval.timer = null; }
-    approval.id = null;
-    $("add-wait").classList.add("hidden");
-    $("add-err").textContent = msg;
-  }
-  // The add-a-device step was passed (the token): the broker releases the
-  // address to this device once, and answers with a token of the same
-  // method for the wallet's registry login.
-  function admit(login) {
-    csrfThen(function (csrf) {
-      return api("/wsapi/mailbox_admit", { email: email, login: login, csrf: csrf });
-    }).then(function (res) {
-      if (!res.ok || !res.body.login) throw new Error(res.body.reason || "this device was not added");
-      mailbox.proven = false;  // the session is now what issuance runs on
-      return issueCerts().then(function (certs) {
-        if (!certs.login) certs.login = res.body.login;
-        deliver(certs);
-      });
-    }).catch(function (e) {
-      fatal(String(e.message || e), "policy_refused");
-    });
-  }
-
   $("mcode-form").addEventListener("submit", function (e) {
     e.preventDefault();
     var code = $("mcode").value.trim();
@@ -654,14 +579,10 @@
     $("mcode-err").textContent = "";
     api("/wsapi/complete_mailbox_code", { email: email, token: code }).then(function (res) {
       if (!res.ok || !res.body.success) throw new Error(res.body.reason || "wrong or expired code");
-      mailbox.proven = true;
-      if (res.body.enrolled) {
-        mailbox.proven = false;
-        return issueAndDeliver();
-      }
-      mailbox.account = res.body.account || null;
-      mailbox.hasPassword = !!res.body.has_password;
-      showAdd();
+      // The address is proved, so its certs are issued. Whether this
+      // device is also on the account is the wallet's to settle with the
+      // registry; the identity session stays for a reset started there.
+      return issueAndDeliver();
     }).catch(function (err) {
       $("mcode-err").textContent = String(err.message || err);
       btn.disabled = false;
@@ -670,35 +591,6 @@
   $("mcode-password").addEventListener("click", function () { showLogin(""); });
   $("mcode-cancel").addEventListener("click", cancel);
   $("login-code").addEventListener("click", startMailboxCode);
-  $("add-password").addEventListener("click", function () { showLogin(""); });
-  $("add-cancel").addEventListener("click", cancel);
-
-  // "Not your account?": move the address to a new account (registry-api-v1
-  // §4.1 rule 1) under the proof just made.
-  $("add-not-mine").addEventListener("click", function (e) {
-    e.preventDefault();
-    dropApproval();
-    $("title").textContent = "Not your account?";
-    $("subtitle").textContent = "";
-    $("notmine-email").textContent = email;
-    $("notmine-err").textContent = "";
-    $("notmine-go").disabled = false;
-    show("notmine");
-  });
-  $("notmine-back").addEventListener("click", showAdd);
-  $("notmine-go").addEventListener("click", function () {
-    $("notmine-go").disabled = true;
-    csrfThen(function (csrf) {
-      return api("/wsapi/mailbox_transfer", { email: email, csrf: csrf });
-    }).then(function (res) {
-      if (!res.ok || !res.body.success) throw new Error(res.body.reason || "could not set up a new account");
-      mailbox.proven = false;
-      return issueAndDeliver();
-    }).catch(function (err) {
-      $("notmine-err").textContent = String(err.message || err);
-      $("notmine-go").disabled = false;
-    });
-  });
 
   // "Forgot your password?" with the mailbox already proven: the reset
   // starts from that proof, no second mail.
@@ -842,6 +734,12 @@
       .catch(function () { return { ok: false, body: {} }; }),
   ]).then(function (res) {
     var ctx = res[0], info = res[1].body || {};
+    if (resetting) {
+      mailbox.plain = info.proof === "smtp";
+      mailbox.proven = true;
+      $("login-forgot").click();
+      return;
+    }
     if (info.proof === "oidc" || info.proof === "atproto") {
       bridge.proof = info.proof;
       bridge.claim = info.claim || null;

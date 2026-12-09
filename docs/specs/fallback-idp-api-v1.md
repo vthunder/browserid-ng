@@ -117,29 +117,34 @@ sign-in, account creation, password reset, re-verification, bridge
 proof. No credential ever crosses a native API. The outcome MUST
 satisfy:
 
-- **The mint bar is the device, not the password.** The issuer issues
-  when the device asking is on the account, or is being added to it by
-  this ceremony. For the broker's fallback role, a plain mailbox is
-  issued to a device whose login key is enrolled (§3.3, subject to the
-  account's mint rule), or in a ceremony whose proofs meet the account's
-  add-a-device rule (registry-api-v1 §5.2.7): the password, a mailed
-  code under the rule below, approval from an enrolled device. The
-  password is one way to prove who you are, never a requirement. A
-  bridge-proofed address needs a live bridge grant every time, whatever
-  device asks.
-- **A mailed code alone issues only when it also adds the device.**
-  A plain mailbox may be proven by a code mailed to it, with no
-  password chosen. That proof issues certs only when it meets the
-  add-a-device rule of the account holding the address (registry-api-v1
-  §5.2.7): a new address (the account is made, passwordless), or an
-  account whose rule one proof satisfies, with or without a password. Otherwise the issuer MUST issue nothing for the address
-  until the device is added another way on the same page: approval
-  from an enrolled device (registry-api-v1 §5.2.8), the account
-  password, a password reset started from the proof already made, or
-  moving the address to a new account (registry-api-v1 §4.1 rule 1).
-  The reference broker: `POST /wsapi/stage_mailbox_code`,
-  `complete_mailbox_code`, `mailbox_admit`, `mailbox_reset`,
-  `mailbox_transfer`.
+- **The issuer issues on proof of the address.** Like any issuer,
+  the fallback issues certs for an address to whoever proves control
+  of it now: a code mailed to it, or a bridge sign-in that shows
+  control of it. Whether the device asking is on the account that
+  holds the address is not the issuer's question. A relying party
+  can count on this and nothing more: a cert means the address was
+  proved, not that the account's rule was met.
+- **Adding the device is the registry's, and the wallet's to ask
+  for.** The account's add-a-device rule (registry-api-v1 §5.2.7)
+  governs enrolment, the account's other addresses and everything
+  account-wide. A wallet SHOULD NOT sign in with a cert until its
+  device is on the account; that is the wallet's behaviour, for the
+  person's sake, and not a security boundary. The page hands the
+  wallet an enrolment token only when what it saw meets the rule
+  (§3.3); otherwise the wallet takes the cert to the registry and
+  runs the add-a-device step there (approval from an enrolled device,
+  the account password, more of the account's addresses, or moving
+  the address to a new account, registry-api-v1 §4.1 rule 1).
+- **A device not on the account gets a short cert.** Issued on a
+  proof that does not meet the account's rule, to a device with no
+  login key to renew on, the certs last a week. An enrolled device
+  renews on its login key (§3.3, subject to the account's mint
+  rule). A bridge-proofed address needs a live bridge grant every
+  time, whatever device asks.
+- **A reset may start from the proof.** A password reset started in
+  the session that just proved the address needs no second proof of
+  it. The reference broker: `POST /wsapi/stage_mailbox_code`,
+  `complete_mailbox_code`, `mailbox_reset`.
 - **The domain's current answer decides.** How a domain's addresses
   are proved can change: the domain brings its own issuer online, or
   the fallback issuer gains a bridge it knows covers the domain
@@ -166,13 +171,10 @@ satisfy:
 - **A bridge sign-in that shows control of the mailbox counts as a
   mailed code.** A Google sign-in for a gmail.com address, or one
   whose answer names the address's hosted domain, proves the mailbox
-  as a mailed code does. On an address an account holds as a plain
-  mailbox it has the same effect under the rule above: it adds the
-  device when the one proof meets the account's add-a-device rule,
-  and otherwise opens an identity session from which the person gives
-  the password, has an enrolled device approve, or resets the
-  password from the proof already made. Where the bridge is required
-  (gmail.com), no code is mailed at all.
+  as a mailed code does, with the same effect: certs for the
+  address, an enrolment token when the one proof meets the account's
+  rule, and a session from which a password reset may start. Where
+  the bridge is required (gmail.com), no code is mailed at all.
 - **A bridge sign-in is for the address as asked.** Where one mailbox
   answers to several spellings (gmail.com: dots, `+tag`), the bridge
   proves the mailbox and the identity is the address the person asked
@@ -202,13 +204,12 @@ satisfy:
   §4.2, §4.3); the issuer learns of it by a broker-private bind of the
   session to the enrolled login key (the broker's
   `POST /wsapi/session_admit`, called under the registry session).
-- **Config-cert coverage tracks the bar.** A config cert covering
-  the address's sub-addresses (`local+*@domain`) grants authority
-  over the holder's derived agent identities, so the wildcard is
-  permitted ONLY when the ceremony reached the bar above. The exact
-  address and the wildcard arrive together: an issuer does not hand
-  out an exact-address cert on a weaker proof in the meantime (it
-  issues nothing, as the mailed-code rule above says).
+- **A config cert covers the address's sub-addresses.** By core
+  §4.6 a config cert for `user@d` vouches for `user+tag@d`, the form
+  the holder's derived agent identities take; the fallback lists the
+  wildcard `local+*@domain` to say so. Whoever proves the address
+  therefore holds that authority too, on the account or not, as with
+  any issuer's cert for an address.
 - **Per-key status refs** on both certs (core §6.3). One documented
   exception: the browser-mediated FedCM path (core §6.3) mints a
   throwaway config cert and login warrant for a presentation that
@@ -329,9 +330,11 @@ Resolved (2026-08-28 review):
 7. **Config-cert coverage tracks the authentication bar** (§3.2):
    the `local+*@domain` wildcard is allowed only when the ceremony
    reached the bar. Revised 2026-12-07: a weaker proof (a mailed code
-   that does not add the device) issues nothing, where the earlier
-   rule issued an exact-address cert. Simpler to explain, and the
-   address stays closed until the device is on its account. Consolidation of the broker's three issuance
+   that does not add the device) issued nothing. Revised again
+   2026-12-09: it issues a short cert, as every other issuer would
+   for a proved address; enrolment is the registry's. The config
+   cert covers the sub-addresses as always (core §4.6), so this
+   item no longer restricts anything. Consolidation of the broker's three issuance
    lanes onto one core is a broker implementation task.
 8. **Return origins are issuer-accepted, native by construction**
    (§3.1). The ceremony authenticates the user, never the wallet, so
