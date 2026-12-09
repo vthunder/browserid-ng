@@ -57,11 +57,12 @@ try {
   await popup.fill("#email", EMAIL);
   await popup.click('#email-form button[type="submit"]');
   // Code first for a plain mailbox; the password is one link away.
-  await popup.waitForSelector("#verify-screen.active, #password-screen.active", { timeout: 20000 });
-  if (await popup.locator("#verify-password-link").isVisible()) await popup.click("#verify-password-link");
-  await popup.waitForSelector("#password-screen.active", { timeout: 20000 });
-  await popup.fill("#password", PASSWORD);
-  await popup.click('#password-form button[type="submit"]');
+  // The dialog embeds the issuer's sign-in page for this step.
+  const sf = popup.frameLocator("#signin-frame");
+  await sf.locator("#mcode-form:visible, #login-form:visible").waitFor({ timeout: 20000 });
+  if (await sf.locator("#mcode-password").isVisible()) await sf.locator("#mcode-password").click();
+  await sf.locator("#password").fill(PASSWORD);
+  await sf.locator("#login-btn").click();
   await page.waitForFunction(() => window.__assertion !== null, undefined, { timeout: 60000 });
   const assertion = await page.evaluate(() => window.__assertion);
   writeFileSync(OUT, assertion);

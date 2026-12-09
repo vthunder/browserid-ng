@@ -61,12 +61,14 @@ try {
   await popup.fill("#email", EMAIL);
   await popup.click('#email-form button[type="submit"]');
   // Code first for a plain mailbox; the password is one link away.
-  await popup.waitForSelector("#verify-screen.active, #password-screen.active", { timeout: 20000 });
+  // The dialog embeds the issuer's sign-in page for this step.
+  const sf = popup.frameLocator("#signin-frame");
+  await sf.locator("#mcode-form:visible, #login-form:visible").waitFor({ timeout: 20000 });
   if (CODE_CMD) {
     // A new user: the mailed code is all it takes. CODE_CMD prints the code
     // (staging prints it to the app log as well as mailing it:
     // EMAIL_ALSO_LOG_CODES_ON; read it with `dokku logs id-staging`).
-    await popup.waitForSelector("#verify-screen.active", { timeout: 20000 });
+    await sf.locator("#mcode-form").waitFor({ timeout: 20000 });
     // The log still holds older codes; the mail goes out first, so the new
     // one can take a few seconds. Wait for a code that is not the old one.
     let code = "";
@@ -75,35 +77,33 @@ try {
       code = readCode();
     }
     if (!/^\d{6}$/.test(code) || code === codeBefore) throw new Error("CODE_CMD printed no new 6-digit code within 60s");
-    await popup.fill("#verification-code", code);
-    await popup.click('#verify-form button[type="submit"]');
+    await sf.locator("#mcode").fill(code);
+    await sf.locator("#mcode-btn").click();
     // An account that already has a password must add this browser. With
     // PASSWORD, by that password; without, by resetting it under the mailbox
     // proof the code just gave (a one-address account: applied at once).
     const next = await Promise.race([
-      popup.waitForSelector("#enrol-screen.active", { timeout: 30000 }).then(() => "enrol"),
+      sf.locator("#add").waitFor({ timeout: 30000 }).then(() => "add"),
       popup.waitForEvent("close", { timeout: 30000 }).then(() => "done"),
     ]).catch(() => "unknown");
-    if (next === "enrol") {
+    if (next === "add") {
       log("dialog: this account has a password; adding this browser");
-      await popup.click("#enrol-other");
+      await sf.locator("#add-password").click();
       if (PASSWORD) {
-        await popup.fill("#enrol-password", PASSWORD);
-        await popup.click('#enrol-password-form button[type="submit"]');
+        await sf.locator("#password").fill(PASSWORD);
+        await sf.locator("#login-btn").click();
       } else {
         const fresh = `staging-${Date.now()}-pw`;
-        await popup.click("#enrol-forgot");
-        await popup.waitForSelector("#create-screen.active", { timeout: 20000 });
-        await popup.fill("#create-password", fresh);
-        await popup.fill("#confirm-password", fresh);
-        await popup.click("#create-submit");
+        await sf.locator("#login-forgot").click();
+        await sf.locator("#newpass").fill(fresh);
+        await sf.locator("#newpass2").fill(fresh);
+        await sf.locator("#newpass-btn").click();
       }
     }
   } else {
-    if (await popup.locator("#verify-password-link").isVisible()) await popup.click("#verify-password-link");
-    await popup.waitForSelector("#password-screen.active", { timeout: 20000 });
-    await popup.fill("#password", PASSWORD);
-    await popup.click('#password-form button[type="submit"]');
+    if (await sf.locator("#mcode-password").isVisible()) await sf.locator("#mcode-password").click();
+    await sf.locator("#password").fill(PASSWORD);
+    await sf.locator("#login-btn").click();
   }
   await Promise.race([popup.waitForEvent("close", { timeout: 60000 }), page.waitForSelector(".modal-overlay, #user-btn", { timeout: 60000 })]).catch(() => {});
   if (!popup.isClosed()) { await shot(popup, "dialog-after-password"); log("dialog still open:", await popup.locator(".active").first().getAttribute("id").catch(() => "?")); }

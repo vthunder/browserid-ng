@@ -5,7 +5,7 @@ status: in-progress
 type: feature
 priority: high
 created_at: 2026-12-08T22:59:30Z
-updated_at: 2026-12-09T00:14:33Z
+updated_at: 2026-12-09T00:15:07Z
 parent: browserid-ng-9yyk
 ---
 
@@ -69,7 +69,7 @@ Fits the spec as: the sign-in page for a first proof or adding the device; key-s
 
 - [x] 1. Sign-in page embeddable by the dialog (same origin), returns certs to it, reuses the browser's holder (optional holder fragment param, fallback-idp §3.1/§3.2)
 - [x] 2. Dialog embeds the page for password, mailed code, add-this-browser, reset (signInAtIssuer); page gained choose-a-password by mailed code and hands reset-by-proofs to the embedding wallet; /account signs in through the dialog; dialog's verify/create screens and their code deleted (2026-12-09)
-- [ ] 2b. scripts/v2-rehearsal (sign-in.mjs, mingo-post.mjs, chain-post.mjs) and scripts/e2e/*.mjs still drive the deleted screens; update before using them on staging
+- [x] 2b. scripts/v2-rehearsal (sign-in.mjs, mingo-post.mjs, chain-post.mjs) drive the embedded page (syntax-checked, not run). scripts/e2e/*.mjs were already stale before this (they expect a new address to open the create screen) and are left alone.
 - [ ] 2c. Registry-login page vs the sign-in page's add-this-device step: decide how they become one (the dialog's enrol screen and proveIdentities remain for now)
 - [ ] 3. Google and Bluesky through the page, with the blocked-popup fallback
 - [ ] 4. Add an address through the page
