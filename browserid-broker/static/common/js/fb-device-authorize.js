@@ -845,6 +845,10 @@
     if (info.proof === "oidc" || info.proof === "atproto") {
       bridge.proof = info.proof;
       bridge.claim = info.claim || null;
+      // Where the provider's coverage of the domain is a guess, a mailed
+      // code also works: offered beside the provider's button, and mailed
+      // only when the person asks.
+      $("bridge-code").classList.toggle("hidden", !(bridge.claim && info.mailed_code));
       if (bridge.claim && embedded) { embeddedBridge(ctx.body.authenticated); return; }
       if (bridge.claim) { showBridge(""); return; }
       // Bridge unavailable: fall through — issuance will refuse and the
@@ -913,6 +917,10 @@
   $("login-cancel").addEventListener("click", cancel);
   $("verify-cancel").addEventListener("click", function () { fail("cancelled"); });
   $("bridge-cancel").addEventListener("click", function () { fail("cancelled"); });
+  $("bridge-code").addEventListener("click", function () {
+    mailbox.plain = true;
+    startMailboxCode();
+  });
   $("bridge-form").addEventListener("submit", function (e) {
     e.preventDefault();
     runBridge(false);

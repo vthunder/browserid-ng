@@ -818,3 +818,76 @@ fn sqlite_interactive_proof_round_trip() {
     store.set_email_interactive_proof_now("x@gmail.com").unwrap();
     assert!(store.email_interactive_proof_at("x@gmail.com").unwrap().is_some());
 }
+
+/// A Workspace address proved by Google can be proved again by a mailed
+/// code (the domain may have stopped allowing Google sign-in): the lookup
+/// says a code is also good, the record follows the newer proof, and what
+/// was issued under the Google proof stops working.
+#[tokio::test]
+async fn a_workspace_address_proved_by_google_is_reproved_by_a_mailed_code() {
+    let (ctx, _mock) = oidc_context().await;
+    let info = |email: &'static str| {
+        let server = &ctx.server;
+        async move { server.get(&format!("/wsapi/address_info?email={email}")).await.json::<Value>() }
+    };
+    let acme = info("dan@acme.test").await;
+    assert_eq!(acme["proof"], "oidc", "{acme}");
+    assert_eq!(acme["mailed_code"], true, "{acme}");
+    let gmail = info("dan@gmail.com").await;
+    assert!(gmail.get("mailed_code").is_none(), "{gmail}");
+
+    let uid = ctx.user_store.create_user_no_password().unwrap();
+    ctx.user_store.add_email(uid, "dan@acme.test", true).unwrap();
+    ctx.user_store
+        .set_email_proof("dan@acme.test", ProofMethod::Oidc, Some(&format!("{GOOGLE_ISSUER}#ws-1")))
+        .unwrap();
+    ctx.user_store
+        .insert_device_cert(browserid_broker::store::DeviceCertRecord {
+            id: 0,
+            user_id: uid,
+            identities: vec!["dan@acme.test".into()],
+            purpose: "authentication".into(),
+            holder: "h.1".into(),
+            pubkey: "k-google".into(),
+            iss: "localhost:3000".into(),
+            issued_at: chrono::Utc::now(),
+            expires_at: chrono::Utc::now() + chrono::Duration::days(7),
+            revoked_at: None,
+            status_uri: None,
+            status_idx: None,
+            prov: "oidc".into(),
+            login_key_id: None,
+        })
+        .unwrap();
+
+    let r = ctx.server.post("/wsapi/stage_mailbox_code").json(&json!({ "email": "dan@acme.test" })).await;
+    assert_eq!(r.status_code(), 200, "{}", r.text());
+    let code = ctx.email_sender.get_code("dan@acme.test").unwrap();
+    let r = ctx
+        .server
+        .post("/wsapi/complete_mailbox_code")
+        .json(&json!({ "email": "dan@acme.test", "token": code }))
+        .await;
+    assert_eq!(r.status_code(), 200, "{}", r.text());
+    assert_eq!(r.json::<Value>()["enrolled"], true, "{}", r.text());
+
+    let rec = ctx.user_store.get_email("dan@acme.test").unwrap().unwrap();
+    assert_eq!(rec.user_id, uid);
+    assert_eq!(rec.proof, ProofMethod::Smtp);
+    assert!(ctx.user_store.get_device_cert_by_pubkey("k-google").unwrap().unwrap().revoked_at.is_some());
+
+    // The session the code opened issues for the address, on the mailed proof.
+    let session = r.cookie("browserid_session").value().to_string();
+    let csrf = common::get_csrf(&ctx.server, &session).await;
+    let r = ctx
+        .server
+        .post("/device/issue")
+        .add_cookie(cookie::Cookie::new("browserid_session", session))
+        .json(&json!({
+            "csrf": csrf, "email": "dan@acme.test",
+            "device_pubkey": browserid_core::KeyPair::generate().public_key().to_typed(),
+            "config_pubkey": browserid_core::KeyPair::generate().public_key().to_typed(),
+        }))
+        .await;
+    assert_eq!(r.status_code(), 200, "{}", r.text());
+}

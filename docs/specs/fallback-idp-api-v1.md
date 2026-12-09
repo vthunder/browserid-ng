@@ -159,7 +159,10 @@ satisfy:
 
   A bridge is required only where it is known to work. A domain that
   merely looks bridged (mail hosted at Google) keeps both proofs:
-  a mailed code or the bridge. A lookup that fails changes nothing.
+  a mailed code or the bridge. There the page tries the bridge first
+  and mails a code only when the person asks for one; the address's
+  record follows whichever proof was made last, and certs issued
+  under the other stop working. A lookup that fails changes nothing.
 - **A bridge sign-in that shows control of the mailbox counts as a
   mailed code.** A Google sign-in for a gmail.com address, or one
   whose answer names the address's hosted domain, proves the mailbox

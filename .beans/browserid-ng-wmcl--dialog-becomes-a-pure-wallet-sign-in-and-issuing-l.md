@@ -5,7 +5,7 @@ status: in-progress
 type: feature
 priority: high
 created_at: 2026-12-08T22:59:30Z
-updated_at: 2026-12-09T14:23:36Z
+updated_at: 2026-12-09T14:43:38Z
 parent: browserid-ng-9yyk
 ---
 
@@ -122,4 +122,5 @@ The dialog records what a derived identity rides on with the key-signed attach (
 - [x] Dialog nudge and its list_emails read removed.
 - [x] Mailed codes refused for gmail addresses (Google on)
 - [x] Password reset from a fresh Google sign-in (a Google sign-in on a mail-proven address acts as a mailed code: signs in when the one proof meets the account rule, else an identity session); notice mail to every address on any reset. Not exercised in a browser: local and staging have no Google client.
-- [ ] Workspace address proved by Google can be re-proved by mailed code (proposed to Dan, not confirmed)
+- [x] Workspace address proved by Google can be re-proved by mailed code; the page offers 'Email me a code instead' beside Google sign-in (lookup field mailed_code), and mails only on that click
+- [ ] Google client on staging, then a browser run of the gmail and Workspace paths

@@ -618,6 +618,12 @@ pub struct AddressInfoResponse {
     /// support them).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_device_auth: Option<String>,
+    /// With `proof: "oidc"`: a mailed code also proves an address here (the
+    /// Google coverage is a guess from the domain's mail servers). The
+    /// client tries the Google sign-in first and asks for a code only when
+    /// the person says that did not work.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mailed_code: Option<bool>,
     /// Secondary (no-primary) domains only: which proof the fallback demands
     /// before issuing for this domain — `"smtp"` (the email verification
     /// loop), `"oidc"` (Google-hosted mail; ownership is proven by signing
@@ -844,6 +850,8 @@ where
         None => None,
     };
 
+    let mailed_code = (proof.as_deref() == Some("oidc") && !crate::oidc::is_google_domain(domain, None))
+        .then_some(true);
     Ok(Json(AddressInfoResponse {
         addr_type: addr_type.to_string(),
         state: email_state.map(str::to_string),
@@ -855,6 +863,7 @@ where
         device_auth,
         access_mint,
         agent_device_auth,
+        mailed_code,
         proof,
         claim,
     }))

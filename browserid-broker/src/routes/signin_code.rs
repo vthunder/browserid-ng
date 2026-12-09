@@ -532,6 +532,19 @@ where
             (user_id, true)
         }
         Some(user) => {
+            // An address last proved by a Google sign-in, at a domain where
+            // a mailed code is also good (the code could only be staged
+            // there): the mailbox is proved again, by mail this time. The
+            // record follows the proof, and what was issued under the
+            // Google proof stops working.
+            let google_proven = store.list_emails(user.id)?.iter().any(|e| {
+                e.email.eq_ignore_ascii_case(&email) && e.email_type == EmailType::Secondary && e.proof == ProofMethod::Oidc
+            });
+            if google_proven {
+                super::email::require_smtp_authority(&state, &email).await?;
+                store.set_email_proof(&email, ProofMethod::Smtp, None)?;
+                store.revoke_user_stale_class_certs(user.id, &email, ProofMethod::Smtp.as_str())?;
+            }
             if !plain_mailbox(store, user.id, &email)? {
                 return Err(BrokerError::PolicyRefused("a mailed code does not prove this address".into()));
             }
