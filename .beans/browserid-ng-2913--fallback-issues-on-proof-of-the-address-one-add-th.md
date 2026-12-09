@@ -3,8 +3,9 @@
 title: Fallback issues on proof of the address; one add-this-browser step, in the dialog
 status: in-progress
 type: task
+priority: normal
 created_at: 2026-12-09T17:49:39Z
-updated_at: 2026-12-09T17:49:39Z
+updated_at: 2026-12-09T17:52:16Z
 parent: browserid-ng-wmcl
 ---
 
@@ -18,7 +19,8 @@ Decided with Dan 2026-12-09: the fallback issues certs for an address on proof o
 - [x] Dialog: its screen is the only one (password hidden when the account has none; forgot-password hands off to the page)
 - [x] Spec fallback-idp-api-v1 §3.2
 - [x] Tests: broker 479 pass; browser suite 154 pass
-- [ ] Delete endpoints nothing calls now (mailbox_admit; wmcl slice 6 list)
-- [ ] Native wallets: confirm with Dan whether they build their own add-this-device UI or embed a registry page
+- [x] Delete mailbox_admit and mailbox_transfer (nothing calls them; the dialog moves an address through the registry)
+- [ ] wmcl slice 6 list of older endpoints (set_parent, auth_with_presentation, browser_holder, ...)
+- [x] Native wallets: checked, they never used the page's screen. With no enrolment token the desktop wallet opens the registry's login page (password, approval code, identity proofs)
 
 Notes: the config cert keeps the local+*@domain wildcard for a not-enrolled device; restricting it would do nothing, since core §4.6 lets a config cert for user@d vouch for user+tag@d anyway. Whoever proves an address can therefore sign warrants for its +tag agent identities without being on the account.

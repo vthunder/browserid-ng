@@ -401,15 +401,16 @@ where
 // - the account's add-a-device rule is met by this one proof (its only
 //   address; or a policy asking for one proof): the device may be
 //   enrolled, password or not;
-// - otherwise nothing is issued. The person enrols another way (password,
-//   approval from an enrolled device), resets, or moves the address to a
-//   new account (`mailbox_transfer`).
+// - otherwise the address is proved and no more: its certs are issued,
+//   short-lived, and the device is not on the account. The wallet settles
+//   that with the registry (password, approval from an enrolled device,
+//   more addresses, or a new account around the address).
 //
 // The session opened here is an identity session for the one address. The
-// broker issues certs for the address on it only through the one-time grant
-// recorded when the rule is met (`/device/issue`).
+// broker issues certs for the address on it through the one-time grant
+// recorded here (`/device/issue`).
 
-/// How long a mailbox proof stays good for `mailbox_transfer`.
+/// How long a mailbox proof stays good for `mailbox_reset`.
 const MAILBOX_PROOF_SECONDS: i64 = 30 * 60;
 
 #[derive(Deserialize)]
@@ -574,115 +575,6 @@ where
     Ok(Json(MailboxProofResponse { success: true, enrolled, account, has_password }))
 }
 
-#[derive(Deserialize)]
-pub struct MailboxTransferRequest {
-    pub email: String,
-    pub csrf: String,
-}
-
-/// POST /wsapi/mailbox_transfer
-/// "Not your account?": the person proved the mailbox moments ago in this
-/// session and says the account holding the address is not theirs. The
-/// address moves to a new passwordless account (registry-api-v1 §4.1 rule
-/// 1): the old account's certs for it stop working, its derived agents and
-/// their grants are suspended and held, and the old account is told.
-pub async fn mailbox_transfer<U, S, E>(
-    State(state): State<Arc<AppState<U, S, E>>>,
-    cookies: tower_cookies::Cookies,
-    Json(req): Json<MailboxTransferRequest>,
-) -> Result<Json<MailboxProofResponse>, BrokerError>
-where
-    U: UserStore,
-    S: SessionStore,
-    E: EmailSender,
-{
-    let session = super::session::get_session_from_cookies(&cookies, state.session_store.as_ref())
-        .ok_or(BrokerError::NotAuthenticated)?;
-    super::session::require_csrf(&session, &req.csrf)?;
-    let email = req.email.to_lowercase();
-    let store = state.user_store.as_ref();
-    // Only the identity session a mailbox proof just opened: unadmitted,
-    // no password shown, this address proven, and recently.
-    let fresh_proof = !session.admitted()
-        && session.level == crate::store::SessionLevel::Lightweight
-        && session.proved(&email)
-        && Utc::now() - session.created_at <= chrono::Duration::seconds(MAILBOX_PROOF_SECONDS);
-    if !fresh_proof || !plain_mailbox(store, session.user_id, &email)? {
-        return Err(BrokerError::PolicyRefused("prove the mailbox again to move this address".into()));
-    }
-    let from = session.user_id;
-    let to = store.create_user_no_password()?;
-    store.revoke_user_certs_for_email(from, &email)?;
-    crate::membership::transfer_out(store, from, to, &email, crate::membership::LeaveReason::TakenOver)?;
-    store.verify_email(&email)?;
-    state.session_store.delete(&session.id)?;
-    let new_session = state
-        .session_store
-        .create(to, crate::store::SessionLevel::Lightweight, vec![email.clone()])?;
-    super::session::set_session_cookie(&cookies, &new_session.id.0, super::session::cookie_secure(&state.domain));
-    state.record_mailbox_grant_for_session(to, &email, &new_session.id.0);
-    tracing::info!(identity = %crate::crypto::log_id(&email), "mailbox proof: address moved to a new account");
-    Ok(Json(MailboxProofResponse { success: true, enrolled: true, account: None, has_password: None }))
-}
-
-#[derive(Deserialize)]
-pub struct MailboxAdmitRequest {
-    pub email: String,
-    /// A one-time login token the add-a-device step just earned on this
-    /// account: approval from an enrolled device, or the password.
-    pub login: String,
-    pub csrf: String,
-}
-
-#[derive(Serialize)]
-pub struct MailboxAdmitResponse {
-    pub success: bool,
-    /// A fresh login token carrying the same method, for the registry login
-    /// that follows issuance.
-    pub login: String,
-}
-
-/// POST /wsapi/mailbox_admit
-/// The mailbox was proven by code in this session, and the add-a-device
-/// step has now been passed another way (the token). The address may be
-/// issued to this browser once. The token presented is spent; a new one
-/// with the same method goes back so the registry can enrol the login key
-/// as it would have.
-pub async fn mailbox_admit<U, S, E>(
-    State(state): State<Arc<AppState<U, S, E>>>,
-    cookies: tower_cookies::Cookies,
-    Json(req): Json<MailboxAdmitRequest>,
-) -> Result<Json<MailboxAdmitResponse>, BrokerError>
-where
-    U: UserStore,
-    S: SessionStore,
-    E: EmailSender,
-{
-    let session = super::session::get_session_from_cookies(&cookies, state.session_store.as_ref())
-        .ok_or(BrokerError::NotAuthenticated)?;
-    super::session::require_csrf(&session, &req.csrf)?;
-    let email = req.email.to_lowercase();
-    let store = state.user_store.as_ref();
-    let refused = || BrokerError::PolicyRefused("login_rejected".into());
-    let fresh_proof = session.proved(&email)
-        && Utc::now() - session.created_at <= chrono::Duration::seconds(MAILBOX_PROOF_SECONDS);
-    if !fresh_proof || !plain_mailbox(store, session.user_id, &email)? {
-        return Err(refused());
-    }
-    let hash = browserid_registrar::session::b64url_sha256_pub(req.login.trim().as_bytes());
-    let token = store.take_login_token(&hash)?.ok_or_else(refused)?;
-    if token.user_id != session.user_id || token.expires_at < Utc::now() {
-        return Err(refused());
-    }
-    // The device is being added to the account and the mailbox was just
-    // proven: a fresh verification of the address.
-    store.verify_email(&email)?;
-    state.record_mailbox_grant_for_session(session.user_id, &email, &session.id.0);
-    let outcome = crate::account_auth::Outcome { met: true, method: token.method.clone(), detail: token.detail.clone() };
-    let login = crate::account_auth::mint_login_token(store, session.user_id, &outcome)?;
-    tracing::info!(method = %token.method, identity = %crate::crypto::log_id(&email), "mailbox proof: device admitted");
-    Ok(Json(MailboxAdmitResponse { success: true, login }))
-}
 
 #[derive(Deserialize)]
 pub struct MailboxResetRequest {
