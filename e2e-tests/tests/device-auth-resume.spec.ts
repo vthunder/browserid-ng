@@ -137,8 +137,29 @@ test.describe('device-auth resume handback: concurrent dialog windows', () => {
   // device_auth URL, and a distinct origin keeps the postMessage checks honest).
   const STUB_IDP = 'http://127.0.0.1:3000/e2e-stub-idp.html';
 
-  async function openWaitingDialog(context: any, email: string) {
+  // `browsersPrefix`: what the registry says the account's browsers prefix
+  // is. The stub provider's certs are not real, so the registry session the
+  // dialog joins the account through is stood in for: it "admits" the
+  // browser and answers the holders list.
+  async function openWaitingDialog(context: any, email: string, browsersPrefix?: string) {
     const page = await context.newPage();
+    if (browsersPrefix) {
+      await page.addInitScript((prefix: string) => {
+        let real: any;
+        Object.defineProperty(window, 'Registry', {
+          configurable: true,
+          get() { return real; },
+          set(v) {
+            v.configure = async () => {};
+            v.ensure = async () => 'stub-token';
+            v.admitSession = async () => false;
+            v.callStored = async (_m: string, path: string) =>
+              path === '/api/v1/holders' ? { namespaces: [{ name: 'browsers', prefix, label: 'Browsers', holders: [] }] } : null;
+            real = v;
+          },
+        });
+      }, browsersPrefix);
+    }
     await page.route('**/wsapi/address_info*', (route: any) =>
       route.fulfill({
         contentType: 'application/json',
@@ -306,8 +327,29 @@ test.describe('device-auth resume handback: holder repair', () => {
     }) + '.sig';
   const STUB_IDP = 'http://127.0.0.1:3000/e2e-stub-idp.html';
 
-  async function openWaitingDialog(context: any, email: string) {
+  // `browsersPrefix`: what the registry says the account's browsers prefix
+  // is. The stub provider's certs are not real, so the registry session the
+  // dialog joins the account through is stood in for: it "admits" the
+  // browser and answers the holders list.
+  async function openWaitingDialog(context: any, email: string, browsersPrefix?: string) {
     const page = await context.newPage();
+    if (browsersPrefix) {
+      await page.addInitScript((prefix: string) => {
+        let real: any;
+        Object.defineProperty(window, 'Registry', {
+          configurable: true,
+          get() { return real; },
+          set(v) {
+            v.configure = async () => {};
+            v.ensure = async () => 'stub-token';
+            v.admitSession = async () => false;
+            v.callStored = async (_m: string, path: string) =>
+              path === '/api/v1/holders' ? { namespaces: [{ name: 'browsers', prefix, label: 'Browsers', holders: [] }] } : null;
+            real = v;
+          },
+        });
+      }, browsersPrefix);
+    }
     await page.route('**/wsapi/address_info*', (route: any) =>
       route.fulfill({
         contentType: 'application/json',
@@ -332,11 +374,9 @@ test.describe('device-auth resume handback: holder repair', () => {
   }
 
   test('sends the resumed window back to the provider with the holder pinned, opening nothing', async ({ context }) => {
-    const a = await openWaitingDialog(context, 'alice@idp.example');
     // The account's browsers namespace has a different prefix from the cold
     // holder the IdP assigned: the dialog re-issues under the canonical one.
-    await a.page.route('**/wsapi/browser_holder*', (route: any) =>
-      route.fulfill({ contentType: 'application/json', body: JSON.stringify({ prefix: 'brcanon' }) }));
+    const a = await openWaitingDialog(context, 'alice@idp.example', 'brcanon');
     let popupsOpened = 0;
     a.page.on('popup', () => { popupsOpened++; });
 
@@ -354,11 +394,9 @@ test.describe('device-auth resume handback: holder repair', () => {
   });
 
   test('closes the resumed window when no repair is needed', async ({ context }) => {
-    const a = await openWaitingDialog(context, 'alice@idp.example');
     // Holder is already under the account's browsers prefix — nothing to
     // re-issue, so the held window is released.
-    await a.page.route('**/wsapi/browser_holder*', (route: any) =>
-      route.fulfill({ contentType: 'application/json', body: JSON.stringify({ prefix: 'brcold' }) }));
+    const a = await openWaitingDialog(context, 'alice@idp.example', 'brcold');
 
     const resumed = await context.newPage();
     await resumed.goto(RESUME + '#device_cert=' + certFor(a.pubX) + '&config_cert=' + certFor(a.pubX));

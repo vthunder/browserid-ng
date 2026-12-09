@@ -51,7 +51,6 @@
     sessionContext: '/wsapi/session_context',
     listEmails: '/wsapi/list_emails',
     deviceIssue: '/device/issue',
-    browserHolder: '/wsapi/browser_holder',
     accessMint: '/access/mint',
     addressInfo: '/wsapi/address_info'
   };
@@ -420,14 +419,20 @@
   // reused across every identity. It is a non-secret opaque string, so it lives
   // in localStorage (not the keystore, which is for non-extractable keys), keyed
   // by the account's `browsers` prefix so a second account on this browser gets
-  // its own holder. Returns null if it can't be determined (e.g. no session yet)
-  // — issuance then falls back to a broker-assigned holder.
-  async function browserHolder() {
-    let prefix;
+  // its own holder. Returns null if it can't be determined (a first sign-in:
+  // no login key yet) — the issuer then assigns the holder.
+  // The account's `browsers` prefix, asked on this browser's login key
+  // (registry-api-v1 `GET /api/v1/holders`). Null when the browser has no
+  // key the registry accepts (a first sign-in), or the call fails.
+  async function browsersPrefix() {
     try {
-      const r = await apiCall(API.browserHolder, 'GET');
-      prefix = r && r.prefix;
+      const r = await Registry.callStored('GET', '/api/v1/holders');
+      const ns = ((r && r.namespaces) || []).find(n => n && n.name === 'browsers');
+      return (ns && ns.prefix) || null;
     } catch (e) { return null; }
+  }
+  async function browserHolder() {
+    const prefix = await browsersPrefix();
     if (!prefix) return null;
     const key = 'browserid:holder:' + prefix;
     try {
@@ -758,8 +763,8 @@
     const issuedHolder = certHolder(certs.device_cert);
     if (holder && issuedHolder && issuedHolder !== holder) {
       try {
-        const r = await apiCall(API.browserHolder, 'GET');
-        if (r && r.prefix && issuedHolder.startsWith(r.prefix + '.')) localStorage.setItem('browserid:holder:' + r.prefix, issuedHolder);
+        const prefix = await browsersPrefix();
+        if (prefix && issuedHolder.startsWith(prefix + '.')) localStorage.setItem('browserid:holder:' + prefix, issuedHolder);
       } catch (e) { /* best-effort */ }
     }
     // No holder was known (first contact): the broker assigned one in the
@@ -1523,7 +1528,7 @@
       const prefixOf = (h) => (h && h.includes('.') ? h.slice(0, h.indexOf('.')) : null);
       // Re-issue under the account's canonical browsers prefix when the
       // cold-issued holder landed outside it.
-      const canonical = await browserHolder(); // session exists after the join
+      const canonical = await browserHolder(); // the login key exists after the join
       if (!prefixOf(canonical) || !prefixOf(issued) || prefixOf(canonical) === prefixOf(issued)) {
         release();
         return pair;
@@ -1545,7 +1550,7 @@
         fresh = await primaryPopupFlow(email, deviceAuthUrl, keys, target);
       }
       const newPair = await finishPrimaryCerts(email, keys, fresh);
-      await rejoinBroker(email, newPair, domain, mintUrl);
+      await joinAccount(email, newPair, domain);
       await followHolderCache(certHolder(newPair.device.cert), prefixOf(issued));
       release();
       return newPair;
@@ -1556,23 +1561,13 @@
     }
   }
 
-  // Classic dual-assertion dance, on device certs: a primary identity has no
-  // broker password, so present a SECOND presentation for the BROKER's own
-  // audience to join/create the account (mingo-1c6v). That is what makes the
-  // chooser remember primary identities across dialogs. Best-effort — the RP
-  // login must not fail because the broker session couldn't be established.
-  async function ensureBrokerSession(email, pair, issuer, mintUrl) {
-    try {
-      if (state.emails.indexOf(email) !== -1) return; // already on the account
-      const brokerPresentation = await buildPresentation(
-        pair, issuer, mintUrl, email, window.location.origin, /* noRegister */ true);
-      await apiCall('/wsapi/auth_with_presentation', 'POST', {
-        presentation: brokerPresentation,
-        ephemeral: false
-      });
-    } catch (e) {
-      console.warn('broker session join failed (non-fatal):', e.message || e);
-    }
+  // An identity from another issuer joins the account through the registry
+  // session on this browser's login key (registry-api-v1 §5.2.4): the pair
+  // is attached, a new account is made when nothing holds the identity, and
+  // an identity another account holds moves only after the person says yes.
+  // Runs before the holder check below, which needs that session.
+  async function joinAccount(email, pair, issuer) {
+    await ensureRegistryAdmission(pair, email, issuer);
   }
 
   async function finishPrimaryCerts(email, keys, certs) {
@@ -1601,20 +1596,6 @@
     return storedDevicePair(domain, email);
   }
 
-  // Re-present to the broker so it records the CURRENT cert for this holder
-  // (the registry upserts on pubkey), which is what completes a pending move
-  // server-side and drops the old holder's rows. Best-effort: the sign-in
-  // itself already succeeded.
-  async function rejoinBroker(email, pair, issuer, mintUrl) {
-    try {
-      const p = await buildPresentation(
-        pair, issuer, mintUrl, email, window.location.origin, /* noRegister */ true);
-      await apiCall('/wsapi/auth_with_presentation', 'POST', { presentation: p, ephemeral: false });
-    } catch (e) {
-      console.warn('holder repair re-join failed (non-fatal):', e.message || e);
-    }
-  }
-
   // Point this browser's holder cache at `holder` under the account's canonical
   // browsers prefix, and forget the orphan prefix a cold login may have cached.
   async function followHolderCache(holder, dropPrefix) {
@@ -1623,8 +1604,8 @@
     }
     if (!holder) return;
     try {
-      const r = await apiCall(API.browserHolder, 'GET');
-      if (r && r.prefix && holder.startsWith(r.prefix + '.')) localStorage.setItem('browserid:holder:' + r.prefix, holder);
+      const prefix = await browsersPrefix();
+      if (prefix && holder.startsWith(prefix + '.')) localStorage.setItem('browserid:holder:' + prefix, holder);
     } catch (e) { /* best-effort */ }
   }
 
@@ -1645,7 +1626,7 @@
       const stored = await storedDevicePair(domain, email);
       if (stored) {
         try {
-          await ensureBrokerSession(email, stored, domain, mintUrl);
+          await joinAccount(email, stored, domain);
           return await finishSignIn(email, stored, domain, mintUrl);
         } catch (e) {
           // Mint refused (revoked / IdP policy) — drop the pair and re-authorize.
@@ -1687,7 +1668,7 @@
         throw e;
       }
       let pair = await finishPrimaryCerts(email, keys, certs);
-      await ensureBrokerSession(email, pair, domain, mintUrl);
+      await joinAccount(email, pair, domain);
       // Unconditional: reconciliation itself decides whether anything needs
       // fixing, and it now has a repair route even when the IdP window is gone
       // (the OAuth-redirect case, which is where cold logins actually land).
@@ -1884,14 +1865,13 @@
     try {
       const pair = await finishPrimaryCerts(pending.email, keys, certs);
       if (pending.holderHop) {
-        // THIS leg is the repair. Force the re-join (rather than relying on
-        // ensureBrokerSession, which no-ops once the email is on the account)
-        // so the broker records the corrected cert, which completes the move
-        // and drops the orphan's rows.
-        await rejoinBroker(pending.email, pair, pending.domain, pending.mintUrl);
+        // THIS leg is the repair: attach the corrected pair, so the
+        // registry records it, which completes the move and drops the
+        // orphan's rows.
+        await joinAccount(pending.email, pair, pending.domain);
         await followHolderCache(certHolder(pair.device.cert), pending.orphanPrefix);
       } else {
-        await ensureBrokerSession(pending.email, pair, pending.domain, pending.mintUrl);
+        await joinAccount(pending.email, pair, pending.domain);
         const issued = certHolder(pair.device.cert);
         pending.orphanPrefix = issued && issued.includes('.')
           ? issued.slice(0, issued.indexOf('.')) : null;
@@ -2902,7 +2882,7 @@
       try {
         const certs = await primaryPopupFlow(p.email, p.info.device_auth, p.keys, p.holder, /* hold */ !p.holder, p.parentProof || null);
         let pair = await finishPrimaryCerts(p.email, p.keys, certs);
-        await ensureBrokerSession(p.email, pair, p.email.split('@')[1], p.info.access_mint);
+        await joinAccount(p.email, pair, p.email.split('@')[1]);
         pair = await reconcileBrowserHolder(p.email, p.email.split('@')[1], p.keys, certs, pair, p.info.access_mint, p.info.device_auth);
         await finishSignIn(p.email, pair, p.email.split('@')[1], p.info.access_mint);
       } catch (err) {

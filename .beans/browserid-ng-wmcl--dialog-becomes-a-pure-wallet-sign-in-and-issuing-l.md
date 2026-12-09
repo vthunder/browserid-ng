@@ -5,7 +5,7 @@ status: in-progress
 type: feature
 priority: high
 created_at: 2026-12-08T22:59:30Z
-updated_at: 2026-12-09T11:05:32Z
+updated_at: 2026-12-09T11:41:01Z
 parent: browserid-ng-9yyk
 ---
 
@@ -108,3 +108,10 @@ Still on the cookie (rest of slice 5, then 6):
 ## Slice 5, parent link (2026-12-09)
 
 The dialog records what a derived identity rides on with the key-signed attach (derived_from) in place of the cookie call /wsapi/set_parent. Server side was already there and tested (attach_records_what_an_identity_rides_on_and_the_roster_says_so). No local browser test is possible: it needs a second issuer, and local tests run with DNS discovery off. Checked on staging with scripts/v2-rehearsal/mingo-post.mjs MODE=handle.
+
+## Slice 5, join and holder (2026-12-09)
+
+- The dialog joins an identity from another issuer through the registry session (ensureRegistryAdmission) in place of the cookie call /wsapi/auth_with_presentation. Dan chose: an identity another account holds moves only after the person says yes (the registry's existing takeover question), no longer silently.
+- The account's browsers prefix comes from GET /api/v1/holders on the login key, in place of /wsapi/browser_holder. No server change: attach already adopts the prefix and labels the device.
+- Keystore tidy-up no longer reads proof classes: the broker revokes stale-class certs when an address is re-proved, so the revoked row covers it.
+- Still on the cookie: the smtp-to-Google nudge reads list_emails (decision pending), session_context, the /device/issue fallback, registry_login*, recovery_proofs, logout on admission failure.

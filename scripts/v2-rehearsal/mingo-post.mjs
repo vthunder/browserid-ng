@@ -134,6 +134,10 @@ try {
     await rp.addScriptTag({ url: "/common/js/registry-session.js" });
     const roster = await rp.evaluate(() => window.Registry.openStored(true)).catch((e) => `error: ${e}`);
     log("roster:", JSON.stringify(roster));
+    // One browser is one device: every address's certs sit under one holder.
+    const holders = await rp.evaluate(() => window.Registry.callStored("GET", "/api/v1/holders")).catch((e) => `error: ${e}`);
+    log("holders:", JSON.stringify((holders && holders.namespaces || []).map((n) => ({ name: n.name, holders: (n.holders || []).length }))),
+        "outside any namespace:", (holders && holders.holders_without_namespace || []).length);
     await rp.close();
   }
   if (STOP === "handle") process.exit(0);
