@@ -9,7 +9,7 @@
  * code — the server resolves create-vs-reset after the mailbox proof.
  */
 
-import { test, expect, generateTestEmail, generateTestPassword } from '../fixtures/test-helpers';
+import { test, expect, generateTestEmail, generateTestPassword, signOutOfBrowser } from '../fixtures/test-helpers';
 
 const baseUrl = process.env.BROKER_URL || 'http://localhost:3000';
 
@@ -87,15 +87,7 @@ test.describe('Reset Password Flow (unified sign-in code)', () => {
     await dialogPage.waitForSuccess();
 
     // Logout and sign in with new password
-    await dialogPage.page.evaluate(async () => {
-      const sc = await fetch('/wsapi/session_context', { credentials: 'include' }).then((r) => r.json());
-      await fetch('/wsapi/logout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ csrf: sc.csrf_token }),
-      });
-    });
+    await signOutOfBrowser(dialogPage.page);
 
     const newPage = await context.newPage();
     await newPage.goto(`${baseUrl}/dialog/dialog.html?origin=http://example.com`);
@@ -145,15 +137,7 @@ test.describe('Reset Password Flow (unified sign-in code)', () => {
     await dialogPage.waitForSuccess();
 
     // Logout
-    await dialogPage.page.evaluate(async () => {
-      const sc = await fetch('/wsapi/session_context', { credentials: 'include' }).then((r) => r.json());
-      await fetch('/wsapi/logout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ csrf: sc.csrf_token }),
-      });
-    });
+    await signOutOfBrowser(dialogPage.page);
 
     // Try old password - should fail
     const newPage = await context.newPage();

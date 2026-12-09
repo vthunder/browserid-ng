@@ -7,7 +7,7 @@
  * and opens the dialog again.
  */
 
-import { test, expect, generateTestEmail, generateTestPassword } from '../fixtures/test-helpers';
+import { test, expect, generateTestEmail, generateTestPassword, signOutOfBrowser } from '../fixtures/test-helpers';
 
 test.describe('Returning User Flow', () => {
   test('authenticated user with single email shows pick-email screen', async ({ dialogPage, request, context }) => {
@@ -154,15 +154,7 @@ test.describe('Returning User Flow', () => {
     await dialogPage.waitForSuccess();
 
     // Logout via browser (using page's fetch to maintain cookies)
-    await page.evaluate(async () => {
-      const sc = await fetch('/wsapi/session_context', { credentials: 'include' }).then((r) => r.json());
-      await fetch('/wsapi/logout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ csrf: sc.csrf_token }),
-      });
-    });
+    await signOutOfBrowser(page);
 
     // Open dialog again - should show email screen
     const newPage = await context.newPage();

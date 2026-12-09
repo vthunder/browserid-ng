@@ -7,7 +7,7 @@
  * management UI with primary IdP; we test via API for secondary emails.
  */
 
-import { test, expect, generateTestEmail, generateTestPassword } from '../fixtures/test-helpers';
+import { test, expect, generateTestEmail, generateTestPassword, signOutOfBrowser } from '../fixtures/test-helpers';
 
 test.describe('Remove Email Flow', () => {
   test('can add and list multiple emails', async ({ dialogPage, request, page }) => {
@@ -259,15 +259,7 @@ test.describe('Remove Email Flow', () => {
     }, secondaryEmail);
 
     // Logout
-    await page.evaluate(async () => {
-      const sc = await fetch('/wsapi/session_context', { credentials: 'include' }).then((r) => r.json());
-      await fetch('/wsapi/logout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ csrf: sc.csrf_token }),
-      });
-    });
+    await signOutOfBrowser(page);
 
     // Try to use the removed email. Since audit M7 the cold dialog shows the
     // SAME optimistic password screen for unknown and existing addresses (no

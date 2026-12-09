@@ -42,6 +42,7 @@
   var kids = null;      // {device, config}
   var loginKey = null;  // {privateKey, publicKeyX, kid} for the account
   var account = null;
+  var roster = null;    // the account's identities as the last session body gave them (§4.5)
   var askTakeover = null; // (identity) => Promise<boolean>: may this identity move to the wallet's account?
   var proveIdentities = null; // (account) => Promise<token>: identity proofs as the login (bean d26p)
 
@@ -106,6 +107,7 @@
     token = body.token;
     tokenExp = Math.floor(new Date(body.expires_at).getTime() / 1000) || (nowS() + 3600);
     if (body.account) { account = body.account; rememberWallet(body.account); }
+    if (Array.isArray(body.roster)) roster = body.roster;
   }
   function error(r, path) {
     var e = new Error("POST " + path + ": " + (r.data.error_description || r.data.error || r.status));
@@ -424,6 +426,23 @@
     return data;
   }
 
+  // A session on this browser's stored login key alone, nothing
+  // interactive: the account's roster (§4.5) when the registry still
+  // accepts the key, null when this browser holds none it does. This is
+  // what "signed in here" means for the wallet. `fresh` asks again.
+  async function openStored(fresh) {
+    var acct = account || walletAccount();
+    if (!acct) return null;
+    if (!loginKey) loginKey = await loadLoginKey(acct);
+    if (!loginKey) return null;
+    if (fresh || !roster || !(token && nowS() < tokenExp - 60)) {
+      var opened = false;
+      try { opened = await loginStored(acct); } catch (e) { opened = false; }
+      if (!opened) { token = null; roster = null; return null; }
+    }
+    return roster || [];
+  }
+
   window.Registry = {
     // pair: {deviceCert, devicePrivateKey, configCert, configPrivateKey};
     // identity: its email; password: what the user typed this run, if
@@ -453,7 +472,7 @@
     // askPassword() the page's prompt for when it has not.
     configureKeyless: function (opts) {
       pair = null; kids = null; identity = null;
-      if (account !== opts.account) { loginKey = null; token = null; tokenExp = 0; }
+      if (account !== opts.account) { loginKey = null; token = null; tokenExp = 0; roster = null; }
       account = opts.account;
       password = opts.password || null;
       askPassword = opts.askPassword || null;
@@ -494,6 +513,7 @@
       return r.data;
     },
     ensure: ensure,
+    openStored: openStored,
     admitSession: admitSession,
     call: call,
     callStored: callStored,

@@ -8,7 +8,7 @@
  * change UI (that would be in a separate account management interface).
  */
 
-import { test, expect, generateTestEmail, generateTestPassword } from '../fixtures/test-helpers';
+import { test, expect, generateTestEmail, generateTestPassword, signOutOfBrowser } from '../fixtures/test-helpers';
 
 test.describe('Change Password Flow', () => {
   test('can change password via API after signing in', async ({ dialogPage, request, page }) => {
@@ -51,15 +51,7 @@ test.describe('Change Password Flow', () => {
     expect(updateResult.success).toBeTruthy();
 
     // Logout
-    await page.evaluate(async () => {
-      const sc = await fetch('/wsapi/session_context', { credentials: 'include' }).then((r) => r.json());
-      await fetch('/wsapi/logout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ csrf: sc.csrf_token }),
-      });
-    });
+    await signOutOfBrowser(page);
 
     // Sign in with new password should work
     await dialogPage.goto('http://example.com');
@@ -103,15 +95,7 @@ test.describe('Change Password Flow', () => {
     }, { oldPass: oldPassword, newPass: newPassword });
 
     // Logout
-    await page.evaluate(async () => {
-      const sc = await fetch('/wsapi/session_context', { credentials: 'include' }).then((r) => r.json());
-      await fetch('/wsapi/logout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ csrf: sc.csrf_token }),
-      });
-    });
+    await signOutOfBrowser(page);
 
     // Try to sign in with old password - should fail
     const newPage = await context.newPage();

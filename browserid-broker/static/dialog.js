@@ -30,7 +30,6 @@
     proofs: null,  // per-address proof classes (listEmails) — keystore hygiene input
     derived: {},  // subordinate identity -> controlling parent email (mingo-cm8z)
     agents: [],       // agent identities (subset of emails) — collapsed section in the picker
-    publicNames: {},  // agent identity -> public display name (shown in the picker + success)
     pendingAddressInfo: null,  // Stored addressInfo for transition flows
     acceptedFallbacks: null,   // RP's accepted fallback IdPs (spec §8.1); null = default {this broker}
     brokerDomain: null,        // this broker's own issuer domain (from session_context)
@@ -111,7 +110,7 @@
     if (!h) return;
     const email = state.email;
     if (email && (state.agents || []).includes(email)) {
-      const name = state.publicNames[email] || email.slice(0, email.indexOf('@'));
+      const name = email.slice(0, email.indexOf('@'));
       h.textContent = 'Signed in as ' + name;
     } else {
       h.textContent = 'Signed in!';
@@ -805,7 +804,6 @@
       console.warn('registry session unavailable:', e.message || e);
       try { await Keystore.delDevice(issuer, email, 'device'); await Keystore.delDevice(issuer, email, 'config'); } catch (x) { /* best-effort */ }
       try { await apiCall('/wsapi/logout', 'POST', {}); } catch (x) { /* best-effort */ }
-      try { localStorage.removeItem(REMEMBERED_KEY); } catch (x) { }
       showScreen('loading');
       const cancelled = /cancelled/i.test(String(e.message || e));
       throw new Error(cancelled
@@ -1014,8 +1012,7 @@
   // be presented from here, or there is no broker session to ask.
   async function parentProofFor(email, idpOrigin) {
     try {
-      const pj = await apiCall('/wsapi/parent_of?email=' + encodeURIComponent(email));
-      const parent = pj && pj.parent_email;
+      const parent = await parentOf(email);
       if (!parent || parent.toLowerCase() === email.toLowerCase()) return null;
       let pair = await WalletSigner.devicePairFor(parent);
       let issuer = pair && pair.issuer;
@@ -1077,28 +1074,57 @@
     try { rpHost = new URL(state.origin).hostname.toLowerCase(); } catch (e) { return null; }
     const emailDomain = (email.split('@')[1] || '').toLowerCase();
     if (!rpHost || emailDomain !== rpHost) return null;
+    // Not derived, not this account's, or not signed in → no substitution.
+    return await parentOf(email);
+  }
+
+  // What `email` rides on, if it is derived from another of the account's
+  // addresses: the roster says (registry-api-v1 §4.5 `derived_from`). A
+  // sign-in still in progress has no roster yet and asks the issuer's
+  // session instead.
+  async function parentOf(email) {
+    const want = String(email).toLowerCase();
+    const row = ((await accountRoster()) || []).find(r => r.state === 'active' && String(r.identity).toLowerCase() === want);
+    if (row) return row.derived_from || null;
     try {
-      const pj = await apiCall(`/wsapi/parent_of?email=${encodeURIComponent(email)}`);
+      const pj = await apiCall('/wsapi/parent_of?email=' + encodeURIComponent(email));
       return (pj && pj.parent_email) ? pj.parent_email : null;
     } catch (e) {
-      // Not subordinate, not our email, or not signed in → no substitution.
       return null;
     }
   }
 
-  // Whether the current session owns the selected address (an identity
-  // session owns what it proved; an admitted one, the account's roster).
+  // The account as this browser's login key sees it (registry-api-v1
+  // §4.5): the roster when the registry still accepts the key, null when
+  // this browser is not signed in. The key, not a cookie, is what keeps a
+  // browser signed in (Dan, 2026-12-08).
+  async function accountRoster(fresh) {
+    try { return await Registry.openStored(fresh); } catch (e) { return null; }
+  }
+  // The chooser's lists from a roster: active identities (agents last, as
+  // their own list) and what each derived one rides on.
+  function applyRoster(roster) {
+    const active = (roster || []).filter(r => r && r.identity && r.state === 'active');
+    state.agents = active.filter(r => r.agent).map(r => r.identity);
+    state.emails = active.filter(r => !r.agent).map(r => r.identity).concat(state.agents);
+    state.derived = {};
+    active.forEach(r => { if (!r.agent && r.derived_from) state.derived[r.identity] = r.derived_from; });
+  }
+  async function keyHolds(email) {
+    const want = String(email).toLowerCase();
+    return ((await accountRoster()) || []).some(r => r.state === 'active' && String(r.identity).toLowerCase() === want);
+  }
+
+  // Whether this browser may have the selected address without proving it
+  // again: its login key's account holds it, or the sign-in in progress
+  // (the issuer's cookie session) proved it.
   async function sessionOwnsEmail(email) {
+    if (await keyHolds(email)) return true;
     try {
       const ctx = await apiCall(API.sessionContext);
       if (!ctx.authenticated) return false;
       const want = email.toLowerCase();
-      // An identity session owns what it proved; the roster is only an
-      // admitted session's to read (bean 160l).
-      if ((ctx.proved_emails || []).some(e => e.toLowerCase() === want)) return true;
-      if (!ctx.admitted) return false;
-      const resp = await apiCall(API.listEmails);
-      return (resp.emails || []).some(e => e.toLowerCase() === want);
+      return (ctx.proved_emails || []).some(e => e.toLowerCase() === want);
     } catch (e) {
       return false;
     }
@@ -1201,8 +1227,9 @@
         // Account without a password — prove control via code, then set one.
         return await handleNoPasswordTransition(email);
       }
-      if (addressInfo.state === 'known') {
-        // Session-owned, verified — complete via the session (issue if needed).
+      if (addressInfo.state === 'known' || await keyHolds(email)) {
+        // This browser's account holds it: certs it has, or new ones
+        // issued on its login key.
         return await completeSignIn(email);
       }
 
@@ -2184,14 +2211,14 @@
   async function completeSignIn(email, _reissued) {
     try {
       showScreen('loading');
-      // Session-first (v2nb, owner decision): cached certs are an ISSUANCE
-      // shortcut, never a sign-in credential. Without a live broker session,
-      // run the provenance-appropriate re-auth — bridge claim for E2 (which
-      // may be silent on a live Google/Bluesky session), password otherwise —
-      // and that path re-enters here with the session established.
-      const sess = await apiCall(API.sessionContext);
-      if (!sess.authenticated) {
-        return await signInAtIssuer(email);
+      // Held certs are never the credential (v2nb): the login key is. A
+      // browser whose key the registry still accepts for an account that
+      // holds this address is signed in; so is one in the middle of a
+      // sign-in that just proved it (the issuer's session). Any other goes
+      // to the issuer's sign-in page.
+      if (!(await keyHolds(email))) {
+        const sess = await apiCall(API.sessionContext);
+        if (!sess.authenticated) return await signInAtIssuer(email);
       }
       const issuer = state.brokerDomain || location.host;
       // E3→E2 upgrade nudge (kts0 follow-up): a bridge-ceremony domain whose
@@ -2233,7 +2260,7 @@
       // Step-up from the mint chokepoint (u4xz): an SMTP-proven (E3) address
       // under a lightweight session needs the account password to mint. The
       // password form re-authenticates (full session) and re-enters here.
-      if (/password required/i.test(e.message)) {
+      if (/password required|verification expired/i.test(e.message)) {
         return await signInAtIssuer(email);
       }
       // A cached pair refused at the mint — revoked (transfer hg2j, class
@@ -2805,12 +2832,6 @@
     // Add email link - go to add email screen (not login screen)
     document.getElementById('add-email-link').addEventListener('click', (e) => {
       e.preventDefault();
-      // Cold remembered chooser (v2nb): there is no session, so the add-email
-      // flow (session-gated stage_email) can't run — type an address instead.
-      if (state.coldChooser) {
-        showScreen('email');
-        return;
-      }
       document.getElementById('new-email').value = '';
       document.getElementById('add-email-error').textContent = '';
       showScreen('addEmail');
@@ -2894,14 +2915,8 @@
     document.querySelectorAll('.back-to-pick').forEach(btn => {
       btn.addEventListener('click', async () => {
         // Refresh email list and go back to pick screen
-        try {
-          const emailsResponse = await apiCall(API.listEmails);
-          state.emails = emailsResponse.emails || [];
-          state.derived = derivedMapFromResponse(emailsResponse);
-          populateEmailList(state.emails);
-        } catch (e) {
-          // Keep existing list
-        }
+        const roster = await accountRoster(true);
+        if (roster) { applyRoster(roster); populateEmailList(state.emails); }
         showScreen('pickEmail');
       });
     });
@@ -3047,44 +3062,6 @@
     });
   }
 
-  // Build the subordinate -> parent map from a list_emails response (mingo-cm8z).
-  function derivedMapFromResponse(resp) {
-    const map = {};
-    (resp && resp.derived || []).forEach(d => { map[d.email] = d.parent_email; });
-    return map;
-  }
-
-  // Remembered-account cache (v2nb): the email list shown when the broker
-  // session has EXPIRED (never after an explicit sign-out — /account signout
-  // clears it). Only addresses — never a credential; selecting one still runs
-  // its full provenance re-auth. Expires with the session horizon.
-  const REMEMBERED_KEY = 'browserid:remembered';
-  const REMEMBERED_TTL_MS = 30 * 24 * 3600 * 1000;
-  function rememberAccountEmails(resp) {
-    try {
-      localStorage.setItem(REMEMBERED_KEY, JSON.stringify({
-        ts: Date.now(),
-        emails: resp.emails || [],
-        agents: resp.agents || [],
-        derived: resp.derived || []
-      }));
-    } catch (e) { /* private mode */ }
-  }
-  function recallAccountEmails() {
-    try {
-      const raw = localStorage.getItem(REMEMBERED_KEY);
-      if (!raw) return null;
-      const data = JSON.parse(raw);
-      if (!data.ts || (Date.now() - data.ts) > REMEMBERED_TTL_MS) {
-        localStorage.removeItem(REMEMBERED_KEY);
-        return null;
-      }
-      return data;
-    } catch (e) {
-      return null;
-    }
-  }
-
   // Escape a value for safe interpolation into innerHTML.
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, c => (
@@ -3132,7 +3109,7 @@
       if (count) count.textContent = '· ' + agentEmails.length;
       agentEmails.forEach((emailStr, index) => {
         const safeEmail = escapeHtml(emailStr);
-        const name = state.publicNames[emailStr] || emailStr.slice(0, emailStr.indexOf('@'));
+        const name = emailStr.slice(0, emailStr.indexOf('@'));
         const li = document.createElement('li');
         li.innerHTML = `
           <label>
@@ -3191,75 +3168,24 @@
       handleEmailChosen(state.loginHint);
       return;
     }
-    try {
-      // Check if already authenticated
-      const session = await apiCall(API.sessionContext);
-
-      // The account's address list is the registry's to show (Dan,
-      // 2026-09-15; bean 160l): the broker answers it only to a session
-      // bound to this browser's login key for the account. A browser that
-      // holds the key but whose session is not yet bound (a sign-in that
-      // ended between the two) binds it here, silently, by the stored key;
-      // any other browser gets the cold entry screen even on a live issuer
-      // session, and nothing is remembered. The session itself stays: the
-      // flows that run off it (set a first password, re-prove an address)
-      // still need it once the person names an address.
-      let admitted = !!session.admitted;
-      if (session.authenticated && !admitted && session.account) {
-        try {
-          Registry.configureKeyless({ account: session.account });
-          admitted = await Registry.admitSession({ storedOnly: true });
-        } catch (e) { admitted = false; }
-      }
-      if (session.authenticated && !admitted) {
-        try { localStorage.removeItem(REMEMBERED_KEY); } catch (e) { }
-        showScreen('email');
-        return;
-      }
-
-      if (session.authenticated) {
-        // Get user's emails
-        const emailsResponse = await apiCall(API.listEmails);
-        state.emails = emailsResponse.emails || [];
-        state.derived = derivedMapFromResponse(emailsResponse);
-        state.agents = emailsResponse.agents || [];
-        state.publicNames = {};
-        (emailsResponse.public_names || []).forEach(p => { state.publicNames[p.email] = p.public_name; });
-        rememberAccountEmails(emailsResponse);
-
-        // Keystore hygiene moved to the token lane (71vt): it runs after an
-        // identity is selected and its pair configured (keystoreHygiene() in
-        // buildPresentation) — stash the proof classes it diffs against.
-        state.proofs = emailsResponse.proofs || [];
-
-        if (state.emails.length >= 1) {
-          // Show email picker - even with one email, let user confirm or add another
-          populateEmailList(state.emails);
-          showScreen('pickEmail');
-        } else {
-          // No emails (shouldn't happen), show email entry
-          showScreen('email');
-        }
-      } else {
-        // Expired session (v2nb): offer the remembered chooser from the local
-        // cache — selecting an address runs its provenance re-auth (primary
-        // hop / bridge claim / password) before anything signs in. An
-        // EXPLICIT sign-out cleared this cache, so this is the
-        // expired-not-signed-out case only.
-        const remembered = recallAccountEmails();
-        if (remembered && (remembered.emails || []).length) {
-          state.coldChooser = true;
-          state.emails = remembered.emails;
-          state.derived = derivedMapFromResponse(remembered);
-          state.agents = remembered.agents || [];
-          populateEmailList(state.emails);
-          showScreen('pickEmail');
-        } else {
-          // Not authenticated, show email entry
-          showScreen('email');
-        }
-      }
-    } catch (e) {
+    // The account's address list is the registry's to show, to a browser
+    // whose login key it still accepts (Dan, 2026-09-15 and 2026-12-08).
+    // Any other browser gets the entry screen, whatever cookie it holds.
+    const roster = await accountRoster();
+    if (!roster) { showScreen('email'); return; }
+    applyRoster(roster);
+    // A sign-in that ended between the issuer's session and the registry's
+    // binds here, silently; and the proof classes keystore hygiene diffs
+    // against come from that session while there is one.
+    Registry.admitSession({ storedOnly: true })
+      .then(ok => ok ? apiCall(API.listEmails) : null)
+      .then(r => { if (r) state.proofs = r.proofs || []; })
+      .catch(() => { /* no issuer session: hygiene waits */ });
+    if (state.emails.length >= 1) {
+      // Even with one address, let the person confirm or add another.
+      populateEmailList(state.emails);
+      showScreen('pickEmail');
+    } else {
       showScreen('email');
     }
   }

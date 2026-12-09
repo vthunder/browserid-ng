@@ -5,7 +5,7 @@ status: in-progress
 type: feature
 priority: high
 created_at: 2026-12-08T22:59:30Z
-updated_at: 2026-12-09T00:45:45Z
+updated_at: 2026-12-09T00:57:29Z
 parent: browserid-ng-9yyk
 ---
 
@@ -27,7 +27,7 @@ Notes: I suggested having the scripted staging run (mbag) first as a safety net;
 - The cookie itself stays: a sign-in in progress needs it, and FedCM only sends the cookie (Dan: keep FedCM working for an enrolled browser's bound session).
 - Agent approvals: the card signs with the login key; from an enrolled browser the server requires that; the cookie counts only for a password typed in that session (to build before this bean, under 71vt).
 
-- [ ] bjiv: the chooser reads the registry's roster; delete the remembered-chooser cache (recallAccountEmails)
+- [x] bjiv: the chooser reads the registry's roster; delete the remembered-chooser cache (recallAccountEmails)
 
 ## Audit 2026-12-09 (read-only sweep by a subagent; line refs not re-checked by me)
 
@@ -90,3 +90,17 @@ Fits the spec as: the sign-in page for a first proof or adding the device; key-s
 - Fixed on the way: the dialog's issuer fallback was location.hostname (no port), so a redirect-mode resume on localhost:3000 was refused with 'wrong target domain'. Now location.host. Production is unaffected (no port).
 - Page fragment params the dialog alone uses (ignored unless embedded): hop=redirect, bridge=1, resumed=1, handle_attestation, bridge_error. Not in the issuer spec: they are private between this origin's page and dialog, like browserid:recovery.
 - Not covered by a test: the smtp-to-Google upgrade nudge (bridge=1 under a live session), and a real provider round trip.
+
+## Slice 5, first part (2026-12-09)
+
+Done: the dialog opens on the registry roster read with the stored login key (Registry.openStored); a live key is what 'signed in' means (chooser, completeSignIn, the mailbox route in handleEmailChosen, sessionOwnsEmail); the issuer cookie counts only for the address a sign-in in progress just proved. Remembered-address cache and the cold chooser deleted; agent public names dropped from the chooser; what an address rides on is read from the roster (cookie parent_of only as the mid-sign-in fallback).
+
+Behaviour change to know about: ending only the cookie session (POST /wsapi/logout, a cleared cookie) no longer signs a browser out of the dialog. Sign-out at /account revokes and forgets the key, which does. e2e helper signOutOfBrowser does the same; new test 'a browser whose login key is live opens on the account address list, cookie or not'.
+
+Still on the cookie (rest of slice 5, then 6):
+- set_parent (should be attach with derived_from; check that a second attach of a recorded pair records it)
+- auth_with_presentation (join a primary to the account, holder moves) -> attach
+- browser_holder -> holders prefix / the holder in held certs
+- list_emails for proof classes only (keystore hygiene and the smtp-to-Google nudge); decided replacement: cert provenance vs address_info
+- session_context: brokerDomain at start-up, the in-progress check in completeSignIn/sessionOwnsEmail
+- /device/issue cookie fallback in issueDevicePair, registry_login*, recovery_proofs, logout in the admission-failure path

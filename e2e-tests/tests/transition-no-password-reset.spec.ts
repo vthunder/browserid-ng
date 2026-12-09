@@ -71,30 +71,29 @@ test.describe('transition_no_password routing (gg5s / 8gqm)', () => {
     await expect(page.locator('#set-password-screen')).toHaveCount(0);
   });
 
-  test('an admitted session opens on the account address list', async ({ page }) => {
-    const email = 'admitted-owner@example.com';
-    const sibling = 'sibling@example.com';
-    await stubTransitionNoPassword(page, email);
-    // The registry admitted this browser: the session is bound to its
-    // login key, so the roster is its to see (bean 160l).
-    await page.route('**/wsapi/session_context', (route) => {
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ authenticated: true, user_id: 1, admitted: true, account: 'acct_1', proved_emails: [email] }),
-      });
-    });
-    await page.route('**/wsapi/list_emails', (route) => {
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ success: true, emails: [email, sibling], derived: [], agents: [], public_names: [], managed: [], proofs: [], has_password: false }),
-      });
-    });
-
+  test('a browser whose login key is live opens on the account address list, cookie or not, and signs in from it', async ({ page, context, request }) => {
+    const email = `keyed-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.com`;
+    const code = async () => (await (await request.get(
+      `${BASE_URL}/wsapi/test/pending_verification?email=${encodeURIComponent(email)}&type=mailbox_proof`)).json()).code;
+    // First sign-in: a mailed code makes the account and enrols this browser.
     await page.goto(`${BASE_URL}/dialog/dialog.html?origin=http://example.com`);
+    await page.waitForSelector('#email-screen.active');
+    await page.fill('#email', email);
+    await page.click('#email-form button[type="submit"]');
+    const frame = page.frameLocator('#signin-frame');
+    await expect(frame.locator('html[data-ready] #mcode-form')).toBeVisible({ timeout: 10000 });
+    await frame.locator('#mcode').fill(await code());
+    await frame.locator('#mcode-btn').click();
+    await page.waitForSelector('#success-screen.active', { timeout: 20000 });
+
+    // The issuer's cookie goes (expired, cleared); the login key stays.
+    await context.clearCookies();
+    await page.goto(`${BASE_URL}/dialog/dialog.html?origin=http://other.example`);
     await page.waitForSelector('#pick-email-screen.active', { timeout: 10000 });
     await expect(page.locator('#pick-email-screen')).toContainText(email);
-    await expect(page.locator('#pick-email-screen')).toContainText(sibling);
+    // Choosing the address signs in: no code, no password, no sign-in page.
+    await page.click('#pick-email-form button[type="submit"]');
+    await page.waitForSelector('#success-screen.active, #signin-screen.active, #error-screen.active', { timeout: 20000 });
+    await expect(page.locator('#success-screen')).toHaveClass(/active/);
   });
 });

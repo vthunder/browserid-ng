@@ -128,6 +128,31 @@ class BrokerApi {
 }
 
 /**
+ * Sign this browser out the way a person does at /account: revoke and
+ * forget its login key, then end the issuer's session. Ending only the
+ * cookie session does not sign a browser out: the login key is what keeps
+ * it signed in (bean wmcl). `page` is a loaded dialog page.
+ */
+export async function signOutOfBrowser(page: import('@playwright/test').Page): Promise<void> {
+  await page.evaluate(async () => {
+    const R = (window as any).Registry;
+    try {
+      if (R && await R.openStored(true)) {
+        await R.call('POST', '/api/v1/login-keys/revoke', { kid: R.loginKid() });
+        await R.forgetLoginKey();
+      }
+    } catch (e) { /* no key here */ }
+    const sc = await fetch('/wsapi/session_context', { credentials: 'include' }).then((r) => r.json());
+    await fetch('/wsapi/logout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ csrf: sc.csrf_token }),
+    });
+  });
+}
+
+/**
  * Generate a unique test email
  */
 export function generateTestEmail(): string {
