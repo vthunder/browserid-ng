@@ -73,7 +73,7 @@ e2e() {
   local work; work="$(mktemp -d)"
   # Started from the repo root (it finds browserid-broker/static relative
   # to cwd), with its database and key in a throwaway directory.
-  (DISABLE_SMTP=1 AGENT_PROVISIONING=1 ADMIN_TOKEN=localtest-admin BROWSERID_INSECURE_RELAXED_RATE_LIMITS_FOR_TESTS=1 DATABASE_PATH="$work/browserid.db" BROKER_KEY_FILE="$work/broker-key.json" \
+  (ATPROTO_BRIDGE_URL= DISABLE_SMTP=1 AGENT_PROVISIONING=1 ADMIN_TOKEN=localtest-admin BROWSERID_INSECURE_RELAXED_RATE_LIMITS_FOR_TESTS=1 DATABASE_PATH="$work/browserid.db" BROKER_KEY_FILE="$work/broker-key.json" \
     "$bin" </dev/null >"$LOGDIR/e2e-broker.log" 2>&1 &)
   local i; for i in $(seq 1 60); do curl -sf http://localhost:3000/.well-known/browserid >/dev/null && break; sleep 1; done
   curl -sf http://localhost:3000/.well-known/browserid >/dev/null || { echo "broker did not come up"; return 1; }

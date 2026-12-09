@@ -395,7 +395,7 @@ where
                 let proofs = crate::account_auth::proofs_of_session(session.level, &email);
                 crate::account_auth::evaluate(state.user_store.as_ref(), session.user_id, &proofs).map(|o| o.met).unwrap_or(false)
             };
-            let ttl = if on_account { ttl } else { ttl.min(Duration::days(crate::state::BRIDGE_DEFAULT_TTL_DAYS)) };
+            let ttl = if on_account { ttl } else { ttl.min(Duration::hours(crate::state::UNENROLLED_TTL_HOURS)) };
             (session.user_id, email, ttl, prov, None)
         }
         IssueCaller::Key { user_id, key } => {

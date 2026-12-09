@@ -50,32 +50,6 @@ test('non-extractable key: generate / store / sign / verify round-trip', async (
   expect(r.sigLen).toBe(384);
 });
 
-test.skip('migration: legacy localStorage keys import as non-extractable, then the blob is wiped', async ({ page }) => {
-  await page.goto(`${BASE_URL}/dialog/dialog.html?origin=http://example.com`);
-  await page.waitForFunction(() => !!(window as any).Keystore, { timeout: 5000 });
-
-  const r = await page.evaluate(async () => {
-    // Seed a legacy localStorage key (valid Ed25519 JWK: generate + export).
-    const kp = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
-    const priv = await crypto.subtle.exportKey('jwk', kp.privateKey);
-    const email = 'legacy-' + Date.now() + '@example.com';
-    localStorage.setItem('emails', JSON.stringify({
-      'legacy.issuer': { [email]: { priv: { algorithm: 'Ed25519', d: priv.d, x: priv.x }, cert: 'aa.bb.cc' } }
-    }));
-
-    await (window as any).Keystore.migrateFromLocalStorage();
-
-    const recs = await (window as any).Keystore.forEmail(email);
-    let extractable = true;
-    if (recs[0]) { try { await crypto.subtle.exportKey('jwk', recs[0].privateKey); } catch { extractable = false; } }
-    return { migrated: recs.length === 1, extractable, blobGone: localStorage.getItem('emails') === null };
-  });
-
-  expect(r.migrated, 'legacy key imported into IndexedDB').toBe(true);
-  expect(r.extractable, 'migrated key is now non-extractable').toBe(false);
-  expect(r.blobGone, 'legacy localStorage blob wiped').toBe(true);
-});
-
 test('SBO: signEnvelope signs with a non-extractable keystore handle', async ({ page }) => {
   // /sign loads keystore.js + sbo-sign.js (window.SboSign). Exercise the e2fi
   // CryptoKey branch of signEnvelope end-to-end with a mock sbo module.

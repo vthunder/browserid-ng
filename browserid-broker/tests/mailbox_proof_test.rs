@@ -130,7 +130,7 @@ async fn one_proof_of_two_issues_for_the_address_and_nothing_more() {
     assert_eq!(status, 200, "{issued}");
     assert!(issued.get("login").is_none() || issued["login"].is_null(), "no enrolment token: {issued}");
     let cert = browserid_core::device::DeviceCert::parse(issued["device_cert"].as_str().unwrap()).unwrap();
-    assert_eq!(cert.claims().exp - cert.claims().iat, 7 * 24 * 3600, "short-lived");
+    assert_eq!(cert.claims().exp - cert.claims().iat, 24 * 3600, "short-lived");
     let (status, again) = device_issue(&ctx, &session, email).await;
     assert_eq!(status, 401, "once: {again}");
 }

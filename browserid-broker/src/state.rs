@@ -186,6 +186,11 @@ pub const BRIDGE_GRANT_WINDOW_SECS: i64 = 600;
 /// bridge-vouched certs default short — ~1 week, vs 90d for E3).
 pub const BRIDGE_DEFAULT_TTL_DAYS: i64 = 7;
 
+/// Lifetime of certs issued on a proof of the address to a device that is
+/// not on the account (fallback-idp-api-v1 §3.2): long enough to enrol,
+/// and no more. An enrolled device renews on its login key.
+pub const UNENROLLED_TTL_HOURS: i64 = 24;
+
 /// Default per-user agent identity quota
 pub const DEFAULT_AGENT_QUOTA: usize = 50;
 

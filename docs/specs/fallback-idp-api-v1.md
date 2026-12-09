@@ -137,7 +137,7 @@ satisfy:
   the address to a new account, registry-api-v1 §4.1 rule 1).
 - **A device not on the account gets a short cert.** Issued on a
   proof that does not meet the account's rule, to a device with no
-  login key to renew on, the certs last a week. An enrolled device
+  login key to renew on, the certs last 24 hours. An enrolled device
   renews on its login key (§3.3, subject to the account's mint
   rule). A bridge-proofed address needs a live bridge grant every
   time, whatever device asks.

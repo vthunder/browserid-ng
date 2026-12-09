@@ -5,7 +5,7 @@ status: in-progress
 type: task
 priority: normal
 created_at: 2026-12-09T17:49:39Z
-updated_at: 2026-12-09T17:52:16Z
+updated_at: 2026-12-09T19:29:33Z
 parent: browserid-ng-wmcl
 ---
 
@@ -24,3 +24,8 @@ Decided with Dan 2026-12-09: the fallback issues certs for an address on proof o
 - [x] Native wallets: checked, they never used the page's screen. With no enrolment token the desktop wallet opens the registry's login page (password, approval code, identity proofs)
 
 Notes: the config cert keeps the local+*@domain wildcard for a not-enrolled device; restricting it would do nothing, since core §4.6 lets a config cert for user@d vouch for user+tag@d anyway. Whoever proves an address can therefore sign warrants for its +tag agent identities without being on the account.
+
+## 2026-12-09 follow-up
+- Cert for a browser not on the account lasts 24 hours (Dan), was 7 days.
+- Flaky browser suite: the local broker was asking the production Bluesky bridge about test domains; turned off for the suite, CI and release-check.
+- Skipped browser tests: 14 tested code that no longer exists and were deleted; the cross-origin popup test only had a stale verify call and runs again.

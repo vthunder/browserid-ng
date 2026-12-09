@@ -28,7 +28,12 @@ export default defineConfig({
     // BROWSERID_INSECURE_RELAXED_RATE_LIMITS_FOR_TESTS=1: the whole suite runs
     // from one source IP against one broker, so the per-IP / per-origin caps
     // are raised 100x (test-only; the broker refuses it off loopback).
-    command: 'DISABLE_SMTP=1 AGENT_PROVISIONING=1 BROWSERID_INSECURE_RELAXED_RATE_LIMITS_FOR_TESTS=1 cargo run -p browserid-broker',
+    // ATPROTO_BRIDGE_URL= (empty) turns off the Bluesky-handle lookup: left
+    // on, the broker asks the production bridge about every test domain,
+    // and a slow or failed answer (up to 10 s, retried every 30 s) stalls
+    // whichever tests are waiting on that domain. Tests of the Bluesky lane
+    // stub discovery themselves.
+    command: 'ATPROTO_BRIDGE_URL= DISABLE_SMTP=1 AGENT_PROVISIONING=1 BROWSERID_INSECURE_RELAXED_RATE_LIMITS_FOR_TESTS=1 cargo run -p browserid-broker',
     url: 'http://localhost:3000/.well-known/browserid',
     cwd: '..',
     // E2E_EXTERNAL_BROKER=1: a broker (the release-candidate job's image) is

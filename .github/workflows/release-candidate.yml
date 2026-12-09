@@ -234,6 +234,7 @@ jobs:
           docker run -d --name broker --network host \
             -e BROKER_PORT=3000 -e BROKER_DOMAIN=localhost:3000 \
             -e DISABLE_SMTP=1 -e AGENT_PROVISIONING=1 -e ADMIN_TOKEN=localtest-admin \
+            -e ATPROTO_BRIDGE_URL= \
             -e BROWSERID_INSECURE_OFFLINE_DNS_FOR_TESTS=1 -e BROWSERID_INSECURE_RELAXED_RATE_LIMITS_FOR_TESTS=1 \
             -e DATABASE_PATH=/tmp/browserid.db -e BROKER_KEY_FILE=/tmp/broker-key.json \
             rc-broker

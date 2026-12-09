@@ -106,7 +106,7 @@ test.describe('Cross-origin RP (origin-split spike)', () => {
     await rp.stop();
   });
 
-  test.fixme('dialog popup flow works from a cross-origin RP and the assertion verifies for the RP audience', async ({
+  test('dialog popup flow works from a cross-origin RP and the assertion verifies for the RP audience', async ({
     page,
     request,
     brokerApi,
@@ -145,12 +145,12 @@ test.describe('Cross-origin RP (origin-split spike)', () => {
 
     // And it must verify for the RP's (cross-origin) audience.
     const verifyRes = await request.post(`${brokerUrl}/verify`, {
-      data: { assertion, audience: rp.origin() },
+      data: { presentation: assertion, audience: rp.origin() },
     });
     const verdict = await verifyRes.json();
     console.log(`[spike] /verify verdict: ${JSON.stringify(verdict)}`);
-    expect(verdict.status ?? verdict.result ?? verdict.email ? 'ok' : 'fail').toBeTruthy();
-    expect(JSON.stringify(verdict)).toContain(email);
+    expect(verdict.status).toBe('okay');
+    expect(verdict.email).toBe(email);
   });
 
   test('return visit from a cross-origin RP fires onready only (watch() v2 — no silent login)', async ({

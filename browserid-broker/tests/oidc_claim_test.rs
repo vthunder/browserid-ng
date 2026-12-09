@@ -512,6 +512,8 @@ async fn cold_claim_short_of_the_account_rule_issues_for_the_address_only() {
     assert_eq!(r.status_code(), 200, "{}", r.text());
     let body: Value = r.json();
     assert!(body.get("login").is_none() || body["login"].is_null(), "no enrolment token: {body}");
+    let cert = browserid_core::device::DeviceCert::parse(body["device_cert"].as_str().unwrap()).unwrap();
+    assert_eq!(cert.claims().exp - cert.claims().iat, 24 * 3600, "a day, for a browser not on the account");
 
     // "Forgot your password?" starts from the Google sign-in just made, and
     // waits for the account's other address like any reset.
