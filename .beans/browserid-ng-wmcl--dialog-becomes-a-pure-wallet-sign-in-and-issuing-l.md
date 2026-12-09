@@ -5,7 +5,7 @@ status: in-progress
 type: feature
 priority: high
 created_at: 2026-12-08T22:59:30Z
-updated_at: 2026-12-09T00:10:48Z
+updated_at: 2026-12-09T00:14:33Z
 parent: browserid-ng-9yyk
 ---
 
@@ -82,3 +82,5 @@ Fits the spec as: the sign-in page for a first proof or adding the device; key-s
 - The dialog's password screen survives only as the confirm before linking Google/Bluesky (slice 3 removes it).
 - The cookie still exists after the page signs in (same origin), so everything after sign-in works as before; slices 5 and 6 remove that dependence.
 - A browser that signs in at /account now holds certs for the address (it used to hold a login key only).
+
+- Registry side of slice 5 done early (2026-12-09): attach takes derived_from, session-body roster carries derived_from and lists agent identities with agent: true (spec §4.5, §5.2.4; test attach_records_what_an_identity_rides_on_and_the_roster_says_so). The dialog still reads these from the cookie endpoints until slice 5.

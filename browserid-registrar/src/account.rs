@@ -705,6 +705,9 @@ struct AttachRequest {
     certs: Vec<CertProof>,
     #[serde(default)]
     confirm_takeover: bool,
+    /// The account identity this one was issued on the strength of.
+    #[serde(default)]
+    derived_from: Option<String>,
 }
 
 /// `POST /api/v1/account/attach` (§5.2.4): records certs under a session.
@@ -726,6 +729,22 @@ pub async fn attach(
     let iss = carried[0].iss.clone();
     let acct = session.user_id;
     let holder = state.host.identity_holder(&identity).map_err(host_err)?;
+    // `derived_from` names an identity active on this account, or the call
+    // is refused as any call naming a stranger's identity is. Checked
+    // before anything is filed.
+    let derived_from = match req.derived_from.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        None => None,
+        Some(p) => {
+            let parent = identity_arg(p)?;
+            if parent == identity {
+                return Err(ApiError::InvalidRequest("an identity is not derived from itself".into()));
+            }
+            if state.host.identity_holder(&parent).map_err(host_err)? != Some(acct) {
+                return Err(ApiError::NotFound);
+            }
+            Some(parent)
+        }
+    };
     let require_config = || -> Result<(), ApiError> {
         if has_config { Ok(()) } else { Err(invalid_cert("config_required", "this case needs a config cert")) }
     };
@@ -787,6 +806,9 @@ pub async fn attach(
     }
     if key.holder.is_none() {
         state.store.set_login_cert_holder(acct, key.id, &carried[0].holder).ok();
+    }
+    if let Some(parent) = derived_from.as_deref() {
+        state.host.set_derived_from(acct, &identity, parent).map_err(host_err)?;
     }
     tracing::info!(identity = %&crate::session::b64url_sha256_pub(identity.to_lowercase().as_bytes())[..12], "attach: recorded {} cert(s)", ids.len());
     Ok(Json(serde_json::json!({ "recorded": ids })))

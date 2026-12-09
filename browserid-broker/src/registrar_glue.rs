@@ -822,6 +822,28 @@ impl<U: UserStore, S: SessionStore> RegistrarHost for BrokerRegistrarHost<U, S> 
         crate::membership::roster(self.user_store.as_ref(), UserId(user_id)).map_err(to_reg_err)
     }
 
+    fn roster_links(&self, user_id: u64) -> Result<Vec<(String, Option<String>, bool)>, RegistrarError> {
+        Ok(self
+            .user_store
+            .list_emails(UserId(user_id))
+            .map_err(to_reg_err)?
+            .into_iter()
+            .filter(|e| e.email_type == EmailType::Agent || e.parent_email.is_some())
+            .map(|e| (e.email, e.parent_email, e.email_type == EmailType::Agent))
+            .collect())
+    }
+
+    fn set_derived_from(&self, user_id: u64, identity: &str, parent: &str) -> Result<(), RegistrarError> {
+        // Defence in depth: the registrar checked both are this account's.
+        for email in [identity, parent] {
+            let rec = self.user_store.get_email(email).map_err(to_reg_err)?;
+            if rec.map(|r| r.user_id) != Some(UserId(user_id)) {
+                return Err(RegistrarError::PolicyRefused("not this account's identity".into()));
+            }
+        }
+        self.user_store.set_parent_email(identity, Some(parent)).map_err(to_reg_err)
+    }
+
     fn account_has_password(&self, user_id: u64) -> Result<bool, RegistrarError> {
         self.user_store.has_password(UserId(user_id)).map_err(to_reg_err)
     }

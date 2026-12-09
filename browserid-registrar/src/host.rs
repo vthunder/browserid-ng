@@ -217,6 +217,20 @@ pub trait RegistrarHost: Send + Sync {
         Err(RegistrarError::Internal("membership not supported by this host".into()))
     }
 
+    /// What the session body's roster adds (§4.5) for the identities that
+    /// ride on another of the account's: `(identity, derived_from, agent)`.
+    /// Agent identities are listed here and nowhere in `roster`.
+    fn roster_links(&self, _user_id: u64) -> Result<Vec<(String, Option<String>, bool)>, RegistrarError> {
+        Ok(Vec::new())
+    }
+
+    /// Record that `identity` was issued on the strength of `parent`
+    /// (§5.2.4 `derived_from`). Both are active on the account; the caller
+    /// checked. Private account data.
+    fn set_derived_from(&self, _user_id: u64, _identity: &str, _parent: &str) -> Result<(), RegistrarError> {
+        Err(RegistrarError::Internal("derived identities not supported by this host".into()))
+    }
+
     /// Drop what expired holds kept; opportunistic, safe to call often.
     fn sweep_holds(&self) -> Result<(), RegistrarError> {
         Ok(())

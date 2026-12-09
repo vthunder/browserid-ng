@@ -1411,3 +1411,49 @@ async fn a_presentation_without_the_registry_scope_opens_no_session() {
     assert!(!body.to_string().contains("registry_scope_required"), "{body}");
     assert!(body.to_string().contains("broker-rooted"), "{body}");
 }
+
+/// registry-api-v1 §5.2.4 `derived_from` and the §4.5 roster: attach
+/// records which of the account's identities another one rides on; the
+/// roster tells the account's own sessions, and lists agent identities
+/// marked as such. A parent that is not this account's is a stranger's.
+#[tokio::test]
+async fn attach_records_what_an_identity_rides_on_and_the_roster_says_so() {
+    use browserid_broker::store::{EmailType, UserStore};
+    let l = live_broker().await;
+    let first = "rides-one@gmail.com";
+    let (_pres, config_kp, _dc, config_cert) = broker_presentation(&l, first, vec!["login".into(), "registry".into()]).await;
+    let (token, account, login_kp) = login_session(&l, first, &config_kp, &config_cert).await;
+    let uid = l.user_store.user_for_public_id(&account).unwrap().unwrap();
+    let second = "rides-two@example.org";
+    l.user_store.add_email_with_type(uid, second, true, EmailType::Secondary).unwrap();
+    let (dc2, cc2, dkp2, ckp2) = issue_keys(&l, second).await;
+
+    let path = "/api/v1/account/attach";
+    let htu = format!("{}{path}", l.base);
+    let certs: [(&str, &KeyPair); 2] = [(&dc2, &dkp2), (&cc2, &ckp2)];
+    let mut results = Vec::new();
+    for parent in ["nobody@example.org", second, first] {
+        let (bytes, header) = proofs_for(&htu, &certs, &login_kp, |entries| {
+            json!({ "identity": second, "certs": entries, "derived_from": parent })
+        });
+        results.push(post_proven(&l, path, bytes, header, Some(&token)).await);
+    }
+    assert_eq!(results[0].0, 404, "a stranger's identity: {}", results[0].1);
+    assert_eq!(results[1].0, 400, "derived from itself: {}", results[1].1);
+    assert_eq!(results[2].0, 200, "{}", results[2].1);
+    assert_eq!(l.user_store.get_email(second).unwrap().unwrap().parent_email.as_deref(), Some(first));
+
+    // An agent identity of the account, riding on the first address.
+    let agent = "rides-one+bot@gmail.com";
+    l.user_store.add_email_with_type(uid, agent, true, EmailType::Agent).unwrap();
+    l.user_store.set_parent_email(agent, Some(first)).unwrap();
+
+    let (status, body) = login_stored(&l, &account, &login_kp).await;
+    assert_eq!(status, 200, "{body}");
+    let roster = body["roster"].as_array().unwrap();
+    let row = |id: &str| roster.iter().find(|r| r["identity"] == id).unwrap_or_else(|| panic!("{id} missing: {body}")).clone();
+    assert_eq!(row(first), json!({ "identity": first, "state": "active" }));
+    assert_eq!(row(second), json!({ "identity": second, "state": "active", "derived_from": first }));
+    assert_eq!(row(agent), json!({ "identity": agent, "state": "active", "agent": true, "derived_from": first }));
+    assert_eq!(roster.len(), 3, "{body}");
+}

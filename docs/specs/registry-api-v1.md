@@ -354,11 +354,20 @@ second account. Response `200`, the
 ```json
 { "token": "…", "expires_at": "…", "account": "…",
   "key": { "id": 3, "kid": "…", "label": "Dan's laptop" },
-  "roster": [ { "identity": "dan@example.com", "state": "active" }, … ] }
+  "roster": [ { "identity": "dan@example.com", "state": "active" },
+              { "identity": "dan@site.example", "state": "active",
+                "derived_from": "dan@example.com" },
+              { "identity": "dan+cal@example.com", "state": "active",
+                "agent": true, "derived_from": "dan@example.com" }, … ] }
 ```
 
 `key`: the login key that signs this session's proofs. `roster`: the
-account's identities, each `state: "active" | "suspended"`. The token
+account's identities, each `state: "active" | "suspended"`.
+`derived_from`, when present, is the account identity this one rides
+on (core §7.1 derived identities): the wallet proves that one to the
+issuer when it needs this one's certs. `agent: true` marks a derived
+agent identity (core §4.6), which is not one of the user's own
+addresses. Both are private to the account's sessions. The token
 is opaque to the client. Lifetime RECOMMENDED ≤ 24 h.
 
 A session ends at expiry, by `session/end`, when its key is revoked
@@ -479,6 +488,7 @@ is the only way a key becomes recorded.
 | `identity` | REQUIRED. The identity this call concerns. |
 | `certs` | REQUIRED, 1–2 entries. `[{ "cert": "<JWS>", "proof": "<JWS>" }]`: the identity's auth cert, config cert, or both, each with a possession proof (§4.4) signed by its own key; every cert MUST name `identity` and both MUST carry one holder (`422 invalid_cert/holders_differ`). A cert naming further identities is recorded for those only where they are already on the account and its issuer is accepted for them; a bare `*` glob is refused (`422 invalid_cert/glob_identity`). |
 | `confirm_takeover` | OPTIONAL, default `false`. The user's explicit choice to take the identity away from the account that holds it. |
+| `derived_from` | OPTIONAL. An identity active on this account that `identity` was issued on the strength of (core §7.1). Recorded as private account data and shown in the roster (§4.5). An identity not active on this account is refused as a stranger's (`404 not_found`). |
 
 Checks, in order: every cert against the validity bar
 (`422 invalid_cert/<reason>`) and the holder rule; a key already

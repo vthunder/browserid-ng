@@ -257,6 +257,34 @@ pub async fn bearer_session(
     Ok((rec, key))
 }
 
+/// The roster of a session body (§4.5): the account's identities, each with
+/// what it rides on when it rides on another, then the account's agent
+/// identities, marked.
+fn roster_json(state: &RegistrarState, user_id: u64, roster: &[(String, &'static str)]) -> Result<Vec<serde_json::Value>, ApiError> {
+    let links = state
+        .host
+        .roster_links(user_id)
+        .map_err(|e| ApiError::Internal(format!("roster: {e}")))?;
+    let mut out = Vec::with_capacity(roster.len() + links.len());
+    for (identity, st) in roster {
+        let mut row = serde_json::json!({ "identity": identity, "state": st });
+        if *st == "active" {
+            if let Some((_, Some(parent), _)) = links.iter().find(|(i, _, agent)| !agent && i.eq_ignore_ascii_case(identity)) {
+                row["derived_from"] = serde_json::json!(parent);
+            }
+        }
+        out.push(row);
+    }
+    for (identity, parent, _) in links.iter().filter(|(_, _, agent)| *agent) {
+        let mut row = serde_json::json!({ "identity": identity, "state": "active", "agent": true });
+        if let Some(parent) = parent {
+            row["derived_from"] = serde_json::json!(parent);
+        }
+        out.push(row);
+    }
+    Ok(out)
+}
+
 /// The whole §4.4 session path for one call: token → key → the header
 /// proof by that key → claims (`bh` when a body is expected) → replay.
 pub async fn verify_session_call(
@@ -310,9 +338,7 @@ pub(crate) async fn open(
         "expires_at": expires_at.to_rfc3339(),
         "account": account,
         "key": { "id": key.id, "kid": key.kid, "label": key.label },
-        "roster": roster.iter().map(|(identity, state)| serde_json::json!({
-            "identity": identity, "state": state,
-        })).collect::<Vec<_>>(),
+        "roster": roster_json(state, user_id, &roster)?,
     }))
 }
 
