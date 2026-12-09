@@ -599,3 +599,8 @@ button.linkish:hover {
     transform: translateY(0);
   }
 }
+
+/* Phones: iOS zooms the page when a focused field's text is under 16px. */
+@media (pointer: coarse) {
+  input, input[type="email"], input[type="password"], input[type="text"], input[inputmode="numeric"] { font-size: 16px; }
+}

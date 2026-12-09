@@ -60,3 +60,8 @@ button.secondary:hover:not(:disabled) { color: #17171a; background: none; }
 /* Embedded in the login dialog (bean wmcl): the dialog is the card. */
 html.embedded body { background: #fff; place-items: start stretch; min-height: 0; }
 html.embedded .card { width: auto; box-shadow: none; border-radius: 0; padding: 20px; }
+
+/* Phones: iOS zooms the page when a focused field's text is under 16px. */
+@media (pointer: coarse) {
+  input, input[type="email"], input[type="password"], input[type="text"], input[inputmode="numeric"] { font-size: 16px; }
+}
