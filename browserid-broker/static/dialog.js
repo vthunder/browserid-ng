@@ -53,13 +53,6 @@
   // API endpoints (relative to current origin)
   const API = {
     sessionContext: '/wsapi/session_context',
-    stageSigninCode: '/wsapi/stage_signin_code',
-    completeSigninCode: '/wsapi/complete_signin_code',
-    stageMailboxCode: '/wsapi/stage_mailbox_code',
-    completeMailboxCode: '/wsapi/complete_mailbox_code',
-    mailboxTransfer: '/wsapi/mailbox_transfer',
-    mailboxAdmit: '/wsapi/mailbox_admit',
-    mailboxReset: '/wsapi/mailbox_reset',
     authenticate: '/wsapi/authenticate_user',
     listEmails: '/wsapi/list_emails',
     deviceIssue: '/device/issue',
@@ -76,8 +69,6 @@
     loading: document.getElementById('loading'),
     email: document.getElementById('email-screen'),
     password: document.getElementById('password-screen'),
-    create: document.getElementById('create-screen'),
-    verify: document.getElementById('verify-screen'),
     pickEmail: document.getElementById('pick-email-screen'),
     addEmail: document.getElementById('add-email-screen'),
     addEmailVerify: document.getElementById('add-email-verify-screen'),
@@ -93,13 +84,14 @@
     signPrompt: document.getElementById('sign-prompt-screen'),
     admission: document.getElementById('admission-screen'),
     provision: document.getElementById('provision-screen'),
+    signin: document.getElementById('signin-screen'),
     success: document.getElementById('success-screen'),
     error: document.getElementById('error-screen')
   };
 
   // Screens where the FedCM "auto sign-in next time" checkbox belongs — the
   // ones that complete a sign-in and return a presentation.
-  const FEDCM_OPTIN_SCREENS = { pickEmail: 1, password: 1, verify: 1 };
+  const FEDCM_OPTIN_SCREENS = { pickEmail: 1, password: 1 };
 
   // The checkbox lives outside the screen cards in markup; each .screen is
   // absolutely-positioned, so we MOVE the one checkbox element into the active
@@ -147,136 +139,74 @@
     placeFedcmOptin(screenId);
   }
 
-  // The password screen serves two audiences. Flows that KNOW the account
-  // exists (session-owned records, claim/mint step-ups) get "Welcome back"
-  // and the forgot-password link. The cold optimistic flow (audit M7)
-  // deliberately does not know whether an account exists, so the copy stays
-  // neutral and the "email me a code" hatch covers new users and
-  // password-less accounts. Both directions are always set — the screen is
-  // reused across flows. (Plain showScreen('password') re-shows the current
-  // mode, e.g. after a failed attempt.)
-  function showPasswordScreen(opts) {
-    const optimistic = !!(opts && opts.optimistic);
-    const heading = document.getElementById('password-heading');
-    if (heading) heading.textContent = optimistic ? 'Enter your password' : 'Welcome back';
-    const codeRow = document.getElementById('email-code-row');
-    if (codeRow) codeRow.hidden = !optimistic;
-    // "Forgot your password?" shows in both modes: it is the reset lane
-    // (choose a new password, confirm by code), which answers the same
-    // whether or not the account exists.
-    const forgotRow = document.getElementById('forgot-password-row');
-    if (forgotRow) forgotRow.hidden = false;
-    showScreen('password');
-  }
-
-  // The code screen has two uses: confirming a chosen password (reset, or
-  // sign-up with a password), and the cold first step for a plain mailbox
-  // (bean zjyw), where the mailed code alone proves the address.
-  function showVerifyScreen(opts) {
-    const mailbox = !!(opts && opts.mailbox);
-    document.getElementById('verify-lead-classic').hidden = mailbox;
-    document.getElementById('verify-lead-mailbox').hidden = !mailbox;
-    document.getElementById('verify-password-row').hidden = !mailbox;
-    document.getElementById('verification-code').value = '';
-    document.getElementById('verify-error').textContent = '';
-    showScreen('verify');
-  }
-
-  // This browser signed in to `email` with a password before: lead with
-  // the password next time. A fact kept on the device; the server is never
-  // asked whether the account exists or has a password.
-  function passwordUsedHere(email) {
-    try { return localStorage.getItem('browserid:pw:' + String(email).toLowerCase()) === '1'; } catch (e) { return false; }
-  }
+  // This browser signed in to `email` with a password: the sign-in page
+  // leads with the password next time (a fact kept on the device).
   function rememberPasswordUsed(email) {
     try { localStorage.setItem('browserid:pw:' + String(email).toLowerCase(), '1'); } catch (e) { /* best-effort */ }
   }
 
-  // Cold sign-in with a plain mailbox: mail a code and ask for it. Works
-  // the same for a new person and an existing account; the server decides
-  // what the proof is worth after the code is entered.
-  async function startMailboxCode(email) {
+  // Sign-in for an address this broker issues (bean wmcl). The dialog is a
+  // wallet: it does not run the issuer's sign-in itself. It makes the keys,
+  // embeds the issuer's sign-in page with them (same origin; navigating the
+  // popup instead would trip WinChan's unload guard), and gets certs back,
+  // exactly as a native wallet does with fallback-idp-api-v1 §3. Everything
+  // between is the page's: password, mailed code, adding this browser,
+  // choosing or resetting a password.
+  let signinRun = 0;
+  async function signInAtIssuer(email) {
     state.email = email;
-    state.pendingCreatePass = null;
     document.querySelectorAll('.email-display').forEach(el => el.textContent = email);
     showScreen('loading');
-    let problem = '';
-    try { await apiCall(API.stageMailboxCode, 'POST', { email }); }
-    catch (e) { problem = e.message; }
-    state.mailboxProof = true;
-    showVerifyScreen({ mailbox: true });
-    document.getElementById('verify-error').textContent = problem;
-  }
-
-  // The mailbox is proven but that is not enough to add this browser to
-  // the account holding the address, and nothing has been issued. The
-  // same add-this-browser step as every other sign-in (approval from a
-  // signed-in device, or the password); passing it releases the certs.
-  // "Not your account?" moves the address to a new account instead.
-  async function mailboxAddBrowser(email, account, hasPassword) {
-    try {
-      const login = await enrolStep(account, email, [], { noPassword: !hasPassword, reset: hasPassword });
-      showScreen('loading', 'Finishing sign-in...');
-      const r = await apiCall(API.mailboxAdmit, 'POST', { email, login });
-      state.registryLoginToken = r.login || null;
-      await completeSignIn(email);
-    } catch (e) {
-      if (e && e.newAccount) {
-        try {
-          await apiCall(API.mailboxTransfer, 'POST', { email });
-          return await completeSignIn(email);
-        } catch (e2) {
-          return showError('Could not set up a new account: ' + e2.message);
+    const issuer = state.brokerDomain || location.hostname;
+    const keys = { device: await Keystore.generate(), config: await Keystore.generate() };
+    const holder = await browserHolder();
+    const frame = document.getElementById('signin-frame');
+    const run = ++signinRun;
+    const answer = await new Promise((resolve) => {
+      const done = (d) => { window.removeEventListener('message', onMsg); resolve(d); };
+      const onMsg = async (e) => {
+        if (run !== signinRun) return window.removeEventListener('message', onMsg);
+        if (e.origin !== location.origin || e.source !== frame.contentWindow) return;
+        const d = e.data || {};
+        if (d.type === 'browserid:device_certs' || d.type === 'browserid:device_error') return done(d);
+        if (d.type === 'browserid:recovery' && d.recovery) {
+          // A reset waiting for more of the account's addresses: proving
+          // them is wallet work (the certs are here). Unfinished, the
+          // attempt stays in state.recovery and the frame is done.
+          const reset = await continueRecovery(d.recovery);
+          try { frame.contentWindow.postMessage({ type: 'browserid:recovery_done', id: d.recovery.id, reset }, location.origin); } catch (x) { /* gone */ }
+          if (reset) showScreen('signin');
+          else done({ type: 'browserid:device_error', reason: 'recovery_pending' });
         }
-      }
-      // "Forgot your password?": the code just entered already proved the
-      // mailbox, so only the new password is asked for (no second mail).
-      if (e && e.reset) {
-        state.resetUnderProof = true;
-        return showSigninCodeScreen();
-      }
-      try { await apiCall('/wsapi/logout', 'POST', {}); } catch (x) { /* best-effort */ }
-      if (/cancelled/i.test(String((e && e.message) || e))) return showScreen('email');
-      showError('This browser was not added to your account: ' + ((e && e.message) || e));
+      };
+      window.addEventListener('message', onMsg);
+      // The query only makes each run a fresh load: a changed fragment
+      // alone would not reload the frame.
+      frame.src = '/device-authorize?run=' + run
+        + '#email=' + encodeURIComponent(email)
+        + '&device_pubkey=' + encodeURIComponent(keys.device.publicKeyX)
+        + '&config_pubkey=' + encodeURIComponent(keys.config.publicKeyX)
+        + '&return_origin=' + encodeURIComponent(location.origin)
+        + (holder ? '&holder=' + encodeURIComponent(holder) : '');
+      showScreen('signin');
+    });
+    frame.src = 'about:blank';
+    if (answer.type === 'browserid:device_error') {
+      if (answer.reason === 'recovery_pending') return;
+      if (answer.reason === 'cancelled') return showScreen('email');
+      return showError('Sign-in failed: ' + answer.reason);
     }
-  }
-
-  // The unified sign-in code screen (dw35/8gqm): choose a password, confirm
-  // with a mailed code. One flow for new users, password-less accounts, and
-  // forgotten passwords — the server resolves which after the mailbox proof.
-  function showSigninCodeScreen() {
-    document.getElementById('create-password').value = '';
-    document.getElementById('confirm-password').value = '';
-    const reset = !!state.resetUnderProof;
-    document.getElementById('create-title').textContent = reset ? 'Choose a new password' : 'Get a sign-in code';
-    document.getElementById('create-lead').textContent = reset
-      ? 'Your email is confirmed. Choose a new password for'
-      : "Choose a password, and we'll email a code to";
-    document.getElementById('create-submit').textContent = reset ? 'Reset password' : 'Email me a code';
-    showScreen('create');
-  }
-
-  // After a reset was asked for (by the choose-a-password code lane, or
-  // from the add-this-browser step under a mailbox proof). A reset on a
-  // multi-identity account waits for more proofs (bean yz4y): prove what
-  // this browser already holds; otherwise say what is missing and keep the
-  // attempt so a later sign-in can finish it. Then sign in with the new
-  // password for a Full session so the mint proceeds; on failure
-  // completeSignIn's step-up asks.
-  async function finishReset(done) {
-    if (done && done.recovery) {
-      const finished = await continueRecovery(done.recovery);
-      if (!finished) return;
+    showScreen('loading', 'Finishing sign-in...');
+    if (answer.login) state.registryLoginToken = answer.login;
+    await storeDevicePair(issuer, email, keys, answer);
+    // First contact: the issuer assigned a holder in the account's browsers
+    // namespace. Remember it under its prefix so every later issuance on
+    // this browser names the same one.
+    const issued = certHolder(answer.device_cert);
+    if (issued && issued.includes('.')) {
+      try { localStorage.setItem('browserid:holder:' + issued.slice(0, issued.indexOf('.')), issued); } catch (e) { /* best-effort */ }
     }
-    if (state.pendingCreatePass) {
-      const pass = state.pendingCreatePass;
-      state.pendingCreatePass = null;
-      try {
-        await apiCall(API.authenticate, 'POST', { email: state.email, pass, ephemeral: false });
-        state.typedPassword = pass;
-      } catch (e2) { /* step-up covers it */ }
-    }
-    await completeSignIn(state.email);
+    await completeSignIn(email);
   }
 
   function showError(message) {
@@ -584,7 +514,7 @@
       if (r.ok && r.data.reset) { state.recovery = null; return true; }
       if (r.ok) { hints = r.data.hints || hints; proven = r.data.proven || proven; }
     }
-    state.recovery = { id: recovery.id, hints, proven, pass: state.pendingCreatePass || null };
+    state.recovery = { id: recovery.id, hints, proven };
     await new Promise((resolve) => {
       provePending = { resolve };
       document.getElementById('prove-lead').textContent =
@@ -694,7 +624,6 @@
       const data = await r.json().catch(() => ({}));
       if (r.ok && data.reset) {
         state.recovery = null;
-        if (rec.pass) state.typedPassword = rec.pass;
         showScreen('loading', 'Password reset. Finishing sign-in...');
       } else if (r.ok) {
         state.recovery = { ...rec, hints: data.hints || rec.hints, proven: data.proven || rec.proven };
@@ -1132,10 +1061,9 @@
     state.email = email;
     document.querySelectorAll('.email-display').forEach(el => el.textContent = email);
     if (await sessionOwnsEmail(email)) {
-      state.noPasswordAccount = email.toLowerCase();
       return await completeSignIn(email);
     }
-    await startMailboxCode(email);
+    await signInAtIssuer(email);
   }
 
   async function handleEmailChosen(email, _substituted) {
@@ -1167,8 +1095,7 @@
         // owned record that has drifted secondary re-routes to the broker's
         // password/reset flows instead.
         if (addressInfo.state === 'transition_to_secondary') {
-          showPasswordScreen();
-          return;
+          return await signInAtIssuer(email);
         }
         if (addressInfo.state === 'transition_no_password') {
           return await handleNoPasswordTransition(email);
@@ -1227,34 +1154,16 @@
         // Account without a password — prove control via code, then set one.
         return await handleNoPasswordTransition(email);
       }
-      if (addressInfo.state === 'unverified') {
-        // Marked for re-verification (kgb9: a password reset unverifies the
-        // account's sibling SMTP addresses): fresh SMTP challenge, completed
-        // through the add-email flow (verify → mint under the chokepoint).
-        // `state` present ⇒ this session owns the address, so stage directly.
-        await apiCall(API.stageEmail, 'POST', { email });
-        state.newEmail = email;
-        showScreen('addEmailVerify');
-        return;
-      }
-      if (addressInfo.state === 'transition_to_secondary') {
-        // Was primary, now secondary — need the account password.
-        showPasswordScreen();
-        return;
-      }
       if (addressInfo.state === 'known') {
         // Session-owned, verified — complete via the session (issue if needed).
         return await completeSignIn(email);
       }
 
-      // Cold: the server will not say whether this account exists, so ask
-      // for a password either way (enumeration-safe optimistic screen). The
-      // "email me a code" hatch covers new users and password-less accounts.
-      // Code first (bean zjyw): a new person gets what they expect, and
-      // "I have a password" is one link away. Password first only where
-      // this browser has signed in to the address with one before.
-      if (passwordUsedHere(email)) showPasswordScreen({ optimistic: true });
-      else await startMailboxCode(email);
+      // Everything else is the issuer's sign-in page: cold (code first, or
+      // the password where this browser used one before), an address
+      // waiting for re-verification, one that was primary and now needs
+      // the account password. The page works out which.
+      return await signInAtIssuer(email);
 
     } catch (e) {
       showError('Failed to sign in: ' + e.message);
@@ -2214,7 +2123,7 @@
         ' sign-in to this address — after that, ' + provider + ' alone signs you in.';
       hint.hidden = false;
     }
-    showPasswordScreen();
+    showScreen('password');
   }
 
   // Popup lane. Resolves with the attached (broker-normalized) email.
@@ -2470,10 +2379,7 @@
           if (info.proof === 'oidc') return await handleOidcClaim(email, info);
           if (info.proof === 'atproto') return await handleAtprotoClaim(email, info);
         }
-        state.email = email;
-        document.querySelectorAll('.email-display').forEach(el => el.textContent = email);
-        showPasswordScreen();
-        return;
+        return await signInAtIssuer(email);
       }
       const issuer = state.brokerDomain || location.hostname;
       // E3→E2 upgrade nudge (kts0 follow-up): a bridge-ceremony domain whose
@@ -2520,17 +2426,7 @@
       // under a lightweight session needs the account password to mint. The
       // password form re-authenticates (full session) and re-enters here.
       if (/password required/i.test(e.message)) {
-        state.email = email;
-        document.querySelectorAll('.email-display').forEach(el => el.textContent = email);
-        // An account with no password has none to type: this browser is
-        // not (or no longer) on the account, so the mailbox is proven
-        // afresh with a mailed code.
-        if (state.noPasswordAccount === email.toLowerCase()) {
-          state.noPasswordAccount = null;
-          return await startMailboxCode(email);
-        }
-        showPasswordScreen();
-        return;
+        return await signInAtIssuer(email);
       }
       // A cached pair refused at the mint — revoked (transfer hg2j, class
       // upgrade or sign-out kts0/v2nb) or expired: certs must never outlive
@@ -3133,117 +3029,6 @@
       }
     });
 
-    // Sign-in code form (the optimistic password screen's escape hatch,
-    // audit M7): choose a password, get a mailed code. One flow whether the
-    // address is brand new OR an existing account without/with a forgotten
-    // password — the server decides which after the code proves the mailbox
-    // (stage/complete_signin_code), so the dialog never needs to know.
-    document.getElementById('create-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const password = document.getElementById('create-password').value;
-      const confirmPassword = document.getElementById('confirm-password').value;
-
-      if (password.length < 8) {
-        document.getElementById('create-password-error').textContent = 'Password must be at least 8 characters';
-        return;
-      }
-
-      if (password !== confirmPassword) {
-        document.getElementById('confirm-password-error').textContent = 'Passwords do not match';
-        return;
-      }
-
-      showScreen('loading');
-
-      // Reset from the add-this-browser step: the mailbox is already proven
-      // in this session, so the new password is all that is needed.
-      if (state.resetUnderProof) {
-        try {
-          const done = await apiCall(API.mailboxReset, 'POST', { email: state.email, pass: password });
-          state.resetUnderProof = false;
-          state.pendingCreatePass = password;
-          await finishReset(done);
-        } catch (e) {
-          showScreen('create');
-          document.getElementById('create-password-error').textContent = e.message;
-        }
-        return;
-      }
-
-      try {
-        await apiCall(API.stageSigninCode, 'POST', {
-          email: state.email,
-          pass: password
-        });
-
-        // Keep the just-chosen password: after the code lands, one
-        // authenticate call signs in FULL and mints without asking again.
-        state.pendingCreatePass = password;
-        state.mailboxProof = false;
-        showVerifyScreen({ mailbox: false });
-      } catch (e) {
-        showScreen('create');
-        document.getElementById('create-password-error').textContent = e.message;
-      }
-    });
-
-    // Verification form (completes the sign-in code flow)
-    document.getElementById('verify-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const code = document.getElementById('verification-code').value.trim();
-
-      if (!code || code.length !== 6) {
-        document.getElementById('verify-error').textContent = 'Please enter the 6-digit code';
-        return;
-      }
-
-      showScreen('loading');
-
-      try {
-        // The cold mailbox proof (bean zjyw): the code alone. Either it
-        // enrols this browser (a new address, or an account whose rule one
-        // proof meets) and sign-in continues, or nothing is issued and the
-        // person adds the browser another way.
-        if (state.mailboxProof) {
-          const proof = await apiCall(API.completeMailboxCode, 'POST', { email: state.email, token: code });
-          state.mailboxProof = false;
-          if (proof.enrolled) return await completeSignIn(state.email);
-          return await mailboxAddBrowser(state.email, proof.account, !!proof.has_password);
-        }
-        const done = await apiCall(API.completeSigninCode, 'POST', { email: state.email, token: code });
-        // Completion set the staged password on the (new or existing)
-        // account but minted no session.
-        await finishReset(done);
-      } catch (e) {
-        showScreen('verify');
-        document.getElementById('verify-error').textContent = e.message;
-      }
-    });
-
-    // Forgot password: same unified code flow (8gqm — the classic
-    // stage_reset lane is retired; choosing a new password up front and
-    // confirming with the mailed code IS the reset).
-    document.getElementById('forgot-password-link').addEventListener('click', (e) => {
-      e.preventDefault();
-      state.resetUnderProof = false;
-      showSigninCodeScreen();
-    });
-
-    // "Email me a code" on the optimistic password screen: the mailbox
-    // proof, for people with no account or no password. Resolved
-    // server-side after the code, so choosing it discloses nothing.
-    document.getElementById('email-code-link').addEventListener('click', (e) => {
-      e.preventDefault();
-      startMailboxCode(state.email);
-    });
-    // "I have a password" on the cold code screen.
-    document.getElementById('verify-password-link').addEventListener('click', (e) => {
-      e.preventDefault();
-      state.mailboxProof = false;
-      showPasswordScreen({ optimistic: true });
-    });
-
-
     // Pick email form
     document.getElementById('pick-email-form').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -3352,7 +3137,6 @@
         // An account with no password stays without one (bean 71vt):
         // the browser is enrolled, so the new address's certs are issued
         // on its login key.
-        state.noPasswordAccount = state.email.toLowerCase();
         await completeSignIn(state.email);
       } catch (e) {
         showScreen('addEmailVerify');
@@ -3428,7 +3212,6 @@
     // Back buttons
     document.querySelectorAll('.back').forEach(btn => {
       btn.addEventListener('click', () => {
-        state.resetUnderProof = false;
         showScreen('email');
       });
     });

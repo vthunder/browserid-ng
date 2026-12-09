@@ -7,6 +7,7 @@
  * without a key the page signs out rather than fall back to the cookie.
  */
 import { test, expect } from '@playwright/test';
+import { accountPasswordSignIn } from '../fixtures/test-helpers';
 
 const baseUrl = process.env.BROKER_URL || 'http://localhost:3000';
 
@@ -22,10 +23,7 @@ async function createAccount(request: any) {
 }
 
 async function signIn(page: any, email: string, pass: string) {
-  await page.fill('#si-email', email);
-  await page.click('#si-btn');
-  await page.fill('#si-pass', pass);
-  await page.click('#si-btn');
+  await accountPasswordSignIn(page, email, pass);
   await expect(page.locator('#app')).toBeVisible({ timeout: 10000 });
 }
 
@@ -35,23 +33,25 @@ test('the roster lists this browser by its login key and the page signs out with
   await signIn(page, email, pass);
 
   // One device row: this browser's login key, named from the User-Agent,
-  // with no certs yet (the page enrolled it, no dialog ran here).
+  // holding the certs the dialog's sign-in got for it (bean wmcl: the
+  // account page signs in through the dialog, as any site does).
   const sections = page.locator('#sections');
   await expect(sections).toContainText('this device', { timeout: 10000 });
   await expect(sections).toContainText('Chrome');
-  await expect(sections).toContainText('account page only');
+  await expect(sections).toContainText('Full control of ' + email);
   await expect(page.locator('#sections .arow')).toHaveCount(1);
   // The old card is gone.
   await expect(page.locator('#lk-list')).toHaveCount(0);
 
-  // The registry agrees: one live login key, the current one, no certs.
+  // The registry agrees: one live login key, the current one, and the
+  // address's two certs.
   const state = await page.evaluate(async () => {
     const R = (window as any).Registry;
     const keys = (await R.call('GET', '/api/v1/login-keys')).login_keys.filter((k: any) => !k.revoked);
     const certs = (await R.call('GET', '/api/v1/certs')).certs;
     return { keys: keys.map((k: any) => k.current), certs: certs.length };
   });
-  expect(state).toEqual({ keys: [true], certs: 0 });
+  expect(state).toEqual({ keys: [true], certs: 2 });
 
   // A reload is headless: stored_key, still one row.
   await page.reload();

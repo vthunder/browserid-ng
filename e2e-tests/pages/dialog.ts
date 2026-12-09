@@ -1,10 +1,12 @@
-import { Page, Locator, expect } from '@playwright/test';
+import { Page, Locator, FrameLocator, expect } from '@playwright/test';
 
 /**
  * Page object for the BrowserID dialog
  */
 export class DialogPage {
   readonly page: Page;
+  /** The issuer's sign-in page, embedded by the dialog (bean wmcl). */
+  readonly signin: FrameLocator;
 
   // Screens
   readonly loadingScreen: Locator;
@@ -50,9 +52,10 @@ export class DialogPage {
     // Screens
     this.loadingScreen = page.locator('#loading.active');
     this.emailScreen = page.locator('#email-screen');
-    this.passwordScreen = page.locator('#password-screen');
-    this.createScreen = page.locator('#create-screen');
-    this.verifyScreen = page.locator('#verify-screen');
+    this.signin = page.frameLocator('#signin-frame');
+    this.passwordScreen = this.signin.locator('#login-form');
+    this.createScreen = this.signin.locator('#newpass-form');
+    this.verifyScreen = this.signin.locator('#mcode-form:visible, #scode-form:visible');
     this.successScreen = page.locator('#success-screen');
     this.errorScreen = page.locator('#error-screen');
     this.pickEmailScreen = page.locator('#pick-email-screen');
@@ -63,22 +66,22 @@ export class DialogPage {
     this.emailError = page.locator('#email-error');
 
     // Password screen (existing user)
-    this.passwordInput = page.locator('#password');
-    this.signInButton = page.locator('#password-form button[type="submit"]');
-    this.passwordError = page.locator('#password-error');
-    this.forgotPasswordLink = page.locator('#forgot-password-link');
-    this.emailCodeLink = page.locator('#email-code-link');
+    this.passwordInput = this.signin.locator('#password');
+    this.signInButton = this.signin.locator('#login-btn');
+    this.passwordError = this.signin.locator('#login-err');
+    this.forgotPasswordLink = this.signin.locator('#login-forgot');
+    this.emailCodeLink = this.signin.locator('#login-code');
 
     // Create account screen
-    this.createPasswordInput = page.locator('#create-password');
-    this.confirmPasswordInput = page.locator('#confirm-password');
-    this.createAccountButton = page.locator('#create-form button[type="submit"]');
-    this.createPasswordError = page.locator('#create-password-error');
+    this.createPasswordInput = this.signin.locator('#newpass');
+    this.confirmPasswordInput = this.signin.locator('#newpass2');
+    this.createAccountButton = this.signin.locator('#newpass-btn');
+    this.createPasswordError = this.signin.locator('#newpass-err');
 
     // Verification screen
-    this.verificationCodeInput = page.locator('#verification-code');
-    this.verifyButton = page.locator('#verify-form button[type="submit"]');
-    this.verifyError = page.locator('#verify-error');
+    this.verificationCodeInput = this.signin.locator('#mcode:visible, #scode:visible');
+    this.verifyButton = this.signin.locator('#mcode-btn:visible, #scode-btn:visible');
+    this.verifyError = this.signin.locator('#mcode-err:visible, #scode-err:visible');
 
     // General - use :visible to only match visible elements
     this.cancelButton = page.locator('button.cancel:visible');
@@ -100,6 +103,10 @@ export class DialogPage {
    * Wait for a specific screen to become active
    */
   async waitForScreen(screenId: 'email' | 'password' | 'create' | 'verify' | 'success' | 'error' | 'pick-email') {
+    // Password, choose-a-password and code steps are the embedded sign-in
+    // page's; the rest are the dialog's own screens.
+    const inFrame = { password: this.passwordScreen, create: this.createScreen, verify: this.verifyScreen } as Record<string, Locator>;
+    if (inFrame[screenId]) { await inFrame[screenId].waitFor({ state: 'visible', timeout: 10000 }); return; }
     await this.page.waitForSelector(`#${screenId}-screen.active`, { timeout: 10000 });
   }
 
@@ -121,9 +128,9 @@ export class DialogPage {
    * tolerates landing on the password screen directly.
    */
   async coldToPassword() {
-    await this.page.waitForSelector('#verify-screen.active, #password-screen.active');
-    if (await this.page.locator('#verify-password-link').isVisible()) {
-      await this.page.click('#verify-password-link');
+    await this.signin.locator('#mcode-form:visible, #login-form:visible').waitFor({ timeout: 10000 });
+    if (await this.signin.locator('#mcode-password').isVisible()) {
+      await this.signin.locator('#mcode-password').click();
     }
     await this.waitForScreen('password');
   }
@@ -148,7 +155,7 @@ export class DialogPage {
   async openSigninCodeScreen(email: string) {
     await this.enterEmail(email);
     await this.coldToPassword();
-    await this.page.click('#forgot-password-link');
+    await this.forgotPasswordLink.click();
     await this.waitForScreen('create');
   }
 

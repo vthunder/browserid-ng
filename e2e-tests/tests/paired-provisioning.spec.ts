@@ -8,6 +8,7 @@
  * leaving the SDK.
  */
 import { test, expect } from '@playwright/test';
+import { accountPasswordSignIn } from '../fixtures/test-helpers';
 // The agent-side SDK, run in the Node test process.
 import { requestProvision } from '../../sdk/agent/index.mjs';
 import { bootstrapAgent } from './helpers/agent-bootstrap';
@@ -26,13 +27,10 @@ async function createAccount(request: any) {
   return { email, pass };
 }
 
-// Sign in on /account via its own form (establishes the session cookie).
+// Sign in from /account, through the dialog.
 async function signIn(page: any, email: string, pass: string) {
   await page.goto(`${baseUrl}/account`);
-  await page.fill('#si-email', email);
-  await page.click('#si-btn'); // reveals the password field
-  await page.fill('#si-pass', pass);
-  await page.click('#si-btn'); // authenticate → reload
+  await accountPasswordSignIn(page, email, pass);
   await expect(page.locator('#app')).toBeVisible({ timeout: 10000 });
 }
 
@@ -85,12 +83,13 @@ test.describe('Paired agent provisioning (74u1)', () => {
     await page.waitForSelector('#email-screen.active');
     await page.fill('#email', email);
     await page.click('#email-form button[type="submit"]');
-    await page.waitForSelector('#verify-screen.active');
+    const sf = page.frameLocator('#signin-frame');
+    await sf.locator('#mcode-form').waitFor();
     const pending = await (
       await request.get(`${baseUrl}/wsapi/test/pending_verification?email=${encodeURIComponent(email)}&type=mailbox_proof`)
     ).json();
-    await page.fill('#verification-code', pending.code);
-    await page.click('#verify-form button[type="submit"]');
+    await sf.locator('#mcode').fill(pending.code);
+    await sf.locator('#mcode-btn').click();
     await page.waitForSelector('#success-screen.active', { timeout: 15000 });
 
     const handle = `agt${Date.now().toString(36)}`;

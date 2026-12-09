@@ -19,17 +19,17 @@ test.describe('New User Signup Flow', () => {
     // a code either way (bean zjyw).
     await dialogPage.enterEmail(newEmail);
     await dialogPage.waitForScreen('verify');
-    await expect(dialogPage.page.locator('#verify-lead-mailbox')).toBeVisible();
-    await expect(dialogPage.page.locator('#verify-password-link')).toHaveText('I have a password');
+    await expect(dialogPage.signin.locator('#mcode-form')).toBeVisible();
+    await expect(dialogPage.signin.locator('#mcode-password')).toHaveText('I have a password');
 
-    // "I have a password": the neutral password screen, not "Welcome back".
-    await dialogPage.page.click('#verify-password-link');
+    // "I have a password": a neutral password step, the same for everyone.
+    await dialogPage.signin.locator('#mcode-password').click();
     await dialogPage.waitForScreen('password');
-    await expect(dialogPage.page.locator('#password-heading')).toHaveText('Enter your password');
+    await expect(dialogPage.signin.locator('#title')).toHaveText('Sign in');
     await expect(dialogPage.emailCodeLink).toBeVisible();
 
     // "Forgot your password?" leads to the choose-a-password code screen.
-    await dialogPage.page.click('#forgot-password-link');
+    await dialogPage.forgotPasswordLink.click();
     await dialogPage.waitForScreen('create');
     await expect(dialogPage.createPasswordInput).toBeVisible();
     await expect(dialogPage.confirmPasswordInput).toBeVisible();
@@ -127,14 +127,15 @@ test.describe('New User Signup Flow', () => {
 
     // Nothing is issued: the same add-this-browser step as any sign-in,
     // with a code to approve from another device and "Not your account?".
-    await dialogPage.page.waitForSelector('#enrol-screen.active');
-    await expect(dialogPage.page.locator('#enrol-code')).not.toHaveText('···-···');
-    await expect(dialogPage.page.locator('#enrol-not-mine')).toBeVisible();
+    const sf = dialogPage.signin;
+    await sf.locator('#add').waitFor();
+    await expect(sf.locator('#add-code')).not.toHaveText('···-···');
+    await expect(sf.locator('#add-not-mine')).toBeVisible();
 
     // The password is the other way in, and finishes the sign-in.
-    await dialogPage.page.click('#enrol-other');
-    await dialogPage.page.fill('#enrol-password', password);
-    await dialogPage.page.click('#enrol-password-form button[type="submit"]');
+    await sf.locator('#add-password').click();
+    await sf.locator('#password').fill(password);
+    await sf.locator('#login-btn').click();
     await dialogPage.waitForSuccess();
   });
 
@@ -151,18 +152,19 @@ test.describe('New User Signup Flow', () => {
     await dialogPage.enterEmail(email);
     await dialogPage.waitForScreen('verify');
     await dialogPage.enterVerificationCode(await code('mailbox_proof'));
-    await dialogPage.page.waitForSelector('#enrol-screen.active');
+    const sf = dialogPage.signin;
+    await sf.locator('#add').waitFor();
 
-    // Behind "Other ways": the password, and a reset that asks only for the
-    // new password (the mailbox is already proven).
-    await dialogPage.page.click('#enrol-other');
-    await dialogPage.page.click('#enrol-forgot');
+    // From the password step: a reset that asks only for the new password
+    // (the mailbox is already proven).
+    await sf.locator('#add-password').click();
+    await sf.locator('#login-forgot').click();
     await dialogPage.waitForScreen('create');
-    await expect(dialogPage.page.locator('#create-title')).toHaveText('Choose a new password');
+    await expect(sf.locator('#title')).toHaveText('Choose a new password');
     const fresh = generateTestPassword();
-    await dialogPage.page.fill('#create-password', fresh);
-    await dialogPage.page.fill('#confirm-password', fresh);
-    await dialogPage.page.click('#create-submit');
+    await sf.locator('#newpass').fill(fresh);
+    await sf.locator('#newpass2').fill(fresh);
+    await sf.locator('#newpass-btn').click();
     await dialogPage.waitForSuccess();
 
     // The new password is the account's password now.
@@ -197,9 +199,9 @@ test.describe('New User Signup Flow', () => {
     await b.enterEmail(email);
     await b.waitForScreen('verify');
     await b.enterVerificationCode(await code('mailbox_proof'));
-    await b.page.waitForSelector('#enrol-screen.active');
-    await expect(b.page.locator('#enrol-code')).not.toHaveText('···-···');
-    const approvalCode = (await b.page.locator('#enrol-code').textContent())!.trim();
+    await b.signin.locator('#add').waitFor();
+    await expect(b.signin.locator('#add-code')).not.toHaveText('···-···');
+    const approvalCode = (await b.signin.locator('#add-code').textContent())!.trim();
 
     // Browser A approves it on the account page.
     const account = await ctxA.newPage();
@@ -228,9 +230,7 @@ test.describe('New User Signup Flow', () => {
     await dialogPage.createAccountButton.click();
 
     // Should show error
-    const confirmError = dialogPage.page.locator('#confirm-password-error');
-    await expect(confirmError).toBeVisible();
-    await expect(confirmError).toHaveText('Passwords do not match');
+    await expect(dialogPage.createPasswordError).toHaveText('Passwords do not match.');
   });
 
   test('short password is rejected by HTML5 validation', async ({ dialogPage }) => {
@@ -249,7 +249,7 @@ test.describe('New User Signup Flow', () => {
 
     // We should still be on the create screen (form didn't submit)
     // because HTML5 minlength validation blocks it
-    await expect(dialogPage.createScreen).toHaveClass(/active/);
+    await expect(dialogPage.createScreen).toBeVisible();
 
     // The password input should have the :invalid pseudo-class
     // We can check by verifying the create screen is still active
@@ -310,26 +310,29 @@ test.describe('New User Signup Flow', () => {
     // Enter wrong verification code
     await dialogPage.enterVerificationCode('000000');
 
-    // Should show error
-    await expect(dialogPage.verifyError).toBeVisible();
+    // Still on the code step, with the reason shown.
+    await expect(dialogPage.verifyError).not.toHaveText('');
+    await expect(dialogPage.verifyScreen).toBeVisible();
   });
 
-  test('back button from create screen returns to email screen', async ({ dialogPage }) => {
+  test('back from the choose-a-password step, then cancel, returns to the email screen', async ({ dialogPage }) => {
     const newEmail = generateTestEmail();
     await dialogPage.goto('http://example.com');
 
     // Reach the sign-in-code screen via the hatch
     await dialogPage.openSigninCodeScreen(newEmail);
 
-    // Click back
-    await dialogPage.backButton.first().click();
+    // Back is the password step; cancelling there leaves the sign-in page.
+    await dialogPage.signin.locator('#newpass-back').click();
+    await dialogPage.waitForScreen('password');
+    await dialogPage.signin.locator('#login-cancel').click();
 
     // Should return to email screen
     await dialogPage.waitForScreen('email');
     await expect(dialogPage.emailInput).toBeVisible();
   });
 
-  test('back button from verify screen returns to email screen', async ({ dialogPage }) => {
+  test('back from the code step returns to the password step', async ({ dialogPage }) => {
     const newEmail = generateTestEmail();
     const password = generateTestPassword();
 
@@ -339,11 +342,7 @@ test.describe('New User Signup Flow', () => {
     await dialogPage.signUpNewUser(newEmail, password);
     await dialogPage.waitForScreen('verify');
 
-    // Click back
-    await dialogPage.backButton.first().click();
-
-    // Should return to email screen
-    await dialogPage.waitForScreen('email');
-    await expect(dialogPage.emailInput).toBeVisible();
+    await dialogPage.signin.locator('#scode-back').click();
+    await dialogPage.waitForScreen('password');
   });
 });

@@ -11,6 +11,7 @@
  * self-heal + client-side browserid-warrant-v2 signing included.
  */
 import { test, expect } from '@playwright/test';
+import { accountPasswordSignIn } from '../fixtures/test-helpers';
 import { DialogPage } from '../pages/dialog';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
@@ -38,10 +39,7 @@ async function createAccount(request: any) {
 
 async function signIn(page: any, email: string, pass: string) {
   await page.goto(`${baseUrl}/account`);
-  await page.fill('#si-email', email);
-  await page.click('#si-btn');
-  await page.fill('#si-pass', pass);
-  await page.click('#si-btn');
+  await accountPasswordSignIn(page, email, pass);
   await expect(page.locator('#app')).toBeVisible({ timeout: 10000 });
 }
 

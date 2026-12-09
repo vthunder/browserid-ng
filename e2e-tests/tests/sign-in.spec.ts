@@ -73,9 +73,7 @@ test.describe('Sign In Flow', () => {
     await dialogPage.signInExistingUser(testEmail, 'WrongPassword123!');
 
     // Should stay on password screen with error
-    await expect(dialogPage.passwordError).toBeVisible();
-    const errorText = await dialogPage.getPasswordError();
-    expect(errorText).toContain('Invalid credentials');
+    await expect(dialogPage.passwordError).toContainText('Invalid credentials');
   });
 
   test('sign in is case-insensitive for email', async ({ dialogPage }) => {
@@ -106,20 +104,19 @@ test.describe('Sign In Flow', () => {
 
     await dialogPage.coldToPassword();
     await expect(dialogPage.emailCodeLink).toBeVisible();
-    await dialogPage.page.click('#forgot-password-link');
+    await dialogPage.forgotPasswordLink.click();
     await dialogPage.waitForScreen('create');
     await expect(dialogPage.createPasswordInput).toBeVisible();
   });
 
-  test('back button returns to email screen', async ({ dialogPage }) => {
+  test('cancelling the sign-in page returns to the email screen', async ({ dialogPage }) => {
     await dialogPage.goto('http://example.com');
 
     // Enter email to get to password screen
     await dialogPage.enterEmail(testEmail);
     await dialogPage.coldToPassword();
 
-    // Click back
-    await dialogPage.backButton.first().click();
+    await dialogPage.signin.locator('#login-cancel').click();
 
     // Should return to email screen
     await dialogPage.waitForScreen('email');

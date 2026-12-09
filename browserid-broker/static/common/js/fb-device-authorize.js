@@ -147,7 +147,7 @@
 
   // --- Screens --------------------------------------------------------------
   function show(id) {
-    ["confirm-form", "login-form", "verify-form", "bridge-form", "mcode-form", "add", "notmine", "newpass-form", "fatal"].forEach(function (s) {
+    ["confirm-form", "login-form", "verify-form", "bridge-form", "mcode-form", "add", "notmine", "newpass-form", "scode-form", "fatal"].forEach(function (s) {
       $(s).classList.toggle("hidden", s !== id);
     });
   }
@@ -169,7 +169,7 @@
     // A plain mailbox has two more ways on from here: a mailed code, or,
     // once that code is entered, a reset that reuses it.
     $("login-code").classList.toggle("hidden", !(mailbox.plain && !mailbox.proven));
-    $("login-forgot").classList.toggle("hidden", !mailbox.proven);
+    $("login-forgot").classList.toggle("hidden", !(mailbox.plain || mailbox.proven));
     $("login-btn").disabled = false;
     show("login-form");
     $("login-err").textContent = err || "";
@@ -573,14 +573,77 @@
 
   // "Forgot your password?" with the mailbox already proven: the reset
   // starts from that proof, no second mail.
+  // Without that proof, the chosen password is confirmed by a mailed code:
+  // one flow for a new person, an account with no password, and a forgotten
+  // one; the server resolves which after the code.
+  var chosen = { cold: false, pass: null };
   $("login-forgot").addEventListener("click", function () {
-    $("title").textContent = "Choose a new password";
-    $("subtitle").textContent = email;
+    chosen.cold = !mailbox.proven;
+    chosen.pass = null;
+    $("title").textContent = chosen.cold ? "Choose a password" : "Choose a new password";
+    $("subtitle").textContent = chosen.cold ? "We'll email a code to " + email + " to confirm it." : email;
+    $("newpass-btn").textContent = chosen.cold ? "Email me a code" : "Reset password";
     $("newpass").value = ""; $("newpass2").value = "";
     $("newpass-err").textContent = "";
     $("newpass-btn").disabled = false;
     show("newpass-form");
     $("newpass").focus();
+  });
+
+  // The password is set (new account, first password, or reset). A reset
+  // on an account with other addresses waits for more of them to be proven
+  // (registry-api-v1 §5.2.7): the embedding wallet proves what it holds;
+  // on its own this page has no wallet to ask.
+  function afterPasswordSet(body, pass) {
+    if (body.recovery) return proveMore(body.recovery, pass);
+    return signInWith(pass);
+  }
+  function signInWith(pass) {
+    return api("/wsapi/authenticate_user", { email: email, pass: pass }).then(function (auth) {
+      if (!auth.ok || !auth.body.success) throw new Error(auth.body.reason || "sign-in failed");
+      rememberPasswordUsed();
+      return issueAndDeliver();
+    });
+  }
+  function proveMore(recovery, pass) {
+    if (!(embedded && returnOrigin === window.location.origin)) {
+      fatal("This account has other addresses, and resetting its password needs one more of them proven. " +
+        "Finish the reset at " + location.origin + ", then sign in here again.", "cancelled");
+      return;
+    }
+    $("title").textContent = "Finishing the reset";
+    $("subtitle").textContent = email;
+    show("");
+    return new Promise(function (resolve, reject) {
+      function onMessage(ev) {
+        if (ev.origin !== window.location.origin || ev.source !== window.parent) return;
+        var d = ev.data || {};
+        if (d.type !== "browserid:recovery_done" || d.id !== recovery.id) return;
+        window.removeEventListener("message", onMessage);
+        // Not finished: the wallet shows what is still missing and keeps
+        // the attempt; this frame is done.
+        if (!d.reset) return resolve();
+        signInWith(pass).then(resolve, reject);
+      }
+      window.addEventListener("message", onMessage);
+      window.parent.postMessage({ type: "browserid:recovery", recovery: recovery }, window.location.origin);
+    });
+  }
+  $("scode-back").addEventListener("click", function () { showLogin(""); });
+  $("scode-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var code = $("scode").value.trim();
+    if (code.length !== 6) { $("scode-err").textContent = "Enter the 6-digit code from the email."; return; }
+    var btn = $("scode-btn");
+    btn.disabled = true;
+    $("scode-err").textContent = "";
+    api("/wsapi/complete_signin_code", { email: email, token: code }).then(function (res) {
+      if (!res.ok || !res.body.success) throw new Error(res.body.reason || "wrong or expired code");
+      return afterPasswordSet(res.body, chosen.pass);
+    }).catch(function (err) {
+      $("scode-err").textContent = String(err.message || err);
+      btn.disabled = false;
+    });
   });
   $("newpass-back").addEventListener("click", function () { showLogin(""); });
   $("newpass-form").addEventListener("submit", function (e) {
@@ -591,23 +654,29 @@
     var btn = $("newpass-btn");
     btn.disabled = true;
     $("newpass-err").textContent = "";
+    if (chosen.cold) {
+      api("/wsapi/stage_signin_code", { email: email, pass: pass }).then(function (res) {
+        if (!res.ok || !res.body.success) throw new Error(res.body.reason || "could not send a code");
+        chosen.pass = pass;
+        $("title").textContent = "Check your email";
+        $("subtitle").textContent = "We sent a 6-digit code to " + email + ".";
+        $("scode").value = "";
+        $("scode-err").textContent = "";
+        $("scode-btn").disabled = false;
+        show("scode-form");
+        $("scode").focus();
+      }).catch(function (err) {
+        $("newpass-err").textContent = String(err.message || err);
+        btn.disabled = false;
+      });
+      return;
+    }
     csrfThen(function (csrf) {
       return api("/wsapi/mailbox_reset", { email: email, pass: pass, csrf: csrf });
     }).then(function (res) {
       if (!res.ok || !res.body.success) throw new Error(res.body.reason || "could not reset the password");
       mailbox.proven = false;  // the proof is spent
-      if (res.body.recovery) {
-        // More addresses on the account must be proven before the reset
-        // applies; this page has no wallet to ask.
-        fatal("This account has other addresses, and resetting its password needs one more of them proven. " +
-          "Finish the reset at " + location.origin + ", then sign in here again.", "cancelled");
-        return;
-      }
-      return api("/wsapi/authenticate_user", { email: email, pass: pass }).then(function (auth) {
-        if (!auth.ok || !auth.body.success) throw new Error(auth.body.reason || "sign-in failed");
-        rememberPasswordUsed();
-        return issueAndDeliver();
-      });
+      return afterPasswordSet(res.body, pass);
     }).catch(function (err) {
       $("newpass-err").textContent = String(err.message || err);
       btn.disabled = false;
@@ -652,17 +721,28 @@
       // reason shows readably instead of a dead button.
     }
     mailbox.plain = info.proof === "smtp";
-    if (ctx.body.authenticated) {
+    if (ctx.body.authenticated && embedded) {
+      // The dialog is the wallet and the person chose this address in it:
+      // that was the gesture. A session that cannot have the address (it
+      // is another account's, or proved something else) starts cold.
+      issueCerts().then(deliver).catch(function (e) {
+        if (e.step_up) { showLogin(""); return; }
+        if (e.reverify) { startReverify(); return; }
+        cold();
+      });
+    } else if (ctx.body.authenticated) {
       showConfirm();
-    } else if (mailbox.plain && !passwordUsedHere()) {
-      // Code first: a new person gets what they expect, and "I have a
-      // password" is one click away. Password first only where this
-      // browser has signed in to the address with one before.
-      startMailboxCode();
     } else {
-      showLogin("");
+      cold();
     }
   }).catch(function () { showLogin(""); });
+  }
+  // Code first: a new person gets what they expect, and "I have a
+  // password" is one click away. Password first only where this browser
+  // has signed in to the address with one before.
+  function cold() {
+    if (mailbox.plain && !passwordUsedHere()) startMailboxCode();
+    else showLogin("");
   }
 
   $("confirm-form").addEventListener("submit", function (e) {

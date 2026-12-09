@@ -49,9 +49,9 @@ test.describe('Reset Password Flow (unified sign-in code)', () => {
     await dialogPage.goto('http://example.com');
     await dialogPage.enterEmail(testEmail);
     await dialogPage.coldToPassword();
-    await expect(dialogPage.page.locator('#forgot-password-link')).toBeVisible();
+    await expect(dialogPage.forgotPasswordLink).toBeVisible();
 
-    await dialogPage.page.click('#forgot-password-link');
+    await dialogPage.forgotPasswordLink.click();
     await dialogPage.waitForScreen('create');
     await expect(dialogPage.createPasswordInput).toBeVisible();
     await expect(dialogPage.confirmPasswordInput).toBeVisible();
@@ -103,12 +103,13 @@ test.describe('Reset Password Flow (unified sign-in code)', () => {
 
     await newPage.fill('#email', testEmail);
     await newPage.click('#email-form button[type="submit"]');
-    await newPage.waitForSelector('#verify-screen.active, #password-screen.active');
-    if (await newPage.locator('#verify-password-link').isVisible()) await newPage.click('#verify-password-link');
-    await newPage.waitForSelector('#password-screen.active');
+    const sf = newPage.frameLocator('#signin-frame');
+    await sf.locator('#mcode-form:visible, #login-form:visible').waitFor();
+    if (await sf.locator('#mcode-password').isVisible()) await sf.locator('#mcode-password').click();
+    await sf.locator('#login-form').waitFor();
 
-    await newPage.fill('#password', newPassword);
-    await newPage.click('#password-form button[type="submit"]');
+    await sf.locator('#password').fill(newPassword);
+    await sf.locator('#login-btn').click();
 
     // Should succeed
     await newPage.waitForSelector('#success-screen.active');
@@ -161,16 +162,17 @@ test.describe('Reset Password Flow (unified sign-in code)', () => {
 
     await newPage.fill('#email', testEmail);
     await newPage.click('#email-form button[type="submit"]');
-    await newPage.waitForSelector('#verify-screen.active, #password-screen.active');
-    if (await newPage.locator('#verify-password-link').isVisible()) await newPage.click('#verify-password-link');
-    await newPage.waitForSelector('#password-screen.active');
+    const sf = newPage.frameLocator('#signin-frame');
+    await sf.locator('#mcode-form:visible, #login-form:visible').waitFor();
+    if (await sf.locator('#mcode-password').isVisible()) await sf.locator('#mcode-password').click();
+    await sf.locator('#login-form').waitFor();
 
-    await newPage.fill('#password', oldPassword);
-    await newPage.click('#password-form button[type="submit"]');
+    await sf.locator('#password').fill(oldPassword);
+    await sf.locator('#login-btn').click();
 
     // Should show error
-    await expect(newPage.locator('#password-error')).toBeVisible();
-    await expect(newPage.locator('#password-error')).toContainText('Invalid credentials');
+    await expect(sf.locator('#login-err')).toBeVisible();
+    await expect(sf.locator('#login-err')).toContainText('Invalid credentials');
 
     await newPage.close();
   });

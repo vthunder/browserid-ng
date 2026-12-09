@@ -5,7 +5,7 @@ status: in-progress
 type: feature
 priority: high
 created_at: 2026-12-08T22:59:30Z
-updated_at: 2026-12-08T23:51:59Z
+updated_at: 2026-12-09T00:10:48Z
 parent: browserid-ng-9yyk
 ---
 
@@ -68,8 +68,17 @@ Fits the spec as: the sign-in page for a first proof or adding the device; key-s
 ## Slices
 
 - [x] 1. Sign-in page embeddable by the dialog (same origin), returns certs to it, reuses the browser's holder (optional holder fragment param, fallback-idp §3.1/§3.2)
-- [ ] 2. Dialog embeds the page for password, mailed code, add-this-browser, reset; page gains cold forgot-password and reset by proofs; /account signs in through the dialog; dialog screens deleted
+- [x] 2. Dialog embeds the page for password, mailed code, add-this-browser, reset (signInAtIssuer); page gained choose-a-password by mailed code and hands reset-by-proofs to the embedding wallet; /account signs in through the dialog; dialog's verify/create screens and their code deleted (2026-12-09)
+- [ ] 2b. scripts/v2-rehearsal (sign-in.mjs, mingo-post.mjs, chain-post.mjs) and scripts/e2e/*.mjs still drive the deleted screens; update before using them on staging
+- [ ] 2c. Registry-login page vs the sign-in page's add-this-device step: decide how they become one (the dialog's enrol screen and proveIdentities remain for now)
 - [ ] 3. Google and Bluesky through the page, with the blocked-popup fallback
 - [ ] 4. Add an address through the page
 - [ ] 5. Account reads on key-signed calls (roster with derived_from/agent, holders prefix, attach for primaries); spec + registrar
 - [ ] 6. Delete the cookie endpoints only the dialog used; dialog no longer depends on a session cookie
+
+## Notes from slice 2
+
+- Embedded, the page skips its 'Authorize this device?' click on a live session (choosing the address in the wallet was the gesture) and falls to the cold steps when that session cannot have the address.
+- The dialog's password screen survives only as the confirm before linking Google/Bluesky (slice 3 removes it).
+- The cookie still exists after the page signs in (same origin), so everything after sign-in works as before; slices 5 and 6 remove that dependence.
+- A browser that signs in at /account now holds certs for the address (it used to hold a login key only).

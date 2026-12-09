@@ -39,6 +39,7 @@ async function stubTransitionNoPassword(page, email: string) {
       contentType: 'application/json',
       body: JSON.stringify({
         type: 'secondary',
+        proof: 'smtp',
         state: 'transition_no_password',
         issuer: 'localhost',
         disabled: false,
@@ -64,8 +65,7 @@ test.describe('transition_no_password routing (gg5s / 8gqm)', () => {
     await page.click('#email-form button[type="submit"]');
 
     // A mailed code, with no password to choose (bean 71vt).
-    await expect(page.locator('#verify-screen')).toHaveClass(/active/, { timeout: 10000 });
-    await expect(page.locator('#verify-lead-mailbox')).toBeVisible();
+    await expect(page.frameLocator('#signin-frame').locator('#mcode-form')).toBeVisible({ timeout: 10000 });
 
     // The regression guard: no set-password screen exists any more.
     await expect(page.locator('#set-password-screen')).toHaveCount(0);

@@ -142,3 +142,19 @@ export function generateTestEmail(): string {
 export function generateTestPassword(): string {
   return 'TestPassword123!';
 }
+
+/**
+ * From the signed-out /account page: the address, then the dialog signs in
+ * (bean wmcl) with the account password on the embedded sign-in page and
+ * returns to /account.
+ */
+export async function accountPasswordSignIn(page: any, email: string, pass: string) {
+  await page.fill('#si-email', email);
+  await page.click('#si-btn');
+  const sf = page.frameLocator('#signin-frame');
+  await sf.locator('#mcode-form:visible, #login-form:visible').waitFor({ timeout: 15000 });
+  if (await sf.locator('#mcode-password').isVisible()) await sf.locator('#mcode-password').click();
+  await sf.locator('#password').fill(pass);
+  await sf.locator('#login-btn').click();
+  await page.waitForURL((u: URL) => u.pathname === '/account', { timeout: 20000 });
+}

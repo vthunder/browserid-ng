@@ -514,13 +514,13 @@ test.describe('fallback device-authorize: embedded by the dialog', () => {
   test('binds the holder the wallet names, when it is the account\'s', async ({ context, page, baseURL }) => {
     const email = `embed-holder-${Date.now()}@example.com`;
     await createAccount(context, baseURL!, email);
-    // The password once; after that the live session asks for one click.
+    // The password once; after that the live session is enough.
     let signedIn = false;
     const issue = async (holder?: string) => {
       const frame = await embed(page, baseURL!, email, holder);
-      if (signedIn) {
-        await frame.locator('#confirm-btn').click();
-      } else {
+      // Signed in, the embedded page issues at once: choosing the address
+      // in the wallet was the gesture.
+      if (!signedIn) {
         await frame.locator('#mcode-password').click();
         await frame.locator('#password').fill(PASSWORD);
         await frame.locator('#login-btn').click();

@@ -56,10 +56,9 @@
       </div>
     </section>
 
-    <!-- Password Entry Screen. Two modes (showPasswordScreen): "Welcome
-         back" for flows that know the account exists, and a neutral
-         optimistic mode for cold sign-in where existence is deliberately
-         unknown (audit M7) — the code hatch covers everyone else. -->
+    <!-- Password confirm before a Google or Bluesky sign-in is linked to an
+         address that has a password (kts0). Every other password step is
+         the embedded sign-in page's (bean wmcl). -->
     <section id="password-screen" class="screen">
       <div class="content">
         <div class="brand-row"><div class="brand-mark"></div><span>browserid</span></div>
@@ -83,101 +82,9 @@
             <button type="submit" class="primary">Sign in</button>
             <button type="button" class="back">Back</button>
           </div>
-
-          <p class="link-row" id="forgot-password-row" style="margin-bottom:0">
-            <a href="#" id="forgot-password-link">Forgot your password?</a>
-          </p>
-          <p class="link-row" id="email-code-row" style="margin-bottom:0" hidden>
-            <a href="#" id="email-code-link">No password, or new here? Email me a code</a>
-          </p>
         </form>
       </div>
     </section>
-
-    <!-- Sign-in Code Screen: the optimistic password screen's escape hatch.
-         Deliberately neutral copy — whether the address is brand new or an
-         existing account resetting its password is resolved server-side
-         after the mailed code (audit M7). -->
-    <section id="create-screen" class="screen">
-      <div class="content">
-        <div class="brand-row"><div class="brand-mark"></div><span>browserid</span></div>
-        <h2 id="create-title">Get a sign-in code</h2>
-        <p style="margin-bottom:4px" id="create-lead">Choose a password, and we'll email a code to</p>
-        <p class="email-display"></p>
-
-        <form id="create-form">
-          <div class="form-group">
-            <label for="create-password">Choose a password</label>
-            <input type="password" id="create-password" name="password"
-                   placeholder="8+ characters"
-                   autocomplete="new-password"
-                   minlength="8"
-                   maxlength="80"
-                   required>
-            <div class="error" id="create-password-error"></div>
-          </div>
-
-          <div class="form-group">
-            <label for="confirm-password">Confirm password</label>
-            <input type="password" id="confirm-password" name="confirm-password"
-                   placeholder="Same again"
-                   autocomplete="new-password"
-                   required>
-            <div class="error" id="confirm-password-error"></div>
-          </div>
-
-          <div class="button-row">
-            <button type="submit" class="primary" id="create-submit">Email me a code</button>
-            <button type="button" class="back">Back</button>
-          </div>
-        </form>
-      </div>
-    </section>
-
-    <!-- Verification Code Screen (create-account / SMTP-fallback path) -->
-    <section id="verify-screen" class="screen">
-      <div class="content">
-        <div class="brand-row"><div class="brand-mark"></div><span>browserid</span></div>
-        <h2>Check your email</h2>
-        <!-- Two leads: the code that confirms a chosen password (reset or
-             sign-up with a password), and the cold first step for a plain
-             mailbox (bean zjyw), where the code is the whole sign-in for a
-             new person and the password is one link away for the rest. -->
-        <p id="verify-lead-classic">Your address has no email provider that vouches for it directly, so we
-           verify it the classic way — we sent a code to
-           <span class="email-display"></span>.</p>
-        <p id="verify-lead-mailbox" hidden>We sent a 6-digit code to
-           <span class="email-display"></span>. Enter it to sign in.
-           New here? That's all you need.</p>
-
-        <form id="verify-form">
-          <div class="form-group">
-            <label for="verification-code">Verification code</label>
-            <input type="text" id="verification-code" name="code"
-                   placeholder="000000"
-                   pattern="[0-9]{6}"
-                   maxlength="6"
-                   autocomplete="one-time-code"
-                   inputmode="numeric"
-                   required>
-            <div class="error" id="verify-error"></div>
-          </div>
-
-          <div class="button-row">
-            <button type="submit" class="primary">Verify</button>
-            <button type="button" class="back">Back</button>
-          </div>
-          <p class="link-row" id="verify-password-row" style="margin-bottom:0" hidden>
-            <a href="#" id="verify-password-link">I have a password</a>
-          </p>
-        </form>
-      </div>
-    </section>
-
-    <!-- The classic reset screens were retired with the stage_reset lane
-         (M7, browserid-ng-8gqm): forgot-password now runs through the
-         sign-in-code screen above — new password up front, mailed code to
-         confirm, one enumeration-safe lane. -->
 
     <!-- Email Selection Screen (for signed-in users). User addresses as a
          radio card; agent identities in a collapsed section below — one radio
@@ -462,6 +369,12 @@
 
     <section id="provision-screen" class="screen">
       <iframe id="provision-frame" title="Approve an agent" style="border:0; width:100%; height:100%; min-height:640px; display:block; background:#fff"></iframe>
+    </section>
+
+    <!-- The issuer's sign-in page, embedded (bean wmcl): password, mailed
+         code, adding this browser, choosing or resetting a password. -->
+    <section id="signin-screen" class="screen">
+      <iframe id="signin-frame" title="Sign in" style="border:0; width:100%; height:100%; min-height:560px; display:block; background:#fff"></iframe>
     </section>
 
     <section id="success-screen" class="screen">

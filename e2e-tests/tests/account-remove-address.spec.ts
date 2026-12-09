@@ -4,7 +4,7 @@
  * confirmation; the identity leaves the account (on hold) and disappears from
  * the list. The last address has no remove control.
  */
-import { test, expect, generateTestEmail, generateTestPassword } from '../fixtures/test-helpers';
+import { test, expect, generateTestEmail, generateTestPassword, accountPasswordSignIn } from '../fixtures/test-helpers';
 
 const baseUrl = process.env.BROKER_URL || 'http://localhost:3000';
 
@@ -19,10 +19,7 @@ async function createAccount(request: any, email: string, pass: string) {
 // Sign in on /account via its own form (session cookie + registry login key).
 async function signIn(page: any, email: string, pass: string) {
   await page.goto(`${baseUrl}/account`);
-  await page.fill('#si-email', email);
-  await page.click('#si-btn');
-  await page.fill('#si-pass', pass);
-  await page.click('#si-btn');
+  await accountPasswordSignIn(page, email, pass);
   await expect(page.locator('#app')).toBeVisible({ timeout: 10000 });
 }
 

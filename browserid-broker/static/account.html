@@ -302,7 +302,7 @@
 
 <div id="gate" class="signwrap"><div class="signcard"><p class="lead" style="margin:0">Checking your session…</p></div></div>
 
-<!-- Sign-in / create — email-first: one field, then discover what to ask. -->
+<!-- Signed out: the address, then the dialog signs in (bean wmcl). -->
 <div id="signin" class="signwrap" hidden>
   <div class="signcard">
     <h2>Sign in</h2>
@@ -310,27 +310,10 @@
     <form id="signin-form">
       <label for="si-email">Email</label>
       <input id="si-email" type="email" autocomplete="username" required>
-      <div id="si-pass-block" hidden>
-        <label for="si-pass" id="si-pass-label">Password</label>
-        <input id="si-pass" type="password" autocomplete="current-password">
-      </div>
-      <div id="si-code-block" hidden>
-        <label for="si-code">6-digit code (check your email)</label>
-        <input id="si-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000">
-        <div id="si-newpass-wrap" hidden>
-          <label for="si-newpass">Choose a password</label>
-          <input id="si-newpass" type="password" autocomplete="new-password" minlength="8" maxlength="80">
-        </div>
-        <p class="status muted" id="si-resend-wrap" hidden style="margin:0 0 12px">
-          Didn't get it? Check spam, or <a href="#" id="si-resend">resend the code</a><span id="si-resend-timer"></span>.
-        </p>
-      </div>
       <div style="display:flex;flex-direction:column;gap:9px">
         <button type="submit" class="pv-btn" id="si-btn">Continue</button>
-        <button type="button" class="pv-ghost" id="si-back" hidden>Use a different email</button>
       </div>
       <p class="status" id="si-status"></p>
-      <p class="status muted" id="si-alt" hidden style="margin-bottom:0"></p>
     </form>
   </div>
 </div>
@@ -1626,147 +1609,21 @@ $('del-go').onclick = async () => {
 };
 
 // -------- sign-in (direct visit while signed out) --------
-let siMode = 'email';
-let siPendingPass = '';
-function siShow(mode, opts) {
-  opts = opts || {};
-  siMode = mode;
-  $('si-pass-block').hidden   = !(mode === 'login' || mode === 'create');
-  $('si-code-block').hidden   = !(mode === 'create-code' || mode === 'reset-code');
-  $('si-newpass-wrap').hidden = (mode !== 'reset-code');
-  $('si-resend-wrap').hidden  = !(mode === 'create-code' || mode === 'reset-code');
-  $('si-email').readOnly = (mode !== 'email');
-  $('si-back').hidden = (mode === 'email');
-  $('si-pass').autocomplete = (mode === 'create') ? 'new-password' : 'current-password';
-  if (opts.lead !== undefined) $('si-lead').textContent = opts.lead;
-  $('si-btn').textContent = opts.btn || 'Continue';
-  if (opts.passLabel) $('si-pass-label').textContent = opts.passLabel;
-  const alt = $('si-alt');
-  if (opts.alt) { alt.innerHTML = opts.alt; alt.hidden = false; } else { alt.hidden = true; }
-  $('si-status').textContent = '';
-  const focusId = { email:'si-email', login:'si-pass', create:'si-pass',
-                    'create-code':'si-code', 'reset-code':'si-code' }[mode];
-  if (focusId) $(focusId).focus();
-}
-function siMuted(m) { $('si-status').className = 'status muted'; $('si-status').textContent = m; }
-function siErr(m)   { $('si-status').className = 'status err';   $('si-status').textContent = m; }
-
-// Resend the emailed code, throttled to one per 5 minutes.
-const SI_RESEND_COOLDOWN_MS = 5 * 60 * 1000;
-let siResendReadyAt = 0, siResendTimer = null;
-function siTickResend() {
-  const link = $('si-resend'), timer = $('si-resend-timer');
-  const remain = Math.ceil((siResendReadyAt - Date.now()) / 1000);
-  if (remain > 0) {
-    link.style.pointerEvents = 'none'; link.style.opacity = '.5';
-    timer.textContent = ` (again in ${Math.floor(remain / 60)}:${String(remain % 60).padStart(2, '0')})`;
-  } else {
-    link.style.pointerEvents = ''; link.style.opacity = ''; timer.textContent = '';
-    if (siResendTimer) { clearInterval(siResendTimer); siResendTimer = null; }
-  }
-}
-function siStartResendCooldown() {
-  siResendReadyAt = Date.now() + SI_RESEND_COOLDOWN_MS;
-  siTickResend();
-  if (siResendTimer) clearInterval(siResendTimer);
-  siResendTimer = setInterval(siTickResend, 1000);
-}
-$('si-resend').onclick = async (ev) => {
-  ev.preventDefault();
-  if (Date.now() < siResendReadyAt) return;
-  const email = $('si-email').value.trim();
-  try {
-    if (siMode === 'create-code') await post('/wsapi/stage_signin_code', { email, pass: siPendingPass });
-    else return;
-    siMuted('Code resent — check your email (and spam).');
-    siStartResendCooldown();
-  } catch (e) { siErr(e.message); }
-};
-$('si-back').onclick = () => {
-  $('si-pass').value = ''; $('si-code').value = ''; $('si-newpass').value = ''; siPendingPass = '';
-  siShow('email', { lead: "Enter your email — we'll sign you in or set you up.", btn: 'Continue' });
-};
-async function siDiscover(email) {
-  siMuted('Checking…');
-  const info = await api(`/wsapi/address_info?email=${encodeURIComponent(email)}`);
-  if (info.type === 'primary') {
-    // Primary sign-in needs a cross-origin access-cert mint, which this
-    // page's strict CSP (connect 'self') blocks. Route it through the dialog:
-    // it establishes the broker session and redirects back here.
-    siMuted(`Redirecting to ${info.issuer} to sign in…`);
-    const origin = location.origin;
-    location.assign('/dialog/dialog.html?rp_redirect=1'
-      + '&rp_origin=' + encodeURIComponent(origin)
-      + '&return_to=' + encodeURIComponent(origin + '/account')
-      + '&login_hint=' + encodeURIComponent(email)
-      + '&state=acct');
-    return;
-  }
-  if (info.proof === 'oidc' || info.proof === 'atproto') {
-    // Bridge-vouched domain (kts0): the ceremony (Google / Bluesky) runs in
-    // the dialog — this page's strict CSP can't host it, and the dialog owns
-    // the claim/step-up/link choreography for every state. Same hop as
-    // primaries: the dialog establishes the broker session and returns here.
-    siMuted(`Redirecting to ${info.proof === 'oidc' ? 'Google' : 'Bluesky'} sign-in…`);
-    const origin = location.origin;
-    location.assign('/dialog/dialog.html?rp_redirect=1'
-      + '&rp_origin=' + encodeURIComponent(origin)
-      + '&return_to=' + encodeURIComponent(origin + '/account')
-      + '&login_hint=' + encodeURIComponent(email)
-      + '&state=acct');
-    return;
-  }
-  // Plain-mailbox domain. This page is only reachable signed out, so the
-  // server withholds account state (audit M7) — ask for a password without
-  // asserting the account exists; the code hatch covers everyone else (new,
-  // password-less, or forgotten — resolved server-side after the code).
-  siShow('login', { lead: `Enter your password for ${email}.`,
-    btn: 'Sign in', passLabel: 'Password',
-    alt: `<a href="#" id="si-code-link">No password, forgot it, or new here? Email me a code</a>` });
-  $('si-code-link').onclick = (ev) => {
-    ev.preventDefault();
-    siShow('create', { lead: `Choose a password — we'll email a code to ${email} to confirm it's yours.`,
-      btn: 'Email me a code', passLabel: 'Choose a password (8+ characters)' });
-  };
-}
-$('signin-form').onsubmit = async (e) => {
+// Signing in is the dialog's job, here as on any site (bean wmcl): it runs
+// the sign-in for whatever kind of address this is, adds this browser to
+// the account, and returns here with the session in place.
+$('signin-form').onsubmit = (e) => {
   e.preventDefault();
   const email = $('si-email').value.trim();
   if (!email) return;
-  try {
-    if (siMode === 'email') { await siDiscover(email); return; }
-    if (siMode === 'login') {
-      siMuted('Signing in…');
-      await post('/wsapi/authenticate_user', { email, pass: $('si-pass').value, ephemeral: false });
-      await registryLoginWithPassword($('si-pass').value);
-      location.reload(); return;
-    }
-    if (siMode === 'create') {
-      // Unified sign-in code (dw35): the server creates the account or
-      // resets the existing password after the code proves the mailbox.
-      const pass = $('si-pass').value;
-      siMuted('Emailing a code…');
-      await post('/wsapi/stage_signin_code', { email, pass });
-      siPendingPass = pass;
-      siShow('create-code', { lead: `Almost there — enter the code we emailed to ${email}.`, btn: 'Confirm & sign in' });
-      siStartResendCooldown();
-      return;
-    }
-    if (siMode === 'create-code') {
-      siMuted('Confirming…');
-      const done = await post('/wsapi/complete_signin_code', { email, token: $('si-code').value.trim() });
-      if (done && done.recovery) {
-        // A reset on a multi-identity account waits for more proofs (yz4y);
-        // the sign-in dialog finishes it — sign in with one of these there.
-        const hints = (done.recovery.hints || []).join(', ');
-        siErr(`To finish resetting your password, also sign in with ${hints} using the browserid sign-in on any site, within 30 minutes.`);
-        return;
-      }
-      await post('/wsapi/authenticate_user', { email, pass: siPendingPass, ephemeral: false });
-      await registryLoginWithPassword(siPendingPass);
-      location.reload(); return;
-    }
-  } catch (err) { siErr(err.message); }
+  $('si-status').className = 'status muted';
+  $('si-status').textContent = 'Opening sign-in…';
+  const origin = location.origin;
+  location.assign('/dialog/dialog.html?rp_redirect=1'
+    + '&rp_origin=' + encodeURIComponent(origin)
+    + '&return_to=' + encodeURIComponent(origin + '/account')
+    + '&login_hint=' + encodeURIComponent(email)
+    + '&state=acct');
 };
 
 // -------- registry session (registry-api-v1) --------
@@ -1776,17 +1633,6 @@ $('signin-form').onsubmit = async (e) => {
 // page, stored_key from then on. The cookie session still serves the
 // issuer role (addresses, password, certs issued here); registry data is
 // read and managed under this session.
-async function registryLoginWithPassword(password) {
-  // Right after a password sign-in: the password is in hand, so log in to
-  // the registry now and mint the login key before the page reloads.
-  let ctx; try { ctx = await api('/wsapi/session_context'); } catch { return; }
-  if (!ctx.account) return;
-  window.Registry.configureKeyless({ account: ctx.account, password });
-  // …and have the cookie session admitted (bean 160l): bound to the key,
-  // so the reload can read and manage the account.
-  try { await window.Registry.ensure(); await window.Registry.admitSession(); }
-  catch (e) { console.warn('registry login:', e.message || e); }
-}
 // Establish the registry session this page holds as its own device:
 // headless by this browser's login key, and the cookie session ADMITTED
 // under it (bean 160l) — the broker answers the address list only to a
@@ -1960,7 +1806,8 @@ async function boot() {
     } catch (e) { /* private mode */ }
     let relogin = false;
     try { relogin = sessionStorage.getItem('acct-relogin') === '1'; sessionStorage.removeItem('acct-relogin'); } catch (e) { /* private mode */ }
-    siShow('email', { lead: relogin ? 'Please sign in again to manage this account.' : "Enter your email — we'll sign you in or set you up.", btn: 'Continue' });
+    if (relogin) $('si-lead').textContent = 'Please sign in again to manage this account.';
+    $('si-email').focus();
     return;
   }
   account.csrf = ctx.csrf_token;

@@ -5,6 +5,7 @@
  * paired provisioning, warrant consent, the guestbook RP.
  */
 import { test, expect } from '@playwright/test';
+import { accountPasswordSignIn } from '../fixtures/test-helpers';
 import { requestWarrants } from '../../sdk/agent/index.mjs';
 import { bootstrapAgent } from './helpers/agent-bootstrap';
 
@@ -24,10 +25,7 @@ async function createAccount(request: any) {
 
 async function signIn(page: any, email: string, pass: string) {
   await page.goto(`${baseUrl}/account`);
-  await page.fill('#si-email', email);
-  await page.click('#si-btn');
-  await page.fill('#si-pass', pass);
-  await page.click('#si-btn');
+  await accountPasswordSignIn(page, email, pass);
   await expect(page.locator('#app')).toBeVisible({ timeout: 10000 });
 }
 

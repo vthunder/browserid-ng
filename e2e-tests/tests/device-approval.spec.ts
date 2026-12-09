@@ -6,6 +6,7 @@
  * device's return URL. A wrong code is refused in place; deny ends it.
  */
 import { test, expect } from '@playwright/test';
+import { accountPasswordSignIn } from '../fixtures/test-helpers';
 
 const baseUrl = process.env.BROKER_URL || 'http://localhost:3000';
 
@@ -21,10 +22,7 @@ async function createAccount(request: any) {
 }
 
 async function signIn(page: any, email: string, pass: string) {
-  await page.fill('#si-email', email);
-  await page.click('#si-btn');
-  await page.fill('#si-pass', pass);
-  await page.click('#si-btn');
+  await accountPasswordSignIn(page, email, pass);
   await expect(page.locator('#app')).toBeVisible({ timeout: 10000 });
 }
 

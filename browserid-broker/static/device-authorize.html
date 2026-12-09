@@ -61,8 +61,10 @@
       <div class="err" id="notmine-err"></div>
     </div>
 
-    <!-- Forgot the password, with the mailbox already proven: only the new
-         password is asked for. -->
+    <!-- A chosen password: with the mailbox already proven only the new
+         password is asked for; cold, a mailed code confirms it (the same
+         steps for a new person, an account with no password, and a
+         forgotten one). -->
     <form id="newpass-form" class="hidden">
       <label for="newpass">New password</label>
       <input type="password" id="newpass" placeholder="8+ characters" autocomplete="new-password" minlength="8" maxlength="80" />
@@ -71,6 +73,14 @@
       <button type="submit" id="newpass-btn">Reset password</button>
       <button type="button" class="secondary" id="newpass-back">Back</button>
       <div class="err" id="newpass-err"></div>
+    </form>
+
+    <form id="scode-form" class="hidden">
+      <label for="scode">6-digit code</label>
+      <input id="scode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" />
+      <button type="submit" id="scode-btn">Continue</button>
+      <button type="button" class="secondary" id="scode-back">Back</button>
+      <div class="err" id="scode-err"></div>
     </form>
 
     <!-- Bridge-verified identities (Google / Bluesky): the proof runs at the
