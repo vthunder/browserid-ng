@@ -1056,15 +1056,21 @@
     showError('Sign-in with your email provider failed: ' + reason);
   }
 
-  async function recordParentHint(email) {
+  async function recordParentHint(email, pair) {
     if (!state.parentHint || !state.provisionEmail) return;
     if (String(state.provisionEmail).toLowerCase() !== String(email).toLowerCase()) return;
     if (state.parentHint === String(email).toLowerCase()) return;
     let rpHost = null;
     try { rpHost = new URL(state.origin).hostname.toLowerCase(); } catch (e) { return; }
     if ((email.split('@')[1] || '').toLowerCase() !== rpHost) return;
+    // Recorded with the identity's certs, on this browser's login key
+    // (registry-api-v1 §5.2.4 `derived_from`). The registry refuses a
+    // parent that is not this account's.
     try {
-      await apiCall('/wsapi/set_parent', 'POST', { email, parent_email: state.parentHint });
+      await Registry.attachCerts(email, [
+        { cert: pair.device.cert, privateKey: pair.device.privateKey },
+        { cert: pair.config.cert, privateKey: pair.config.privateKey },
+      ], state.parentHint);
     } catch (e) { console.warn('browserid: parent link not recorded:', (e && e.message) || e); }
   }
 
@@ -2298,9 +2304,9 @@
       }
     }
     const presentation = await buildPresentation(pair, issuer, mintUrl, email);
-    // Account-wide, so only once the registry step above admitted this
-    // browser (bean 160l): the parent link for a derived identity.
-    await recordParentHint(email);
+    // The parent link for a derived identity, once the registry step above
+    // has this browser's login session.
+    await recordParentHint(email, pair);
     storeLoggedInState(state.origin, email);
     state.email = email;
     // Kept for the signing-grant consent path: the record is signed with THIS

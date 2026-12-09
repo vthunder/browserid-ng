@@ -5,7 +5,7 @@ status: in-progress
 type: feature
 priority: high
 created_at: 2026-12-08T22:59:30Z
-updated_at: 2026-12-09T00:57:29Z
+updated_at: 2026-12-09T11:05:32Z
 parent: browserid-ng-9yyk
 ---
 
@@ -104,3 +104,7 @@ Still on the cookie (rest of slice 5, then 6):
 - list_emails for proof classes only (keystore hygiene and the smtp-to-Google nudge); decided replacement: cert provenance vs address_info
 - session_context: brokerDomain at start-up, the in-progress check in completeSignIn/sessionOwnsEmail
 - /device/issue cookie fallback in issueDevicePair, registry_login*, recovery_proofs, logout in the admission-failure path
+
+## Slice 5, parent link (2026-12-09)
+
+The dialog records what a derived identity rides on with the key-signed attach (derived_from) in place of the cookie call /wsapi/set_parent. Server side was already there and tested (attach_records_what_an_identity_rides_on_and_the_roster_says_so). No local browser test is possible: it needs a second issuer, and local tests run with DNS discovery off. Checked on staging with scripts/v2-rehearsal/mingo-post.mjs MODE=handle.
