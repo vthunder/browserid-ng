@@ -125,6 +125,19 @@ try {
   log("signed in as:", await page.evaluate(() => localStorage.getItem("mingo_email")));
   await shot(page, "signed-in");
 
+  // What the broker's registry now says about this browser's account, read
+  // with the browser's own login key: each address and what it rides on.
+  {
+    const rp = await context.newPage();
+    await rp.goto(`${BROKER}/common/js/keystore.js`);
+    await rp.addScriptTag({ url: "/common/js/keystore.js" });
+    await rp.addScriptTag({ url: "/common/js/registry-session.js" });
+    const roster = await rp.evaluate(() => window.Registry.openStored(true)).catch((e) => `error: ${e}`);
+    log("roster:", JSON.stringify(roster));
+    await rp.close();
+  }
+  if (STOP === "handle") process.exit(0);
+
   await page.goto(`${APP}/#/c/cooks`);
   await page.waitForSelector("#join, #newpost", { timeout: 30000 }).catch(async () => {
     await shot(page, "community-not-shown");
