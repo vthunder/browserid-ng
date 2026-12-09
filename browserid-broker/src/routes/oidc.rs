@@ -393,6 +393,51 @@ where
     let session = super::session::get_session_from_cookies(cookies, state.session_store.as_ref());
 
     let existing = state.user_store.get_email(email)?;
+    // A Google sign-in shows control of the mailbox, exactly as a mailed
+    // code does (fallback-idp-api-v1 §3.2), so on a password account's
+    // mail-proven address it does what the code does: it acts for the
+    // account when the one proof meets the account's add-a-device rule, and
+    // otherwise opens an identity session for the address, from which the
+    // person gives the password, resets it, or has another device approve.
+    // A session that has shown no more than a mailbox itself (unadmitted,
+    // no password) is in the same position as no session.
+    let session_vouches = |s: &crate::store::Session| s.admitted() || s.level == crate::store::SessionLevel::Full;
+    if let Some(rec) = &existing {
+        let own_or_cold = match &session {
+            None => true,
+            Some(s) => s.user_id == rec.user_id && !session_vouches(s),
+        };
+        let same_subject = rec.proof == ProofMethod::Oidc
+            && rec.proof_subject.as_deref() == Some(verified.proof_subject.as_str());
+        if own_or_cold
+            && !same_subject
+            && rec.proof == ProofMethod::Smtp
+            && state.user_store.has_password(rec.user_id)?
+        {
+            let met = crate::account_auth::evaluate(
+                state.user_store.as_ref(),
+                rec.user_id,
+                &[crate::account_auth::Proof::Identity(email.to_lowercase())],
+            )?
+            .met;
+            if !met {
+                if let Some(s) = &session {
+                    state.session_store.delete(&s.id).ok();
+                }
+                let identity = state.session_store.create(
+                    rec.user_id,
+                    crate::store::SessionLevel::Lightweight,
+                    vec![email.to_string()],
+                )?;
+                super::session::set_session_cookie(
+                    cookies,
+                    &identity.id.0,
+                    super::session::cookie_secure(&state.domain),
+                );
+                return Err(BrokerError::PasswordRequired);
+            }
+        }
+    }
     let user_id = match (&session, &existing) {
         // Adding to the signed-in account (possibly re-proving).
         (Some(s), Some(rec)) if rec.user_id == s.user_id => s.user_id,
@@ -443,9 +488,11 @@ where
                 && rec.proof_subject.as_deref() == Some(verified.proof_subject.as_str());
             if same_subject {
                 rec.user_id
-            } else if state.user_store.has_password(rec.user_id)? {
+            } else if rec.proof != ProofMethod::Smtp && state.user_store.has_password(rec.user_id)? {
                 return Err(BrokerError::PasswordRequired);
             } else if rec.proof == ProofMethod::Smtp {
+                // Passwordless, or a password account whose rule this one
+                // proof meets (checked above).
                 rec.user_id
             } else {
                 let fresh = state.user_store.create_user_no_password()?;

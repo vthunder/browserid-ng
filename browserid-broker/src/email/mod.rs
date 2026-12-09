@@ -13,6 +13,12 @@ pub trait EmailSender: Send + Sync {
 
     /// Send a password reset code to an email address
     fn send_password_reset(&self, email: &str, code: &str) -> Result<(), String>;
+
+    /// Tell an address on the account that the account's password was just
+    /// reset. Carries no code and no link.
+    fn send_password_changed(&self, _email: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Allow using Box<dyn EmailSender> as an EmailSender
@@ -23,6 +29,10 @@ impl EmailSender for Box<dyn EmailSender> {
 
     fn send_password_reset(&self, email: &str, code: &str) -> Result<(), String> {
         (**self).send_password_reset(email, code)
+    }
+
+    fn send_password_changed(&self, email: &str) -> Result<(), String> {
+        (**self).send_password_changed(email)
     }
 }
 
@@ -68,6 +78,10 @@ impl<S: EmailSender> EmailSender for MailAndLog<S> {
     fn send_password_reset(&self, email: &str, code: &str) -> Result<(), String> {
         self.mail.send_password_reset(email, code)?;
         self.log.send_password_reset(email, code)
+    }
+
+    fn send_password_changed(&self, email: &str) -> Result<(), String> {
+        self.mail.send_password_changed(email)
     }
 }
 

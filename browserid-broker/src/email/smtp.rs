@@ -161,6 +161,17 @@ impl EmailSender for SmtpEmailSender {
         tracing::info!(identity = %crate::crypto::log_id(email), "Password reset email sent");
         Ok(())
     }
+
+    fn send_password_changed(&self, email: &str) -> Result<(), String> {
+        let body = "The password for your browserid.me account was just reset.\n\n\
+             Every browser and device signed in to the account was signed out.\n\n\
+             If this was you, there is nothing to do. If it was not, someone who can \
+             read one of the account's mailboxes did this: secure that mailbox, then \
+             reset the password again from the sign-in page.";
+        self.send_email(email, "Your browserid.me password was reset", body)?;
+        tracing::info!(identity = %crate::crypto::log_id(email), "Password reset notice sent");
+        Ok(())
+    }
 }
 
 #[cfg(test)]

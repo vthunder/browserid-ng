@@ -33,7 +33,7 @@ fn make_server() -> (TestServer, MockEmailSender, KeyPair) {
     );
     state.agent_provisioning_enabled = true;
     let server = TestServer::new(routes::create_router(Arc::new(state))).unwrap();
-    (server, MockEmailSender { sent: email_sender.sent.clone() }, keypair)
+    (server, MockEmailSender { sent: email_sender.sent.clone(), notices: email_sender.notices.clone() }, keypair)
 }
 
 #[tokio::test]

@@ -60,7 +60,7 @@ fn rig() -> Rig {
     state.idp_host = IDP_HOST.to_string();
     state.tenant_keystore = Some(KeystoreKey::from_env_value(&"ab".repeat(32)).unwrap());
     let server = TestServer::new(routes::create_router(Arc::new(state))).unwrap();
-    Rig { server, sender: MockEmailSender { sent: sender.sent.clone() }, idp, store }
+    Rig { server, sender: MockEmailSender { sent: sender.sent.clone(), notices: sender.notices.clone() }, idp, store }
 }
 
 /// A cookie-surface call: optional session cookie, JSON body.

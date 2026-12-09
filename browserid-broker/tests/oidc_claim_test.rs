@@ -157,6 +157,16 @@ async fn oidc_context() -> (TestContext, MockGoogle) {
     (ctx, mock)
 }
 
+/// A password account holding `email` as a mail-proven address, as accounts
+/// made before Google sign-in covered the domain are. (A mailed code is
+/// refused for a gmail address once Google sign-in is on.)
+fn mail_proven_account(ctx: &TestContext, email: &str, pass: &str) -> browserid_broker::store::UserId {
+    let hash = browserid_broker::crypto::hash_password(pass).unwrap();
+    let uid = ctx.user_store.create_user(&hash).unwrap();
+    ctx.user_store.add_email(uid, email, true).unwrap();
+    uid
+}
+
 /// Begin the claim: GET /oidc/claim, then pull the `state`/`nonce` the
 /// broker put in the Google authorization URL, plus the flow-binding cookie.
 async fn begin_claim(
@@ -456,14 +466,16 @@ async fn signed_in_claim_attaches_to_the_session_account() {
 
 // --- kts0: the reclaim table under the provenance epic ----------------------
 
-/// A password-backed address (grandfathered Smtp record — every pre-hierarchy
-/// gmail) must NOT cold-bind on a Google proof: no sign-in, no transfer. The
-/// stable "password required" reason drives the dialog's step-up.
+/// A Google sign-in shows control of the mailbox, as a mailed code does. On
+/// a password account whose rule one proof does not meet (two addresses), it
+/// neither signs in nor re-binds the address: the stable "password required"
+/// reason drives the page's step-up, and the session it opens is an identity
+/// session for that address only, which issues nothing.
 #[tokio::test]
-async fn cold_claim_of_a_password_backed_address_requires_the_password() {
+async fn cold_claim_short_of_the_account_rule_requires_the_password() {
     let (ctx, mock) = oidc_context().await;
-    create_user(&ctx.server, &ctx.email_sender, "dan@gmail.com", "password123").await;
-    let owner = ctx.user_store.get_email("dan@gmail.com").unwrap().unwrap().user_id;
+    let owner = mail_proven_account(&ctx, "dan@gmail.com", "password123");
+    ctx.user_store.add_email(owner, "dan@plain.test", true).unwrap();
 
     let (st, nonce, flow) = begin_claim(&ctx, "dan@gmail.com").await;
     mock.respond_with(base_claims("dan@gmail.com", &nonce, "google-sub-1"));
@@ -475,17 +487,116 @@ async fn cold_claim_of_a_password_backed_address_requires_the_password() {
     let loc = location_of(&resp);
     assert!(loc.contains("oidc_error="), "must be refused: {loc}");
     assert!(loc.contains("password"), "stable step-up reason: {loc}");
-    assert!(
-        resp.maybe_cookie("browserid_session").is_none(),
-        "mailbox proof alone must not create a session"
-    );
 
-    // The record is untouched: same account, still Smtp-proven (the pre-fix
-    // behavior TRANSFERRED it to a fresh account — the owner's own upgrade
-    // attempt orphaned the address).
+    // The record is untouched: same account, still mail-proven.
     let rec = ctx.user_store.get_email("dan@gmail.com").unwrap().unwrap();
     assert_eq!(rec.user_id, owner);
     assert_eq!(rec.proof, ProofMethod::Smtp);
+
+    // The identity session issues nothing, for this address or its sibling.
+    let session = resp.cookie("browserid_session").value().to_string();
+    for email in ["dan@gmail.com", "dan@plain.test"] {
+        let csrf = common::get_csrf(&ctx.server, &session).await;
+        let r = ctx
+            .server
+            .post("/device/issue")
+            .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
+            .json(&json!({
+                "csrf": csrf, "email": email,
+                "device_pubkey": browserid_core::KeyPair::generate().public_key().to_typed(),
+                "config_pubkey": browserid_core::KeyPair::generate().public_key().to_typed(),
+            }))
+            .await;
+        assert!(r.status_code() == 401 || r.status_code() == 403, "{email}: {}", r.text());
+    }
+
+    // "Forgot your password?" starts from the Google sign-in just made, and
+    // waits for the account's other address like any reset.
+    let csrf = common::get_csrf(&ctx.server, &session).await;
+    let r = ctx
+        .server
+        .post("/wsapi/mailbox_reset")
+        .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
+        .json(&json!({ "csrf": csrf, "email": "dan@gmail.com", "pass": "a-new-password" }))
+        .await;
+    assert_eq!(r.status_code(), 200, "{}", r.text());
+    assert_eq!(r.json::<Value>()["recovery"]["needed"], 2, "{}", r.text());
+    assert!(ctx.email_sender.sent.read().unwrap().is_empty(), "no code is mailed");
+}
+
+/// With one address the one proof meets the account's rule, so the Google
+/// sign-in signs in to the account and the record becomes Google-proven,
+/// whether or not the account has a password (as a mailed code would).
+#[tokio::test]
+async fn cold_claim_meeting_the_account_rule_signs_in() {
+    let (ctx, mock) = oidc_context().await;
+    let owner = mail_proven_account(&ctx, "dan@gmail.com", "password123");
+
+    let (st, nonce, flow) = begin_claim(&ctx, "dan@gmail.com").await;
+    mock.respond_with(base_claims("dan@gmail.com", &nonce, "google-sub-1"));
+    let resp = ctx
+        .server
+        .get(&format!("/oidc/callback?code=c&state={st}"))
+        .add_cookie(flow)
+        .await;
+    assert!(location_of(&resp).contains("status=ok"), "{}", location_of(&resp));
+    resp.maybe_cookie("browserid_session").expect("signs in");
+    let rec = ctx.user_store.get_email("dan@gmail.com").unwrap().unwrap();
+    assert_eq!(rec.user_id, owner, "same account");
+    assert_eq!(rec.proof, ProofMethod::Oidc);
+}
+
+/// Once Google sign-in covers gmail, a code is no longer mailed to a gmail
+/// address; a Workspace domain, a guess from its mail servers, keeps both.
+#[tokio::test]
+async fn a_code_is_not_mailed_to_a_gmail_address() {
+    let (ctx, _mock) = oidc_context().await;
+    for (email, status) in [("new@gmail.com", 403), ("new@acme.test", 200)] {
+        let r = ctx.server.post("/wsapi/stage_mailbox_code").json(&json!({ "email": email })).await;
+        assert_eq!(r.status_code(), status, "{email}: {}", r.text());
+    }
+    assert!(ctx.email_sender.get_code("new@gmail.com").is_none());
+    assert!(ctx.email_sender.get_code("new@acme.test").is_some());
+}
+
+/// A cert issued for a gmail address on a mailed code, before Google
+/// sign-in covered gmail, is revoked the first time anyone asks about a
+/// gmail address; one already issued under Google is kept.
+#[tokio::test]
+async fn certs_issued_on_a_mailed_code_are_revoked_once_google_covers_the_domain() {
+    use browserid_broker::store::DeviceCertRecord;
+    let (ctx, _mock) = oidc_context().await;
+    let owner = mail_proven_account(&ctx, "old@gmail.com", "password123");
+    let row = |prov: &str, key: &str, email: &str| DeviceCertRecord {
+        id: 0,
+        user_id: owner,
+        identities: vec![email.to_string()],
+        purpose: "authentication".into(),
+        holder: "h.1".into(),
+        pubkey: key.into(),
+        iss: "localhost:3000".into(),
+        issued_at: chrono::Utc::now(),
+        expires_at: chrono::Utc::now() + chrono::Duration::days(90),
+        revoked_at: None,
+        status_uri: None,
+        status_idx: None,
+        prov: prov.into(),
+        login_key_id: None,
+    };
+    ctx.user_store.insert_device_cert(row("smtp", "k-mail", "old@gmail.com")).unwrap();
+    ctx.user_store.insert_device_cert(row("smtp", "k-agent", "old+bot@gmail.com")).unwrap();
+    ctx.user_store.insert_device_cert(row("oidc", "k-google", "old@gmail.com")).unwrap();
+    ctx.user_store.insert_device_cert(row("smtp", "k-workspace", "old@acme.test")).unwrap();
+
+    let r = ctx.server.get("/wsapi/address_info?email=someone.else@gmail.com").await;
+    assert_eq!(r.status_code(), 200);
+    ctx.server.get("/wsapi/address_info?email=someone@acme.test").await;
+
+    let revoked = |key: &str| ctx.user_store.get_device_cert_by_pubkey(key).unwrap().unwrap().revoked_at.is_some();
+    assert!(revoked("k-mail"));
+    assert!(revoked("k-agent"), "agent identities go with the domain");
+    assert!(!revoked("k-google"));
+    assert!(!revoked("k-workspace"), "a Workspace domain keeps both proofs");
 }
 
 /// At a Workspace domain, where a mailed code and a Google sign-in are both
@@ -610,8 +721,7 @@ async fn cold_claim_of_a_passwordless_smtp_record_signs_into_the_owning_account(
 #[tokio::test]
 async fn cold_reclaim_with_new_subject_is_refused_for_password_backed_accounts() {
     let (ctx, mock) = oidc_context().await;
-    create_user(&ctx.server, &ctx.email_sender, "dan@gmail.com", "password123").await;
-    let owner = ctx.user_store.get_email("dan@gmail.com").unwrap().unwrap().user_id;
+    let owner = mail_proven_account(&ctx, "dan@gmail.com", "password123");
     ctx.user_store
         .set_email_proof(
             "dan@gmail.com",

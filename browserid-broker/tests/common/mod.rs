@@ -36,12 +36,15 @@ pub struct TestContext {
 pub struct MockEmailSender {
     /// Captured (email, code) pairs
     pub sent: Arc<RwLock<Vec<(String, String)>>>,
+    /// Addresses told that the account's password was reset.
+    pub notices: Arc<RwLock<Vec<String>>>,
 }
 
 impl MockEmailSender {
     pub fn new() -> Self {
         Self {
             sent: Arc::new(RwLock::new(Vec::new())),
+            notices: Arc::new(RwLock::new(Vec::new())),
         }
     }
 
@@ -73,6 +76,11 @@ impl EmailSender for MockEmailSender {
             .push((email.to_string(), code.to_string()));
         Ok(())
     }
+
+    fn send_password_changed(&self, email: &str) -> Result<(), String> {
+        self.notices.write().unwrap().push(email.to_string());
+        Ok(())
+    }
 }
 
 /// Create a test server with mock email sender
@@ -95,7 +103,7 @@ pub fn create_test_server_with_domain(domain: &str) -> (TestServer, MockEmailSen
         email_sender.clone(),
     ));
     let server = TestServer::new(routes::create_router(state)).expect("Failed to create test server");
-    (server, MockEmailSender { sent: email_sender.sent.clone() })
+    (server, MockEmailSender { sent: email_sender.sent.clone(), notices: email_sender.notices.clone() })
 }
 
 /// Create a test context with access to underlying stores
@@ -121,6 +129,7 @@ pub fn create_test_context() -> TestContext {
         server,
         email_sender: MockEmailSender {
             sent: email_sender.sent.clone(),
+            notices: email_sender.notices.clone(),
         },
         user_store,
         session_store,
@@ -165,6 +174,7 @@ pub fn create_test_context_customized(
         server,
         email_sender: MockEmailSender {
             sent: email_sender.sent.clone(),
+            notices: email_sender.notices.clone(),
         },
         user_store,
         session_store,

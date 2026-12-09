@@ -312,6 +312,16 @@ where
         }
         state.user_store.end_sessions_on_login_key(user_id, k.id).ok();
     }
+    // Every address on the account hears of it: a reset proved through a
+    // sign-in elsewhere (Google) leaves nothing in the inbox otherwise.
+    for e in state.user_store.list_emails(user_id)? {
+        if e.email_type == EmailType::Agent {
+            continue; // lands in the mailbox its parent address already covers
+        }
+        if let Err(err) = state.email_sender.send_password_changed(&e.email) {
+            tracing::warn!(identity = %crate::crypto::log_id(&e.email), "reset notice not sent: {err}");
+        }
+    }
     tracing::info!(proofs = proven.len(), "reset: applied");
     Ok(())
 }

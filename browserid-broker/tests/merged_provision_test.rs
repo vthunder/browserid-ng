@@ -41,7 +41,7 @@ fn make_server() -> (TestServer, MockEmailSender, KeyPair, Arc<InMemoryUserStore
     );
     state.agent_provisioning_enabled = true;
     let server = TestServer::new(routes::create_router(Arc::new(state))).unwrap();
-    (server, MockEmailSender { sent: email_sender.sent.clone() }, keypair, store)
+    (server, MockEmailSender { sent: email_sender.sent.clone(), notices: email_sender.notices.clone() }, keypair, store)
 }
 
 async fn csrf(server: &TestServer, session: &str) -> String {
@@ -292,7 +292,7 @@ async fn primary_signed_device_cert_is_validated_and_delivered() {
         serving_host: None,
     }));
     let server = TestServer::new(routes::create_router(Arc::new(state))).unwrap();
-    let sender = MockEmailSender { sent: email_sender.sent.clone() };
+    let sender = MockEmailSender { sent: email_sender.sent.clone(), notices: email_sender.notices.clone() };
     let session = create_user(&server, &sender, P_DELEGATOR, "testpassword").await;
     let sess = common::registry::api_login(&server, &session, "testpassword").await;
 
@@ -492,7 +492,7 @@ async fn hosted_tenant_agent_cert_allows_the_serving_host_mint() {
         serving_host: Some(SERVING.to_string()),
     }));
     let server = TestServer::new(routes::create_router(Arc::new(state))).unwrap();
-    let sender = MockEmailSender { sent: email_sender.sent.clone() };
+    let sender = MockEmailSender { sent: email_sender.sent.clone(), notices: email_sender.notices.clone() };
     let session = create_user(&server, &sender, T_DELEGATOR, "testpassword").await;
     let _sess = common::registry::api_login(&server, &session, "testpassword").await;
 

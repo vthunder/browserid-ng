@@ -43,4 +43,9 @@ impl EmailSender for ConsoleEmailSender {
 
         Ok(())
     }
+
+    fn send_password_changed(&self, email: &str) -> Result<(), String> {
+        println!("  PASSWORD RESET NOTICE FOR: {}", email);
+        Ok(())
+    }
 }

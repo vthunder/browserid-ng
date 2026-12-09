@@ -31,7 +31,7 @@ fn make_server_with_store() -> (TestServer, MockEmailSender, Arc<InMemoryUserSto
         email_sender.clone(),
     );
     let server = TestServer::new(routes::create_router(Arc::new(state))).unwrap();
-    (server, MockEmailSender { sent: email_sender.sent.clone() }, store)
+    (server, MockEmailSender { sent: email_sender.sent.clone(), notices: email_sender.notices.clone() }, store)
 }
 
 async fn csrf(server: &TestServer, session: &str) -> String {

@@ -457,6 +457,10 @@
   // A password-backed account links the bridge only after a password
   // confirm (kts0): collect it, then run the bridge hop again.
   function confirmPasswordThenBridge() {
+    // The provider's sign-in proved the mailbox and the broker opened an
+    // identity session for it, as after a mailed code: "Forgot your
+    // password?" resets from that proof.
+    mailbox.proven = true;
     afterLogin = embedded ? function () { runBridge(true); } : function () { showBridge(""); };
     showLogin("Confirm your password first, then continue with " + providerName() + ".");
   }

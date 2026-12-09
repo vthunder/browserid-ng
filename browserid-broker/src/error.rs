@@ -135,6 +135,11 @@ pub enum BrokerError {
     #[error("{0} is a Bluesky handle, so addresses there (like me@{0}) are verified with a Bluesky sign-in, not an emailed code")]
     DomainProvenByAtproto(String),
 
+    /// The domain's addresses are proved by a Google sign-in known to work
+    /// for them; a mailed code no longer proves one.
+    #[error("addresses at {0} are verified with a Google sign-in, not an emailed code")]
+    DomainProvenByOidc(String),
+
     /// No proof method for the domain: no primary, no handle binding, no MX.
     #[error("{0} does not accept mail, so ownership of an address there cannot be verified")]
     DomainUnprovable(String),
@@ -255,7 +260,7 @@ impl IntoResponse for BrokerError {
             BrokerError::RosterEntryExists => {
                 (StatusCode::CONFLICT, "Roster entry already exists")
             }
-            BrokerError::DomainProvenByAtproto(_) | BrokerError::DomainUnprovable(_) => {
+            BrokerError::DomainProvenByAtproto(_) | BrokerError::DomainProvenByOidc(_) | BrokerError::DomainUnprovable(_) => {
                 (StatusCode::FORBIDDEN, reason_buf.as_str())
             }
         };

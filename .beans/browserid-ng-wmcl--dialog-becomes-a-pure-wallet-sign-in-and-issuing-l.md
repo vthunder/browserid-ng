@@ -5,7 +5,7 @@ status: in-progress
 type: feature
 priority: high
 created_at: 2026-12-08T22:59:30Z
-updated_at: 2026-12-09T14:12:51Z
+updated_at: 2026-12-09T14:23:36Z
 parent: browserid-ng-9yyk
 ---
 
@@ -120,6 +120,6 @@ The dialog records what a derived identity rides on with the key-signed attach (
 
 - [x] Broker revokes what it issued for a domain when the domain's answer changes (own issuer, gmail with Google on, Bluesky handle); triggered by the lookup, issuance and access mint; issuing refuses anything but the current answer. Spec: fallback-idp-api-v1 §3.2. Workspace-guessed domains keep both proofs.
 - [x] Dialog nudge and its list_emails read removed.
-- [ ] Mailed codes refused for gmail addresses (Google on)
-- [ ] Password reset from a fresh Google sign-in; notice mail to every address on any reset
-- [ ] Workspace address proved by Google can be re-proved by mailed code
+- [x] Mailed codes refused for gmail addresses (Google on)
+- [x] Password reset from a fresh Google sign-in (a Google sign-in on a mail-proven address acts as a mailed code: signs in when the one proof meets the account rule, else an identity session); notice mail to every address on any reset. Not exercised in a browser: local and staging have no Google client.
+- [ ] Workspace address proved by Google can be re-proved by mailed code (proposed to Dan, not confirmed)

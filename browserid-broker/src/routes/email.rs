@@ -349,6 +349,14 @@ where
         .ok_or(BrokerError::InvalidEmail)?
         .to_ascii_lowercase();
     match state.authority.no_primary_authority(&domain).await {
+        // Where Google sign-in is known to work it is the proof (§3.2). A
+        // Workspace domain is only a guess from its mail servers, so there
+        // a mailed code stays good.
+        crate::authority::SecondaryAuthority::Smtp
+            if state.oidc.is_some() && crate::oidc::is_google_domain(&domain, None) =>
+        {
+            Err(BrokerError::DomainProvenByOidc(domain))
+        }
         crate::authority::SecondaryAuthority::Smtp => Ok(()),
         crate::authority::SecondaryAuthority::Atproto { .. } => {
             Err(BrokerError::DomainProvenByAtproto(domain))

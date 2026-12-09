@@ -26,7 +26,7 @@ fn make_server() -> (TestServer, MockEmailSender) {
         email_sender.clone(),
     );
     let server = TestServer::new(routes::create_router(Arc::new(state))).unwrap();
-    (server, MockEmailSender { sent: email_sender.sent.clone() })
+    (server, MockEmailSender { sent: email_sender.sent.clone(), notices: email_sender.notices.clone() })
 }
 
 async fn csrf(server: &TestServer, session: &str) -> String {

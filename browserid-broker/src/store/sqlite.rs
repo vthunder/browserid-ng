@@ -4479,6 +4479,53 @@ mod tests {
         (store, dir) // Return dir to keep it alive
     }
 
+    /// The sweep for a domain whose addresses are now proved another way:
+    /// this issuer's certs for the domain die, status bit included, except
+    /// those of the class kept; other domains and other issuers are left.
+    #[test]
+    fn a_domain_sweep_revokes_this_issuers_certs_under_another_class() {
+        let (store, _dir) = create_test_store();
+        let user = store.create_user_no_password().unwrap();
+        let add = |key: &str, email: &str, iss: &str, prov: &str| -> u64 {
+            let idx = store.get_or_allocate_status("device", key).unwrap();
+            store
+                .insert_device_cert(DeviceCertRecord {
+                    id: 0,
+                    user_id: user,
+                    identities: vec![email.to_string()],
+                    purpose: "authentication".into(),
+                    holder: "h.1".into(),
+                    pubkey: key.into(),
+                    iss: iss.into(),
+                    issued_at: Utc::now(),
+                    expires_at: Utc::now() + chrono::Duration::days(90),
+                    revoked_at: None,
+                    status_uri: None,
+                    status_idx: Some(idx),
+                    prov: prov.into(),
+                    login_key_id: None,
+                })
+                .unwrap();
+            idx
+        };
+        let mail = add("k1", "a@gmail.com", "broker.test", "smtp");
+        let agent = add("k2", "A+bot@Gmail.com", "broker.test", "smtp");
+        let google = add("k3", "a@gmail.com", "broker.test", "oidc");
+        let elsewhere = add("k4", "a@notgmail.com", "broker.test", "smtp");
+        let foreign = add("k5", "a@gmail.com", "other.test", "smtp");
+
+        assert_eq!(store.revoke_domain_stale_certs("gmail.com", "broker.test", Some("oidc")).unwrap(), 2);
+        let dead = |i: u64| store.is_status_revoked_idx(i).unwrap();
+        assert!(dead(mail) && dead(agent));
+        assert!(!dead(google) && !dead(elsewhere) && !dead(foreign));
+        assert!(store.get_device_cert_by_pubkey("k1").unwrap().unwrap().revoked_at.is_some());
+        // Again: nothing left to do.
+        assert_eq!(store.revoke_domain_stale_certs("gmail.com", "broker.test", Some("oidc")).unwrap(), 0);
+        // The domain's own issuer comes online: nothing of this issuer's stays.
+        assert_eq!(store.revoke_domain_stale_certs("gmail.com", "broker.test", None).unwrap(), 1);
+        assert!(dead(google) && !dead(foreign));
+    }
+
     /// Audit 2026-11 W4-30: a pending tenant row is replaced by deleting it
     /// and creating afresh (the squat path in `tenant_create`); the sqlite
     /// row, its roster and admins go with it and the new row gets its own id.

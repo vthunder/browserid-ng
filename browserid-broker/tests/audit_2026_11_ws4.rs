@@ -53,7 +53,7 @@ fn tenant_server() -> (TestServer, Arc<InMemoryUserStore>) {
         BROKER.to_string(),
         user_store.clone(),
         Arc::new(InMemorySessionStore::new()),
-        Arc::new(MockEmailSender { sent: sender.sent.clone() }),
+        Arc::new(MockEmailSender { sent: sender.sent.clone(), notices: sender.notices.clone() }),
     );
     state.idp_host = IDP_HOST.to_string();
     state.tenant_keystore = Some(keystore());

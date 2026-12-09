@@ -63,7 +63,7 @@ async fn live_broker() -> Live {
         base: format!("http://127.0.0.1:{port}"),
         domain,
         client: reqwest::Client::new(),
-        email_sender: MockEmailSender { sent: email_sender.sent.clone() },
+        email_sender: MockEmailSender { sent: email_sender.sent.clone(), notices: email_sender.notices.clone() },
         user_store,
         idp,
     }

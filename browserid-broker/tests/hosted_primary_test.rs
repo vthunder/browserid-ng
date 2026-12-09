@@ -38,7 +38,7 @@ fn make_server_full() -> (TestServer, Arc<InMemoryUserStore>, MockEmailSender) {
         BROKER.to_string(),
         user_store.clone(),
         Arc::new(InMemorySessionStore::new()),
-        Arc::new(MockEmailSender { sent: sender.sent.clone() }),
+        Arc::new(MockEmailSender { sent: sender.sent.clone(), notices: sender.notices.clone() }),
     );
     state.idp_host = IDP_HOST.to_string();
     state.tenant_keystore = Some(KeystoreKey::from_env_value(&"ab".repeat(32)).unwrap());

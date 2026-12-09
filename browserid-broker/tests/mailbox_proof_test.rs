@@ -443,6 +443,7 @@ async fn a_reset_reuses_the_mailbox_proof() {
     assert_eq!(status, 200, "{body}");
     assert!(body.get("recovery").is_none() || body["recovery"].is_null(), "{body}");
     assert_eq!(ctx.email_sender.sent.read().unwrap().len(), mails_before, "no second code");
+    assert_eq!(*ctx.email_sender.notices.read().unwrap(), vec![email.to_string()], "the account is told");
 
     assert_eq!(sign_in(&ctx, email, "originalpass").await, 401);
     assert_eq!(sign_in(&ctx, email, "a-new-password").await, 200);
@@ -467,6 +468,7 @@ async fn a_reset_on_two_addresses_waits_for_the_other_proof() {
     assert_eq!(body["recovery"]["needed"], 2, "{body}");
     assert_eq!(body["recovery"]["proven"], json!([email]), "{body}");
     assert_eq!(sign_in(&ctx, email, "originalpass").await, 200, "nothing changed yet");
+    assert!(ctx.email_sender.notices.read().unwrap().is_empty(), "no notice until the reset applies");
     assert_eq!(sign_in(&ctx, email, "a-new-password").await, 401);
 }
 

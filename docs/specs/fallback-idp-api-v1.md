@@ -160,6 +160,19 @@ satisfy:
   A bridge is required only where it is known to work. A domain that
   merely looks bridged (mail hosted at Google) keeps both proofs:
   a mailed code or the bridge. A lookup that fails changes nothing.
+- **A bridge sign-in that shows control of the mailbox counts as a
+  mailed code.** A Google sign-in for a gmail.com address, or one
+  whose answer names the address's hosted domain, proves the mailbox
+  as a mailed code does. On an address an account holds as a plain
+  mailbox it has the same effect under the rule above: it adds the
+  device when the one proof meets the account's add-a-device rule,
+  and otherwise opens an identity session from which the person gives
+  the password, has an enrolled device approve, or resets the
+  password from the proof already made. Where the bridge is required
+  (gmail.com), no code is mailed at all.
+- **A password reset is announced.** When a reset applies, the issuer
+  mails every address on the account that the password was reset.
+  The notice carries no code and no link.
 - **Verification freshness is issuer policy.** Verification does not
   last forever; when the issuer considers it stale (age, password
   reset), the page re-runs the mailbox ceremony before returning
