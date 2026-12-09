@@ -107,10 +107,10 @@ async fn a_one_address_passwordless_account_is_enrolled_by_the_proof() {
     assert_eq!(status, 200, "{issued}");
 }
 
-/// An account with a password: the mailbox alone issues nothing. The client
+/// One proof short of the rule: the mailbox alone issues nothing. The client
 /// is told which account to enrol on and that it has a password.
 #[tokio::test]
-async fn a_password_account_is_not_opened_by_the_mailbox_alone() {
+async fn one_proof_of_two_does_not_open_a_password_account() {
     let ctx = create_test_context();
     let email = "owner@example.com";
     create_user(&ctx.server, &ctx.email_sender, email, "originalpass").await;
@@ -129,18 +129,19 @@ async fn a_password_account_is_not_opened_by_the_mailbox_alone() {
     assert_eq!(status, 403, "nor for a sibling: {refused}");
 }
 
-/// Even with one address, where one proof would meet the rule, a password
-/// account is not opened by the mailbox alone.
+/// With one address, the one proof meets the rule: the device is enrolled
+/// without the password, and the password stays as it was.
 #[tokio::test]
-async fn a_one_address_password_account_still_wants_the_password() {
+async fn a_one_address_password_account_is_enrolled_by_the_proof() {
     let ctx = create_test_context();
     let email = "solo-pw@example.com";
     create_user(&ctx.server, &ctx.email_sender, email, "originalpass").await;
+    let uid = ctx.user_store.get_user_by_email(email).unwrap().unwrap().id;
     let (body, session) = prove(&ctx, email).await;
-    assert_eq!(body["enrolled"], false, "{body}");
-    assert_eq!(body["has_password"], true, "{body}");
-    let (status, refused) = device_issue(&ctx, &session, email).await;
-    assert_eq!(status, 401, "{refused}");
+    assert_eq!(body["enrolled"], true, "{body}");
+    let (status, issued) = device_issue(&ctx, &session, email).await;
+    assert_eq!(status, 200, "{issued}");
+    assert!(ctx.user_store.has_password(uid).unwrap(), "the password is untouched");
 }
 
 /// A passwordless account with two addresses wants two proofs. One mailed
@@ -320,6 +321,9 @@ async fn passing_the_add_a_device_step_lets_the_address_be_issued() {
     let ctx = create_test_context();
     let email = "admit@example.com";
     create_user(&ctx.server, &ctx.email_sender, email, "originalpass").await;
+    // A second address, so one proof is short of the rule.
+    let uid = ctx.user_store.get_user_by_email(email).unwrap().unwrap().id;
+    ctx.user_store.add_email(uid, "admit-2@example.com", true).unwrap();
     let (body, session) = prove(&ctx, email).await;
     assert_eq!(body["enrolled"], false, "{body}");
     let account = body["account"].as_str().unwrap().to_string();
@@ -357,6 +361,11 @@ async fn a_token_for_another_account_is_refused() {
     let email = "mine@example.com";
     create_user(&ctx.server, &ctx.email_sender, email, "originalpass").await;
     create_user(&ctx.server, &ctx.email_sender, "theirs@example.com", "theirpass123").await;
+    // Second addresses, so one proof is short of each account's rule.
+    for (a, extra) in [(email, "mine-2@example.com"), ("theirs@example.com", "theirs-2@example.com")] {
+        let uid = ctx.user_store.get_user_by_email(a).unwrap().unwrap().id;
+        ctx.user_store.add_email(uid, extra, true).unwrap();
+    }
     let (_, session) = prove(&ctx, email).await;
     let (their, _) = prove(&ctx, "theirs@example.com").await;
     let r = ctx
@@ -425,8 +434,7 @@ async fn a_reset_reuses_the_mailbox_proof() {
     let ctx = create_test_context();
     let email = "forgot@example.com";
     let old_session = create_user(&ctx.server, &ctx.email_sender, email, "originalpass").await;
-    let (body, session) = prove(&ctx, email).await;
-    assert_eq!(body["enrolled"], false, "{body}");
+    let (_, session) = prove(&ctx, email).await;
     let mails_before = ctx.email_sender.sent.read().unwrap().len();
 
     let (status, body) = post(&ctx, &session, "/wsapi/mailbox_reset", json!({ "email": email, "pass": "short" })).await;

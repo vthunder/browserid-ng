@@ -131,14 +131,12 @@ satisfy:
   A plain mailbox may be proven by a code mailed to it, with no
   password chosen. That proof issues certs only when it meets the
   add-a-device rule of the account holding the address (registry-api-v1
-  §5.2.7) and that account has no password: a new address (the
-  account is made, passwordless), or an account whose rule one proof
-  satisfies. Otherwise the issuer MUST issue nothing for the address
+  §5.2.7): a new address (the account is made, passwordless), or an
+  account whose rule one proof satisfies, with or without a password. Otherwise the issuer MUST issue nothing for the address
   until the device is added another way on the same page: approval
   from an enrolled device (registry-api-v1 §5.2.8), the account
   password, a password reset started from the proof already made, or
   moving the address to a new account (registry-api-v1 §4.1 rule 1).
-  An account with a password is never opened by the mailbox alone.
   The reference broker: `POST /wsapi/stage_mailbox_code`,
   `complete_mailbox_code`, `mailbox_admit`, `mailbox_reset`,
   `mailbox_transfer`.

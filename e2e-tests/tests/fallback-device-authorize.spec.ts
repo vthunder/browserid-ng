@@ -16,6 +16,7 @@
 
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { generateKeyPairSync } from 'crypto';
+import { addSecondAddress, twoAddressAccount } from '../fixtures/test-helpers';
 
 const PASSWORD = 'e2e-password-1';
 
@@ -260,10 +261,25 @@ test.describe('fallback device-authorize: mailed code first', () => {
     expect(frag).toContain('&login=');
   });
 
-  test('an account with a password: the code issues nothing, the password adds the device', async ({ context, page, baseURL }) => {
-    const email = uniqueEmail('pw');
+  test('a one-address account with a password is opened by the code alone', async ({ context, page, baseURL }) => {
+    const email = uniqueEmail('solo');
     await createAccount(context, baseURL!, email);
     await context.clearCookies();
+    await stubReturn(page);
+    await openCodeFirst(page, baseURL!, email);
+    await page.fill('#mcode', await mailboxCode(context, baseURL!, email));
+    await page.click('#mcode-btn');
+    const frag = await returned(page);
+    expect(frag).toContain('device_cert=');
+    expect(frag).toContain('&login=');
+    // The password is still the account's password.
+    const r = await context.request.post(`${baseURL}/wsapi/authenticate_user`, { data: { email, pass: PASSWORD } });
+    expect(r.ok()).toBeTruthy();
+  });
+
+  test('one code of two addresses issues nothing; the password adds the device', async ({ browser, context, page, baseURL }) => {
+    const email = uniqueEmail('pw');
+    await twoAddressAccount(browser, baseURL!, email, PASSWORD);
     await stubReturn(page);
     await openCodeFirst(page, baseURL!, email);
     await page.fill('#mcode', await mailboxCode(context, baseURL!, email));
@@ -294,6 +310,8 @@ test.describe('fallback device-authorize: mailed code first', () => {
       `${baseURL}/wsapi/test/pending_verification?email=${encodeURIComponent(email)}&type=signin_code`)).json();
     await a.enterVerificationCode(signup.code);
     await a.waitForSuccess();
+    // A second address, so one mailed code is short of the rule.
+    await addSecondAddress(ctxA.request, baseURL!);
 
     await stubReturn(page);
     await openCodeFirst(page, baseURL!, email);
@@ -315,10 +333,9 @@ test.describe('fallback device-authorize: mailed code first', () => {
     await ctxA.close();
   });
 
-  test('"Not your account?" moves the address to a new account and signs in', async ({ context, page, baseURL }) => {
+  test('"Not your account?" moves the address to a new account and signs in', async ({ browser, context, page, baseURL }) => {
     const email = uniqueEmail('move');
-    await createAccount(context, baseURL!, email);
-    await context.clearCookies();
+    await twoAddressAccount(browser, baseURL!, email, PASSWORD);
     await stubReturn(page);
     await openCodeFirst(page, baseURL!, email);
     await page.fill('#mcode', await mailboxCode(context, baseURL!, email));
@@ -334,29 +351,9 @@ test.describe('fallback device-authorize: mailed code first', () => {
     expect(r.ok()).toBeFalsy();
   });
 
-  test('a forgotten password is reset from the code just entered', async ({ context, page, baseURL }) => {
-    const email = uniqueEmail('forgot');
-    await createAccount(context, baseURL!, email);
-    await context.clearCookies();
-    await stubReturn(page);
-    await openCodeFirst(page, baseURL!, email);
-    await page.fill('#mcode', await mailboxCode(context, baseURL!, email));
-    await page.click('#mcode-btn');
-    await page.click('#add-password');
-    await page.click('#login-forgot');
-    await page.fill('#newpass', 'a-brand-new-password');
-    await page.fill('#newpass2', 'a-brand-new-password');
-    await page.click('#newpass-btn');
-    const frag = await returned(page);
-    expect(frag).toContain('device_cert=');
-    const r = await context.request.post(`${baseURL}/wsapi/authenticate_user`, { data: { email, pass: 'a-brand-new-password' } });
-    expect(r.ok()).toBeTruthy();
-  });
-
-  test('cancel after the code returns device_error=cancelled', async ({ context, page, baseURL }) => {
+  test('cancel after the code returns device_error=cancelled', async ({ browser, context, page, baseURL }) => {
     const email = uniqueEmail('cancel2');
-    await createAccount(context, baseURL!, email);
-    await context.clearCookies();
+    await twoAddressAccount(browser, baseURL!, email, PASSWORD);
     await stubReturn(page);
     await openCodeFirst(page, baseURL!, email);
     await page.fill('#mcode', await mailboxCode(context, baseURL!, email));

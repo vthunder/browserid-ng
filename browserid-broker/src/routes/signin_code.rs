@@ -388,9 +388,9 @@ where
 // decided server-side, after the proof:
 //
 // - no account holds the address: a passwordless account is made;
-// - the account has no password and its add-a-device rule is met by this
-//   one proof (its only address; or a policy asking for one proof): the
-//   device may be enrolled;
+// - the account's add-a-device rule is met by this one proof (its only
+//   address; or a policy asking for one proof): the device may be
+//   enrolled, password or not;
 // - otherwise nothing is issued. The person enrols another way (password,
 //   approval from an enrolled device), resets, or moves the address to a
 //   new account (`mailbox_transfer`).
@@ -525,13 +525,10 @@ where
             if !plain_mailbox(store, user.id, &email)? {
                 return Err(BrokerError::PolicyRefused("a mailed code does not prove this address".into()));
             }
-            // An account with a password is never opened by the mailbox
-            // alone, even when one proof would meet its rule (a one-address
-            // account): the password is what protects a plain-mailbox
-            // address from whoever can read its mail, as it does at
-            // `authorize_mint`. Losing it is what the reset is for.
-            let met = !store.has_password(user.id)?
-                && crate::account_auth::evaluate(store, user.id, &[crate::account_auth::Proof::Identity(email.clone())])?.met;
+            // The one proof enrols the device when it meets the account's
+            // add-a-device rule, whether or not the account has a password:
+            // a password is one way to pass the rule, never a requirement.
+            let met = crate::account_auth::evaluate(store, user.id, &[crate::account_auth::Proof::Identity(email.clone())])?.met;
             if met {
                 // The proof that enrols the device is also a fresh
                 // verification of the address.

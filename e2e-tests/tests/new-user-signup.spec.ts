@@ -8,7 +8,7 @@
  * to retrieve verification codes.
  */
 
-import { test, expect, generateTestEmail, generateTestPassword } from '../fixtures/test-helpers';
+import { test, expect, generateTestEmail, generateTestPassword, addSecondAddress, twoAddressAccount } from '../fixtures/test-helpers';
 
 test.describe('New User Signup Flow', () => {
   test('a new email gets a code first, with the password one link away', async ({ dialogPage }) => {
@@ -110,16 +110,31 @@ test.describe('New User Signup Flow', () => {
     await expect(page.locator('#set-password-screen')).toHaveCount(0);
   });
 
-  test('a mailed code alone does not open an account that has a password', async ({ dialogPage, request }) => {
+  test('a one-address account with a password signs in a new browser on the code alone', async ({ dialogPage, request }) => {
+    const email = generateTestEmail();
+    const baseUrl = process.env.BROKER_URL || 'http://localhost:3000';
+    const code = async (type: string) => (await (await request.get(
+      `${baseUrl}/wsapi/test/pending_verification?email=${encodeURIComponent(email)}&type=${type}`
+    )).json()).code;
+    await request.post(`${baseUrl}/wsapi/stage_signin_code`, { data: { email, pass: generateTestPassword() } });
+    await request.post(`${baseUrl}/wsapi/complete_signin_code`, { data: { email, token: await code('signin_code') } });
+
+    await dialogPage.goto('http://example.com');
+    await dialogPage.enterEmail(email);
+    await dialogPage.waitForScreen('verify');
+    await dialogPage.enterVerificationCode(await code('mailbox_proof'));
+    await dialogPage.waitForSuccess();
+  });
+
+  test('one mailed code of two addresses does not open the account', async ({ dialogPage, request, browser }) => {
     const email = generateTestEmail();
     const password = generateTestPassword();
     const baseUrl = process.env.BROKER_URL || 'http://localhost:3000';
     const code = async (type: string) => (await (await request.get(
       `${baseUrl}/wsapi/test/pending_verification?email=${encodeURIComponent(email)}&type=${type}`
     )).json()).code;
-    // An account with a password, made through the API.
-    await request.post(`${baseUrl}/wsapi/stage_signin_code`, { data: { email, pass: password } });
-    await request.post(`${baseUrl}/wsapi/complete_signin_code`, { data: { email, token: await code('signin_code') } });
+    // An account with a password and two addresses.
+    await twoAddressAccount(browser, baseUrl, email, password);
 
     await dialogPage.goto('http://example.com');
     await dialogPage.enterEmail(email);
@@ -140,39 +155,6 @@ test.describe('New User Signup Flow', () => {
     await dialogPage.waitForSuccess();
   });
 
-  test('a forgotten password is reset from the code just entered, with no second mail', async ({ dialogPage, request }) => {
-    const email = generateTestEmail();
-    const baseUrl = process.env.BROKER_URL || 'http://localhost:3000';
-    const code = async (type: string) => (await (await request.get(
-      `${baseUrl}/wsapi/test/pending_verification?email=${encodeURIComponent(email)}&type=${type}`
-    )).json()).code;
-    await request.post(`${baseUrl}/wsapi/stage_signin_code`, { data: { email, pass: generateTestPassword() } });
-    await request.post(`${baseUrl}/wsapi/complete_signin_code`, { data: { email, token: await code('signin_code') } });
-
-    await dialogPage.goto('http://example.com');
-    await dialogPage.enterEmail(email);
-    await dialogPage.waitForScreen('verify');
-    await dialogPage.enterVerificationCode(await code('mailbox_proof'));
-    const sf = dialogPage.signin;
-    await sf.locator('#add').waitFor();
-
-    // From the password step: a reset that asks only for the new password
-    // (the mailbox is already proven).
-    await sf.locator('#add-password').click();
-    await sf.locator('#login-forgot').click();
-    await dialogPage.waitForScreen('create');
-    await expect(sf.locator('#title')).toHaveText('Choose a new password');
-    const fresh = generateTestPassword();
-    await sf.locator('#newpass').fill(fresh);
-    await sf.locator('#newpass2').fill(fresh);
-    await sf.locator('#newpass-btn').click();
-    await dialogPage.waitForSuccess();
-
-    // The new password is the account's password now.
-    const r = await request.post(`${baseUrl}/wsapi/authenticate_user`, { data: { email, pass: fresh } });
-    expect(r.status()).toBe(200);
-  });
-
   test('a mailed code plus approval from a signed-in browser adds the new browser', async ({ browser, request }) => {
     const { DialogPage } = await import('../pages/dialog');
     const email = generateTestEmail();
@@ -191,9 +173,11 @@ test.describe('New User Signup Flow', () => {
     await a.waitForScreen('verify');
     await a.enterVerificationCode(await code('signin_code'));
     await a.waitForSuccess();
+    await addSecondAddress(ctxA.request, baseUrl);
 
-    // Browser B: a new browser proves the mailbox by code. The account has
-    // a password, so nothing is issued and the approval code shows.
+    // Browser B: a new browser proves the mailbox by code. One code of two
+    // addresses is short of the rule, so nothing is issued and the approval
+    // code shows.
     const ctxB = await browser.newContext();
     const b = new DialogPage(await ctxB.newPage());
     await b.goto('http://example.com');

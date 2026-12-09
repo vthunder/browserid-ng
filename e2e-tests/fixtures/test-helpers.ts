@@ -183,3 +183,40 @@ export async function accountPasswordSignIn(page: any, email: string, pass: stri
   await sf.locator('#login-btn').click();
   await page.waitForURL((u: URL) => u.pathname === '/account', { timeout: 20000 });
 }
+
+/**
+ * Gives the account signed in on `request` (the cookie of a browser that
+ * signed up through the dialog, so it is an enrolled device) a second
+ * mailbox address. One mailed code is then short of the account's
+ * add-a-device rule, and a new browser meets the add-this-device step.
+ */
+export async function addSecondAddress(request: import('@playwright/test').APIRequestContext, baseUrl: string): Promise<string> {
+  const second = generateTestEmail();
+  const csrf = (await (await request.get(`${baseUrl}/wsapi/session_context`)).json()).csrf_token || '';
+  const staged = await request.post(`${baseUrl}/wsapi/stage_email`, { data: { email: second, csrf } });
+  if (!staged.ok()) throw new Error(`stage_email: ${staged.status()} ${await staged.text()}`);
+  const pending = await (await request.get(
+    `${baseUrl}/wsapi/test/pending_verification?email=${encodeURIComponent(second)}&type=add_email`)).json();
+  const done = await request.post(`${baseUrl}/wsapi/complete_email_addition`, { data: { email: second, token: pending.code, csrf } });
+  if (!done.ok()) throw new Error(`complete_email_addition: ${done.status()} ${await done.text()}`);
+  return second;
+}
+
+/**
+ * An account with a password and two mailbox addresses, made by signing up
+ * through the dialog in a browser of its own (closed afterwards).
+ */
+export async function twoAddressAccount(browser: import('@playwright/test').Browser, baseUrl: string, email: string, pass: string): Promise<void> {
+  const { DialogPage } = await import('../pages/dialog');
+  const ctx = await browser.newContext();
+  const d = new DialogPage(await ctx.newPage());
+  await d.goto('http://example.com');
+  await d.signUpNewUser(email, pass);
+  await d.waitForScreen('verify');
+  const pending = await (await ctx.request.get(
+    `${baseUrl}/wsapi/test/pending_verification?email=${encodeURIComponent(email)}&type=signin_code`)).json();
+  await d.enterVerificationCode(pending.code);
+  await d.waitForSuccess();
+  await addSecondAddress(ctx.request, baseUrl);
+  await ctx.close();
+}
