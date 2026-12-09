@@ -244,9 +244,8 @@ async fn unconfigured_broker_never_advertises_or_serves_oidc() {
 async fn cold_claim_attaches_the_identity_and_signs_in() {
     let (ctx, mock) = oidc_context().await;
 
-    // Claimed with dots + tag (`+` URL-encoded — it lives in a query
-    // string): the broker must attach the canonical mailbox.
-    let (state_tok, nonce, flow_cookie) = begin_claim(&ctx, "d.a.n%2Bx@gmail.com").await;
+    // A new address claimed with dots: the identity has them dropped.
+    let (state_tok, nonce, flow_cookie) = begin_claim(&ctx, "d.a.n@gmail.com").await;
     mock.respond_with(base_claims("dan@gmail.com", &nonce, "google-sub-1"));
 
     let resp = ctx
@@ -890,4 +889,57 @@ async fn a_workspace_address_proved_by_google_is_reproved_by_a_mailed_code() {
         }))
         .await;
     assert_eq!(r.status_code(), 200, "{}", r.text());
+}
+
+/// One gmail mailbox answers to many spellings. A Google sign-in is for the
+/// address as asked: a `+tag` address is its own identity, proved by the
+/// same Google account as the plain one, and an address an account already
+/// holds keeps its spelling. Only a new address has its dots dropped.
+#[tokio::test]
+async fn a_google_sign_in_is_for_the_address_as_asked() {
+    let (ctx, mock) = oidc_context().await;
+    // Held already, as accounts made by mailed code are: a +tag address in
+    // its own account, and a dotted one.
+    let tagged = ctx.user_store.create_user_no_password().unwrap();
+    ctx.user_store.add_email(tagged, "dan+1@gmail.com", true).unwrap();
+    let dotted = ctx.user_store.create_user_no_password().unwrap();
+    ctx.user_store.add_email(dotted, "d.an@gmail.com", true).unwrap();
+
+    // (asked, identity proved, account it lands in if it existed)
+    for (asked, identity, account) in [
+        ("dan+1@gmail.com", "dan+1@gmail.com", Some(tagged)),
+        ("d.an@gmail.com", "d.an@gmail.com", Some(dotted)),
+        ("Dan@gmail.com", "dan@gmail.com", None),
+        ("da.n+shop@gmail.com", "dan+shop@gmail.com", None),
+    ] {
+        let (st, nonce, flow) = begin_claim(&ctx, &asked.replace('+', "%2B")).await;
+        // Google names the mailbox, whatever spelling was asked for.
+        mock.respond_with(base_claims("dan@gmail.com", &nonce, "google-sub-1"));
+        let resp = ctx.server.get(&format!("/oidc/callback?code=c&state={st}")).add_cookie(flow).await;
+        let loc = location_of(&resp);
+        assert!(loc.contains("status=ok"), "{asked}: {loc}");
+        let rec = ctx.user_store.get_email(identity).unwrap().unwrap_or_else(|| panic!("{asked}: no record for {identity}"));
+        assert_eq!(rec.proof, ProofMethod::Oidc, "{asked}");
+        if let Some(account) = account {
+            assert_eq!(rec.user_id, account, "{asked}: stays in its account");
+        }
+    }
+    assert_ne!(
+        ctx.user_store.get_email("dan+1@gmail.com").unwrap().unwrap().user_id,
+        ctx.user_store.get_email("dan@gmail.com").unwrap().unwrap().user_id,
+        "the +tag address and the plain one stay separate identities"
+    );
+
+    // Another Google account proves none of them.
+    let (st, nonce, flow) = begin_claim(&ctx, "dan%2B1@gmail.com").await;
+    mock.respond_with(base_claims("eve@gmail.com", &nonce, "google-sub-eve"));
+    let resp = ctx.server.get(&format!("/oidc/callback?code=c&state={st}")).add_cookie(flow).await;
+    assert!(location_of(&resp).contains("oidc_error="), "{}", location_of(&resp));
+
+    // An agent identity is not signed in to itself.
+    ctx.user_store
+        .add_email_with_type(tagged, "dan+1+bot@gmail.com", true, browserid_broker::store::EmailType::Agent)
+        .unwrap();
+    let resp = ctx.server.get("/oidc/claim?email=dan%2B1%2Bbot@gmail.com").await;
+    assert_eq!(resp.status_code(), 400);
 }

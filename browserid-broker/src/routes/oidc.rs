@@ -149,20 +149,38 @@ where
     if !local.chars().all(|c| c.is_ascii_graphic()) {
         return Err(BrokerError::InvalidEmail);
     }
-    // The exact-equality check runs against the normalized form, so the flow
-    // carries it from the start (claiming `d.a.n+x@gmail.com` attaches the
-    // canonical `dan@gmail.com`).
-    let normalized = engine::normalize_google_email(&email);
-    // `+` stays out of attachable local parts (Gmail's normalization already
-    // stripped any tag): `<label>+<tag>` is the agent sub-identity form, and
-    // a Workspace mailbox literally named with `+` could impersonate one.
-    if browserid_core::identity::email_parts(&normalized)
-        .map(|(l, _)| l)
-        .unwrap_or("")
-        .contains('+')
-    {
-        return Err(BrokerError::InvalidEmail);
-    }
+    // Which identity the proof is for. Google proves the mailbox, and at
+    // gmail one mailbox answers to many spellings (dots, `+tag`): the
+    // sign-in is for the address as asked. An address an account already
+    // holds keeps its spelling; a new one has its dots dropped (one identity
+    // however the dots are typed) and keeps its `+tag`, which is how a
+    // person asks for a separate identity on the same mailbox.
+    let normalized = if !engine::is_google_domain(domain, None) {
+        // `<label>+<tag>` is the agent sub-identity form, and a Workspace
+        // mailbox literally named with `+` could impersonate one.
+        if local.contains('+') {
+            return Err(BrokerError::InvalidEmail);
+        }
+        email.clone()
+    } else {
+        match state.user_store.get_email(&email)? {
+            // An agent identity is issued through the address it rides on,
+            // never signed in to itself.
+            Some(rec) if rec.email_type == EmailType::Agent => return Err(BrokerError::InvalidEmail),
+            Some(_) => email.clone(),
+            None => {
+                let (base, tag) = match local.split_once('+') {
+                    Some((b, t)) => (b, Some(t)),
+                    None => (local, None),
+                };
+                let base = base.replace('.', "");
+                match tag {
+                    Some(t) => format!("{base}+{t}@{domain}"),
+                    None => format!("{base}@{domain}"),
+                }
+            }
+        }
+    };
 
     // Hierarchy step 1: a primary domain issues for itself — the fallback
     // must not attach identities there, however its mail is hosted.

@@ -173,6 +173,13 @@ satisfy:
   the password, has an enrolled device approve, or resets the
   password from the proof already made. Where the bridge is required
   (gmail.com), no code is mailed at all.
+- **A bridge sign-in is for the address as asked.** Where one mailbox
+  answers to several spellings (gmail.com: dots, `+tag`), the bridge
+  proves the mailbox and the identity is the address the person asked
+  for. An address an account already holds keeps its spelling; a new
+  one has its dots dropped and keeps its `+tag`, so a `+tag` address
+  is an identity of its own, proved by the same sign-in as the plain
+  one. An agent identity is never signed in to directly.
 - **A password reset is announced.** When a reset applies, the issuer
   mails every address on the account that the password was reset.
   The notice carries no code and no link.

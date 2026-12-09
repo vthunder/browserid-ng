@@ -535,8 +535,11 @@ pub fn verify_id_token(
         }
     }
 
+    // The proof is for the address as claimed: the mailbox check above ran
+    // on the normalized forms, and the caller chose which spelling of the
+    // mailbox the identity is (`routes::oidc`).
     Ok(VerifiedOidc {
-        email: claimed_norm,
+        email: claimed_email.trim().to_ascii_lowercase(),
         proof_subject: format!("{}#{}", claims.iss, claims.sub),
     })
 }

@@ -126,8 +126,11 @@ fn auth_url_has_pkce_and_hint() {
 fn verifies_a_good_token() {
     let tok = mint(base_claims("dan@gmail.com", "nc9"));
     let v = verify_id_token(&tok, &jwks(), &provider(), "nc9", "d.a.n@gmail.com").unwrap();
-    // Claimed with dots; verified normalizes to the canonical mailbox.
-    assert_eq!(v.email, "dan@gmail.com");
+    // Same mailbox however it is spelled; the proof is for the address as
+    // claimed (the claim route picks the spelling).
+    assert_eq!(v.email, "d.a.n@gmail.com");
+    let v = verify_id_token(&tok, &jwks(), &provider(), "nc9", "Dan+shop@gmail.com").unwrap();
+    assert_eq!(v.email, "dan+shop@gmail.com");
     assert_eq!(v.proof_subject, format!("{}#1234567890", GOOGLE_ISSUER));
 }
 
