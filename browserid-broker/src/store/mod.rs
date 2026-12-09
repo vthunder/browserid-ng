@@ -428,6 +428,14 @@ pub trait UserStore: Send + Sync {
     /// affected (the DNS key change retires those).
     fn revoke_domain_device_certs(&self, domain: &str) -> StoreResult<u64>;
 
+    /// The sweep for a domain whose addresses are now proved another way
+    /// (fallback-idp-api-v1 §3.2): revoke every active cert `issuer` (this
+    /// broker) issued for an identity at `domain`, except those issued under
+    /// `keep_class`. `None` keeps nothing: the domain now has its own issuer
+    /// and the broker no longer speaks for it. Certs other issuers signed
+    /// are recorded here too and are never touched. Returns the rows revoked.
+    fn revoke_domain_stale_certs(&self, domain: &str, issuer: &str, keep_class: Option<&str>) -> StoreResult<u64>;
+
     /// Look up a tenant by domain (exact, lowercase).
     fn get_tenant(&self, domain: &str) -> StoreResult<Option<Tenant>>;
 

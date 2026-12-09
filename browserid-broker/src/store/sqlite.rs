@@ -3365,6 +3365,56 @@ impl UserStore for SqliteStore {
         Ok(count)
     }
 
+    fn revoke_domain_stale_certs(&self, domain: &str, issuer: &str, keep_class: Option<&str>) -> StoreResult<u64> {
+        let suffix = format!("@{}", domain.to_lowercase());
+        let conn = self.conn.lock().unwrap();
+        // Same scan shape as revoke_domain_device_certs, keyed on who issued
+        // the cert and the class it was issued under.
+        let rows: Vec<(i64, String, Option<i64>, String)> = {
+            let mut stmt = conn
+                .prepare("SELECT id, identities, status_idx, prov FROM device_certs WHERE revoked_at IS NULL AND iss = ?1")
+                .map_err(|e| BrokerError::Internal(e.to_string()))?;
+            let mapped = stmt
+                .query_map(params![issuer], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                })
+                .map_err(|e| BrokerError::Internal(e.to_string()))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| BrokerError::Internal(e.to_string()))?;
+            mapped
+        };
+        let now = Utc::now().to_rfc3339();
+        let mut count = 0u64;
+        for (id, identities_json, status_idx, prov) in rows {
+            if keep_class == Some(prov.as_str()) {
+                continue;
+            }
+            let identities: Vec<String> = serde_json::from_str(&identities_json).unwrap_or_default();
+            if !identities.iter().any(|i| i.to_lowercase().ends_with(&suffix)) {
+                continue;
+            }
+            if let Some(idx) = status_idx {
+                conn.execute(
+                    "UPDATE status_entries SET revoked_at = COALESCE(revoked_at, ?1), suspended_by = NULL WHERE idx = ?2",
+                    params![now, idx],
+                )
+                .map_err(|e| BrokerError::Internal(e.to_string()))?;
+            }
+            conn.execute(
+                "UPDATE device_certs SET revoked_at = COALESCE(revoked_at, ?1) WHERE id = ?2",
+                params![now, id],
+            )
+            .map_err(|e| BrokerError::Internal(e.to_string()))?;
+            count += 1;
+        }
+        Ok(count)
+    }
+
     fn revoke_user_stale_class_certs(
         &self,
         user_id: UserId,
@@ -4306,6 +4356,10 @@ impl UserStore for std::sync::Arc<SqliteStore> {
 
     fn revoke_domain_device_certs(&self, domain: &str) -> StoreResult<u64> {
         (**self).revoke_domain_device_certs(domain)
+    }
+
+    fn revoke_domain_stale_certs(&self, domain: &str, issuer: &str, keep_class: Option<&str>) -> StoreResult<u64> {
+        (**self).revoke_domain_stale_certs(domain, issuer, keep_class)
     }
 
     fn is_tenant_admin(&self, domain: &str, identity: &str) -> StoreResult<bool> {

@@ -1246,6 +1246,31 @@ impl UserStore for InMemoryUserStore {
         Ok(count)
     }
 
+    fn revoke_domain_stale_certs(&self, domain: &str, issuer: &str, keep_class: Option<&str>) -> StoreResult<u64> {
+        let suffix = format!("@{}", domain.to_lowercase());
+        let mut certs = self.device_certs.write().unwrap();
+        let mut status = self.status_entries.write().unwrap();
+        let mut count = 0u64;
+        for cert in certs.values_mut() {
+            if cert.revoked_at.is_some() || cert.iss != issuer || keep_class == Some(cert.prov.as_str()) {
+                continue;
+            }
+            if !cert.identities.iter().any(|i| i.to_lowercase().ends_with(&suffix)) {
+                continue;
+            }
+            cert.revoked_at = Some(Utc::now());
+            if let Some(idx) = cert.status_idx {
+                for (_, (i, revoked)) in status.iter_mut() {
+                    if *i == idx {
+                        *revoked = true;
+                    }
+                }
+            }
+            count += 1;
+        }
+        Ok(count)
+    }
+
     fn revoke_user_stale_class_certs(
         &self,
         user_id: UserId,

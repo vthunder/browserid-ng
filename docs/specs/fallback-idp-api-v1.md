@@ -140,6 +140,26 @@ satisfy:
   The reference broker: `POST /wsapi/stage_mailbox_code`,
   `complete_mailbox_code`, `mailbox_admit`, `mailbox_reset`,
   `mailbox_transfer`.
+- **The domain's current answer decides.** How a domain's addresses
+  are proved can change: the domain brings its own issuer online, or
+  the fallback issuer gains a bridge it knows covers the domain
+  (Google sign-in for gmail.com; a resolved Bluesky handle domain).
+  The fallback issuer works out the current answer whenever anyone
+  asks about an address at the domain (the lookup, an issuance, an
+  access-cert mint). When it differs from the answer certs were
+  issued under:
+  1. Every cert the fallback issuer issued for the domain under the
+     earlier answer is revoked at once, agent identities included,
+     with no action by the people holding them.
+  2. From then on it issues for the domain only under the current
+     answer, and nothing at all once the domain has its own issuer.
+     An enrolled device asking on its login key is refused like any
+     other; the wallet goes back to the address's lookup and sign-in,
+     as for a first sign-in.
+
+  A bridge is required only where it is known to work. A domain that
+  merely looks bridged (mail hosted at Google) keeps both proofs:
+  a mailed code or the bridge. A lookup that fails changes nothing.
 - **Verification freshness is issuer policy.** Verification does not
   last forever; when the issuer considers it stale (age, password
   reset), the page re-runs the mailbox ceremony before returning

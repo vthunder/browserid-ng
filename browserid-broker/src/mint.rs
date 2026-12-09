@@ -82,6 +82,56 @@ pub enum MintDecision {
     Reverify,
 }
 
+/// How a domain's addresses must be proved NOW, when that is not a mailed
+/// code (fallback-idp-api-v1 §3.2): the domain has its own issuer, or its
+/// addresses are proved through a bridge the broker knows will work for
+/// them. Decided from the domain alone, before the record is looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Required {
+    /// The domain has its own issuer: the broker signs nothing for it.
+    Primary,
+    /// A Google mailbox domain (the consumer domains; a Workspace guess is
+    /// never a requirement).
+    Oidc,
+    /// A resolved Bluesky handle domain.
+    Atproto,
+}
+
+impl Required {
+    /// The class a broker cert for this domain must have been issued under;
+    /// `None` when no broker cert is good for it.
+    pub fn class(self) -> Option<&'static str> {
+        match self {
+            Required::Primary => None,
+            Required::Oidc => Some(ProofMethod::Oidc.as_str()),
+            Required::Atproto => Some(ProofMethod::Atproto.as_str()),
+        }
+    }
+    /// Name for logs and the swept-domains note.
+    pub fn label(self) -> &'static str {
+        self.class().unwrap_or("primary")
+    }
+}
+
+/// Whether `email`'s record is proved the way its domain now requires. An
+/// agent identity proves nothing itself: it stands on the address it rides
+/// on (`parent`), and with no such address it does not meet any requirement.
+pub fn meets_requirement(required: Required, email: &Email, parent: Option<&Email>) -> bool {
+    let rec = if email.email_type == EmailType::Agent {
+        match parent {
+            Some(p) => p,
+            None => return false,
+        }
+    } else {
+        email
+    };
+    match required {
+        Required::Primary => false,
+        Required::Oidc => rec.email_type == EmailType::Secondary && rec.proof == ProofMethod::Oidc,
+        Required::Atproto => rec.email_type == EmailType::Secondary && rec.proof == ProofMethod::Atproto,
+    }
+}
+
 /// Decide whether a mint for `email` is authorized under a session of
 /// `level`. Callers must have already established that the session's account
 /// OWNS the (verified) email — this function decides provenance policy only.

@@ -73,11 +73,79 @@ const BROKER_VOUCHED_CERT_TTL_DAYS: i64 = 90;
 /// /access/mint can refuse it after a later provenance upgrade, kts0). No
 /// live grant, or a Primary (E1) identity → refusal; `NeedPassword` maps to
 /// a 401 step-up.
+/// How `email`'s domain requires its addresses to be proved now, when that
+/// is not a mailed code; and, the first time this process sees the answer
+/// for the domain, the sweep: every cert this broker issued for the domain
+/// under another answer is revoked (fallback-idp-api-v1 §3.2). Only a
+/// definite answer counts. A lookup that fails says nothing, so it neither
+/// requires anything nor revokes anything.
+pub(crate) async fn proving_requirement<U: UserStore, S: SessionStore, E: EmailSender>(
+    state: &AppState<U, S, E>,
+    email: &str,
+) -> Option<crate::mint::Required> {
+    use crate::mint::Required;
+    let lower = email.to_lowercase();
+    let domain = browserid_core::identity::email_domain(&lower)?;
+    // The broker's own domain is where it is the issuer.
+    if domain.eq_ignore_ascii_case(&state.domain) {
+        return None;
+    }
+    let primary = if state.get_mock_primary_idp(domain).await.is_some() {
+        true
+    } else {
+        let ttl = std::time::Duration::from_secs(crate::authority::AUTHORITY_CACHE_SECONDS);
+        let cached = state.own_issuer_cache.read().unwrap().get(domain).filter(|(_, at)| at.elapsed() < ttl).map(|(p, _)| *p);
+        match cached {
+            Some(p) => p,
+            None => match state.fallback_fetcher().await {
+                Ok(fetcher) => match fetcher.discover(domain).await {
+                    Ok(r) => {
+                        state.own_issuer_cache.write().unwrap().insert(domain.to_string(), (r.is_primary, std::time::Instant::now()));
+                        r.is_primary
+                    }
+                    Err(_) => false,
+                },
+                Err(_) => false,
+            },
+        }
+    };
+    let required = if primary {
+        Some(Required::Primary)
+    } else {
+        match state.authority.no_primary_authority(domain).await {
+            crate::authority::SecondaryAuthority::Atproto { .. } => Some(Required::Atproto),
+            // Only where Google sign-in is known to work. A Workspace domain
+            // is a guess from its mail servers, so there a mailed code and a
+            // Google sign-in both stay good.
+            crate::authority::SecondaryAuthority::Smtp
+                if state.oidc.is_some() && crate::oidc::is_google_domain(domain, None) =>
+            {
+                Some(Required::Oidc)
+            }
+            _ => None,
+        }
+    }?;
+    let seen = state.swept_domains.read().unwrap().get(domain).copied();
+    if seen != Some(required.label()) {
+        match state.user_store.revoke_domain_stale_certs(domain, &state.domain, required.class()) {
+            Ok(n) => {
+                state.swept_domains.write().unwrap().insert(domain.to_string(), required.label());
+                if n > 0 {
+                    tracing::info!(domain, now = required.label(), revoked = n, "domain sweep: certs issued under an earlier answer revoked");
+                }
+            }
+            Err(e) => tracing::warn!(domain, "domain sweep failed: {e}"),
+        }
+    }
+    Some(required)
+}
+
 fn mintable_email<U: UserStore, S: SessionStore, E: EmailSender>(
     state: &AppState<U, S, E>,
     user_id: crate::store::UserId,
     grant_session: Option<&str>,
     email: &str,
+    required: Option<crate::mint::Required>,
     decide: impl FnOnce(&crate::store::Email) -> Result<crate::mint::MintDecision, BrokerError>,
 ) -> Result<(String, Duration, &'static str), BrokerError> {
     let normalized = email.to_lowercase();
@@ -94,7 +162,38 @@ fn mintable_email<U: UserStore, S: SessionStore, E: EmailSender>(
             "this identity is suspended: its parent identity has left the account".into(),
         ));
     }
-    let prov = rec.proof.as_str();
+    // The domain's current answer comes first: an address not proved that
+    // way gets nothing, whatever the caller holds. The client goes back to
+    // the address's sign-in, as for a first sign-in.
+    let mut prov = rec.proof.as_str();
+    if let Some(required) = required {
+        let is_agent = rec.email_type == crate::store::EmailType::Agent;
+        let parent = if is_agent {
+            let named = rec.parent_email.clone().unwrap_or_else(|| {
+                // `name+tag@domain` rides on `name@domain`.
+                match browserid_core::identity::email_parts(&rec.email) {
+                    Some((local, domain)) => format!("{}@{}", local.split('+').next().unwrap_or(local), domain),
+                    None => rec.email.clone(),
+                }
+            });
+            emails.iter().find(|e| e.email.eq_ignore_ascii_case(&named) && e.email_type != crate::store::EmailType::Agent)
+        } else {
+            None
+        };
+        if !crate::mint::meets_requirement(required, rec, parent) {
+            return Err(BrokerError::PolicyRefused(match (required, is_agent) {
+                (crate::mint::Required::Primary, _) => {
+                    "issuance for a primary identity is its own IdP's; the broker cannot sign it".into()
+                }
+                (_, true) => "the address this identity rides on must be proved again before it can be issued".into(),
+                _ => "a live bridge proof is required to mint this address".into(),
+            }));
+        }
+        // An agent's cert is issued under the proof of the address it rides on.
+        if is_agent {
+            prov = required.class().unwrap_or(prov);
+        }
+    }
     match decide(rec)? {
         crate::mint::MintDecision::Allow => Ok((
             rec.email.clone(),
@@ -252,6 +351,7 @@ where
             .ok_or(BrokerError::NotAuthenticated)?;
         IssueCaller::Cookie(session)
     };
+    let required = proving_requirement(&state, &req.email).await;
     let (user_id, email, ttl, prov, login_key_id): (crate::store::UserId, String, Duration, &'static str, Option<u64>) = match &caller {
         IssueCaller::Cookie(session) => {
             // An unadmitted session is an identity session (bean 160l): it
@@ -263,7 +363,7 @@ where
             let csrf = req.csrf.as_deref().unwrap_or("");
             super::session::require_csrf(session, csrf)?;
             let level = session.level;
-            let (email, ttl, prov) = mintable_email(&state, session.user_id, Some(&session.id.0), &req.email, |rec| {
+            let (email, ttl, prov) = mintable_email(&state, session.user_id, Some(&session.id.0), &req.email, required, |rec| {
                 // The cookie carries only what THIS session proved: the
                 // password (a Full session), a mailed code's grant, a bridge
                 // proof. A browser that is already enrolled asks on its
@@ -292,7 +392,7 @@ where
         }
         IssueCaller::Key { user_id, key } => {
             let store = state.user_store.as_ref();
-            let (email, ttl, prov) = mintable_email(&state, *user_id, None, &req.email, |rec| {
+            let (email, ttl, prov) = mintable_email(&state, *user_id, None, &req.email, required, |rec| {
                 let met = crate::account_auth::mint_rule_met(store, *user_id, key, &rec.email)?;
                 Ok(crate::mint::authorize_mint_on_login_key(rec, met))
             })?;
@@ -467,6 +567,22 @@ where
     }
     if !device_cert.authorizes_identity(&c.identity) {
         return Err(BrokerError::PolicyRefused("device cert not authorized for this identity".into()));
+    }
+    // The domain's current answer (fallback-idp-api-v1 §3.2): a cert issued
+    // under another answer mints nothing. The sweep has already revoked the
+    // recorded ones; a cert with no registry row has its own bit flipped.
+    if let Some(required) = proving_requirement(&state, &c.identity).await {
+        let issued_under = device_cert.claims().prov.as_deref().unwrap_or("smtp");
+        if required.class() != Some(issued_under) {
+            if let Some(status) = &device_cert.claims().status {
+                if status.uri == browserid_registrar::consent::status_list_uri(&state.domain) {
+                    let _ = state.user_store.set_status_revoked_idx(status.idx);
+                }
+            }
+            return Err(BrokerError::PolicyRefused(
+                "device cert predates this address's current verification method and is now revoked — sign in again to reissue".into(),
+            ));
+        }
     }
     // Provenance-freshness gate (kts0): a device cert is only as good as the
     // verification class it was issued under. If the identity has since

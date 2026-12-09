@@ -49,7 +49,6 @@
   // API endpoints (relative to current origin)
   const API = {
     sessionContext: '/wsapi/session_context',
-    listEmails: '/wsapi/list_emails',
     deviceIssue: '/device/issue',
     accessMint: '/access/mint',
     addressInfo: '/wsapi/address_info'
@@ -2205,35 +2204,10 @@
         if (!sess.authenticated) return await signInAtIssuer(email);
       }
       const issuer = state.brokerDomain || location.host;
-      // E3→E2 upgrade nudge (kts0 follow-up): a bridge-ceremony domain whose
-      // RECORD is still SMTP-proven (grandfathered) upgrades on first dialog
-      // use even under a live session — otherwise cached pre-upgrade certs
-      // (or plain full-session E3 issuance) suppress the upgrade until they
-      // expire. Run the bridge under the session (no password prompt — the
-      // session already owns the account; the claim links the record and
-      // grants the mint) and drop the stale pair so re-entry issues the
-      // fresh E2 certs. Self-extinguishing: the record reads oidc/atproto
-      // after the first upgrade.
-      try {
-        const info = await checkEmail(email);
-        if (info.proof === 'oidc' || info.proof === 'atproto') {
-          const owned = await apiCall(API.listEmails);
-          const lower = email.toLowerCase();
-          // Agent (+tag) and derived identities ride their parent — the
-          // bridge proves the PARENT mailbox/handle, never these.
-          const excluded = (owned.agents || []).some(a => a.toLowerCase() === lower)
-            || (owned.derived || []).some(d => (d.email || '').toLowerCase() === lower);
-          const rec = (owned.proofs || []).find(
-            p => p.email.toLowerCase() === lower);
-          if (!excluded && rec && rec.proof === 'smtp') {
-            try {
-              await Keystore.delDevice(issuer, email, 'device');
-              await Keystore.delDevice(issuer, email, 'config');
-            } catch (e) { /* nothing cached */ }
-            return await signInAtIssuer(email, { bridge: true });
-          }
-        }
-      } catch (e) { /* nudge is best-effort; normal sign-in continues */ }
+      // An address whose domain is now proved another way needs nothing
+      // here: the broker has revoked what it issued before and refuses to
+      // issue on the login key, and both refusals below lead back to the
+      // address's sign-in.
       let pair = await storedDevicePair(issuer, email);
       if (!pair) {
         pair = await issueDevicePair(email);
@@ -2262,6 +2236,11 @@
       // bridge proof, which is the sign-in page's to get.
       if (/live bridge proof|delegated/i.test(e.message)) {
         return await signInAtIssuer(email);
+      }
+      // The domain has its own issuer now: start over from the lookup, as
+      // for an address typed for the first time.
+      if (!_reissued && /its own IdP/i.test(e.message)) {
+        return await handleEmailChosen(email);
       }
       showError('Failed to sign in: ' + e.message);
     }

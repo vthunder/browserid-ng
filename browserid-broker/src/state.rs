@@ -117,6 +117,16 @@ pub struct AppState<U: UserStore, S: SessionStore, E: EmailSender> {
     /// addresses. Same fixed-window shape as `login_attempts`; std RwLock:
     /// never held across an await.
     pub signin_code_attempts: std::sync::RwLock<HashMap<String, (std::time::Instant, u32)>>,
+    /// Domains already swept in this process, and under which requirement
+    /// (`mint::Required::label`): the sweep for a domain whose addresses
+    /// are now proved another way runs once, and again if the answer
+    /// changes. Issuing enforces the requirement from then on, so nothing
+    /// new can need sweeping.
+    pub swept_domains: std::sync::RwLock<HashMap<String, &'static str>>,
+    /// Whether a domain has its own issuer, as last discovered: issuing and
+    /// the access mint ask on every call, and discovery is a DNS round trip.
+    /// Only definite answers are kept, for `authority::AUTHORITY_CACHE_SECONDS`.
+    pub own_issuer_cache: std::sync::RwLock<HashMap<String, (bool, std::time::Instant)>>,
     /// Per-client-IP cap on verification-code COMPLETION attempts (audit
     /// 2026-11, July C1 residual): the per-target burn in `code_guard`
     /// bounds guesses at one address; this bounds one client spraying many.
@@ -217,6 +227,8 @@ impl<U: UserStore, S: SessionStore, E: EmailSender> AppState<U, S, E> {
             foreign_status_lists: std::sync::RwLock::new(HashMap::new()),
             login_attempts: std::sync::RwLock::new(HashMap::new()),
             signin_code_attempts: std::sync::RwLock::new(HashMap::new()),
+            swept_domains: std::sync::RwLock::new(HashMap::new()),
+            own_issuer_cache: std::sync::RwLock::new(HashMap::new()),
             code_completion_attempts: std::sync::RwLock::new(HashMap::new()),
             tenant_keystore: None,
             idp_host: domain_for_idp,
@@ -280,6 +292,8 @@ impl<U: UserStore, S: SessionStore, E: EmailSender> AppState<U, S, E> {
             foreign_status_lists: std::sync::RwLock::new(HashMap::new()),
             login_attempts: std::sync::RwLock::new(HashMap::new()),
             signin_code_attempts: std::sync::RwLock::new(HashMap::new()),
+            swept_domains: std::sync::RwLock::new(HashMap::new()),
+            own_issuer_cache: std::sync::RwLock::new(HashMap::new()),
             code_completion_attempts: std::sync::RwLock::new(HashMap::new()),
             tenant_keystore: None,
             idp_host: domain_for_idp,

@@ -5,7 +5,7 @@ status: in-progress
 type: feature
 priority: high
 created_at: 2026-12-08T22:59:30Z
-updated_at: 2026-12-09T11:41:01Z
+updated_at: 2026-12-09T14:12:51Z
 parent: browserid-ng-9yyk
 ---
 
@@ -115,3 +115,11 @@ The dialog records what a derived identity rides on with the key-signed attach (
 - The account's browsers prefix comes from GET /api/v1/holders on the login key, in place of /wsapi/browser_holder. No server change: attach already adopts the prefix and labels the device.
 - Keystore tidy-up no longer reads proof classes: the broker revokes stale-class certs when an address is re-proved, so the revoked row covers it.
 - Still on the cookie: the smtp-to-Google nudge reads list_emails (decision pending), session_context, the /device/issue fallback, registry_login*, recovery_proofs, logout on admission failure.
+
+## Domain answer change (2026-12-09)
+
+- [x] Broker revokes what it issued for a domain when the domain's answer changes (own issuer, gmail with Google on, Bluesky handle); triggered by the lookup, issuance and access mint; issuing refuses anything but the current answer. Spec: fallback-idp-api-v1 §3.2. Workspace-guessed domains keep both proofs.
+- [x] Dialog nudge and its list_emails read removed.
+- [ ] Mailed codes refused for gmail addresses (Google on)
+- [ ] Password reset from a fresh Google sign-in; notice mail to every address on any reset
+- [ ] Workspace address proved by Google can be re-proved by mailed code

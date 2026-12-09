@@ -676,6 +676,11 @@ where
     let domain = browserid_core::identity::email_domain(&normalized)
         .ok_or(BrokerError::InvalidEmail)?;
 
+    // Anyone asking about an address at a domain is when the broker learns
+    // the domain's addresses are now proved another way: certs it issued
+    // under the earlier answer are revoked here (fallback-idp-api-v1 §3.2).
+    let _ = super::device::proving_requirement(&state, &normalized).await;
+
     // Check mock primary IdP registry first (for testing)
     let mock_idp = state.get_mock_primary_idp(domain).await;
 

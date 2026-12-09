@@ -488,6 +488,8 @@ async fn cold_claim_of_a_password_backed_address_requires_the_password() {
     assert_eq!(rec.proof, ProofMethod::Smtp);
 }
 
+/// At a Workspace domain, where a mailed code and a Google sign-in are both
+/// good (a gmail address never gets the mail-class cert this starts from).
 /// The upgrade ceremony (owner's case): password session + Google proof →
 /// the record links (Smtp → Oidc, E3 → E2) and the very same claim's bridge
 /// grant mints certs with the BRIDGE's ~1wk TTL.
@@ -495,8 +497,8 @@ async fn cold_claim_of_a_password_backed_address_requires_the_password() {
 async fn password_confirmed_claim_upgrades_the_record_to_e2_and_mints() {
     let (ctx, mock) = oidc_context().await;
     let session =
-        create_user(&ctx.server, &ctx.email_sender, "dan@gmail.com", "password123").await;
-    let owner = ctx.user_store.get_email("dan@gmail.com").unwrap().unwrap().user_id;
+        create_user(&ctx.server, &ctx.email_sender, "dan@acme.test", "password123").await;
+    let owner = ctx.user_store.get_email("dan@acme.test").unwrap().unwrap().user_id;
 
     // A pre-upgrade (E3-class, 90d) device cert issued under the full session.
     // The class upgrade below must kill it — cached certs never outlive the
@@ -508,7 +510,7 @@ async fn password_confirmed_claim_upgrades_the_record_to_e2_and_mints() {
         .post("/device/issue")
         .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
         .json(&json!({
-            "csrf": csrf0, "email": "dan@gmail.com",
+            "csrf": csrf0, "email": "dan@acme.test",
             "device_pubkey": old_device_kp.public_key().to_typed(),
             "config_pubkey": browserid_core::KeyPair::generate().public_key().to_typed(),
         }))
@@ -521,8 +523,10 @@ async fn password_confirmed_claim_upgrades_the_record_to_e2_and_mints() {
         .clone();
 
     // The claim runs under the account's session (the dialog's step-up path).
-    let (st, nonce, flow) = begin_claim(&ctx, "dan@gmail.com").await;
-    mock.respond_with(base_claims("dan@gmail.com", &nonce, "google-sub-1"));
+    let (st, nonce, flow) = begin_claim(&ctx, "dan@acme.test").await;
+    let mut claims = base_claims("dan@acme.test", &nonce, "google-sub-1");
+    claims["hd"] = json!("acme.test");
+    mock.respond_with(claims);
     let resp = ctx
         .server
         .get(&format!("/oidc/callback?code=c&state={st}"))
@@ -532,7 +536,7 @@ async fn password_confirmed_claim_upgrades_the_record_to_e2_and_mints() {
     assert!(location_of(&resp).contains("status=ok"), "{}", location_of(&resp));
 
     // Linked: same account, now Oidc-proven with the Google subject.
-    let rec = ctx.user_store.get_email("dan@gmail.com").unwrap().unwrap();
+    let rec = ctx.user_store.get_email("dan@acme.test").unwrap().unwrap();
     assert_eq!(rec.user_id, owner);
     assert_eq!(rec.proof, ProofMethod::Oidc);
     assert!(rec.proof_subject.is_some());
@@ -541,7 +545,7 @@ async fn password_confirmed_claim_upgrades_the_record_to_e2_and_mints() {
     // refused 'revoked'.
     let areq = browserid_core::device::AccessRequest::create(
         "localhost:3000",
-        "dan@gmail.com",
+        "dan@acme.test",
         old_holder,
         &browserid_core::KeyPair::generate().public_key(),
         "jti-upgrade-1",
@@ -564,7 +568,7 @@ async fn password_confirmed_claim_upgrades_the_record_to_e2_and_mints() {
         .post("/device/issue")
         .add_cookie(cookie::Cookie::new("browserid_session", session))
         .json(&json!({
-            "csrf": csrf, "email": "dan@gmail.com",
+            "csrf": csrf, "email": "dan@acme.test",
             "device_pubkey": browserid_core::KeyPair::generate().public_key().to_typed(),
             "config_pubkey": browserid_core::KeyPair::generate().public_key().to_typed(),
         }))
