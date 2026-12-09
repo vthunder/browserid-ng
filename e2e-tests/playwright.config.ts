@@ -33,7 +33,11 @@ export default defineConfig({
     // and a slow or failed answer (up to 10 s, retried every 30 s) stalls
     // whichever tests are waiting on that domain. Tests of the Bluesky lane
     // stub discovery themselves.
-    command: 'ATPROTO_BRIDGE_URL= DISABLE_SMTP=1 AGENT_PROVISIONING=1 BROWSERID_INSECURE_RELAXED_RATE_LIMITS_FOR_TESTS=1 cargo run -p browserid-broker',
+    // BROWSERID_INSECURE_OFFLINE_DNS_FOR_TESTS=1, as the rc job sets: without
+    // it every address lookup and every cert check asks real DNS about
+    // example.com (about 0.7 s each, several per sign-in), which made steps
+    // slow and now and then too slow.
+    command: 'BROWSERID_INSECURE_OFFLINE_DNS_FOR_TESTS=1 ATPROTO_BRIDGE_URL= DISABLE_SMTP=1 AGENT_PROVISIONING=1 BROWSERID_INSECURE_RELAXED_RATE_LIMITS_FOR_TESTS=1 cargo run -p browserid-broker',
     url: 'http://localhost:3000/.well-known/browserid',
     cwd: '..',
     // E2E_EXTERNAL_BROKER=1: a broker (the release-candidate job's image) is

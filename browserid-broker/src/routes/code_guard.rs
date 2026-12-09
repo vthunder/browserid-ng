@@ -34,7 +34,7 @@ fn attempt_key(vtype: VerificationType, email: &str) -> String {
 
 /// Verify a submitted code against the pending record for `(email, vtype)`,
 /// enforcing the attempt cap. On success the caller receives the pending record
-/// and is responsible for consuming it (`delete_pending(&pending.secret)`).
+/// and is responsible for consuming it (`delete_pending(&pending)`).
 ///
 /// Failure modes all return an opaque [`BrokerError::InvalidVerificationCode`]
 /// (or `VerificationExpired`) so a caller cannot distinguish "no such pending"
@@ -68,7 +68,7 @@ pub fn verify_pending_code<U: UserStore>(
     // Expired → consume the record and clear the counter (fresh code resets).
     let age = chrono::Utc::now() - pending.created_at;
     if age.num_minutes() > CODE_TTL_MINUTES {
-        store.delete_pending(&pending.secret)?;
+        store.delete_pending(&pending)?;
         attempts.remove(&key);
         return Err(BrokerError::VerificationExpired);
     }
@@ -77,7 +77,7 @@ pub fn verify_pending_code<U: UserStore>(
         attempts.remove(&key);
         Ok(pending)
     } else {
-        record_wrong(&mut attempts, &key, Some(&pending.secret), store);
+        record_wrong(&mut attempts, &key, Some(&pending), store);
         Err(BrokerError::InvalidVerificationCode)
     }
 }
@@ -123,12 +123,12 @@ pub fn complete_from_ip<U: UserStore, S: crate::store::SessionStore, E: crate::e
 /// Increment the wrong-attempt counter for `key`; at the cap, burn the pending
 /// record (if one exists) and reset the counter. `attempts` is the held
 /// counter lock.
-fn record_wrong<U: UserStore>(attempts: &mut HashMap<String, u32>, key: &str, secret: Option<&str>, store: &U) {
+fn record_wrong<U: UserStore>(attempts: &mut HashMap<String, u32>, key: &str, pending: Option<&PendingVerification>, store: &U) {
     let n = attempts.entry(key.to_string()).or_insert(0);
     *n += 1;
     if *n >= MAX_VERIFY_ATTEMPTS {
-        if let Some(secret) = secret {
-            let _ = store.delete_pending(secret);
+        if let Some(pending) = pending {
+            let _ = store.delete_pending(pending);
         }
         attempts.remove(key);
     }

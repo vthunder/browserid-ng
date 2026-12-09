@@ -16,7 +16,7 @@ use crate::error::BrokerError;
 use std::collections::HashMap;
 
 /// Current schema version
-const SCHEMA_VERSION: i32 = 47;
+const SCHEMA_VERSION: i32 = 48;
 
 /// SQLite-based store implementing both UserStore and SessionStore
 pub struct SqliteStore {
@@ -236,6 +236,9 @@ impl SqliteStore {
             if current_version < 47 {
                 Self::migrate_v47(conn)?;
             }
+            if current_version < 48 {
+                Self::migrate_v48(conn)?;
+            }
 
             // Update schema version
             conn.execute(
@@ -298,7 +301,7 @@ impl SqliteStore {
 
             -- Pending verifications
             CREATE TABLE IF NOT EXISTS pending_verifications (
-                secret TEXT PRIMARY KEY,
+                secret TEXT NOT NULL,
                 email TEXT NOT NULL,
                 user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
                 password_hash TEXT,
@@ -1127,6 +1130,52 @@ impl SqliteStore {
         Ok(())
     }
 
+    fn migrate_v48(conn: &Connection) -> Result<(), BrokerError> {
+        // The six-digit code was the table's primary key, so a code that
+        // happened to match any other row, live or long abandoned, failed
+        // the request that staged it. A code is only ever looked up under
+        // its address and kind, so nothing needs it unique. The table is
+        // rebuilt without the key; rows older than a day (codes last 15
+        // minutes) are not carried over.
+        let old: bool = conn
+            .query_row(
+                "SELECT sql LIKE '%secret TEXT PRIMARY KEY%' FROM sqlite_master WHERE name = 'pending_verifications'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+        if !old {
+            return Ok(());
+        }
+        let cutoff = (Utc::now() - chrono::Duration::days(1)).to_rfc3339();
+        conn.execute_batch(
+            r#"
+            ALTER TABLE pending_verifications RENAME TO pending_verifications_v47;
+            DROP INDEX IF EXISTS idx_pending_email;
+            CREATE TABLE pending_verifications (
+                secret TEXT NOT NULL,
+                email TEXT NOT NULL,
+                user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+                password_hash TEXT,
+                verification_type TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX idx_pending_email ON pending_verifications(email);
+            "#,
+        )
+        .map_err(|e| BrokerError::Internal(e.to_string()))?;
+        conn.execute(
+            "INSERT INTO pending_verifications (secret, email, user_id, password_hash, verification_type, created_at)
+             SELECT secret, email, user_id, password_hash, verification_type, created_at
+             FROM pending_verifications_v47 WHERE created_at >= ?1",
+            params![cutoff],
+        )
+        .map_err(|e| BrokerError::Internal(e.to_string()))?;
+        conn.execute_batch("DROP TABLE pending_verifications_v47;")
+            .map_err(|e| BrokerError::Internal(e.to_string()))?;
+        Ok(())
+    }
+
     fn migrate_v47(conn: &Connection) -> Result<(), BrokerError> {
         // Cookie-session admission (bean 160l): a session records the
         // identities it proved and the registry login key it is bound to;
@@ -1740,6 +1789,13 @@ impl UserStore for SqliteStore {
             params![pending.email.to_lowercase(), pending.verification_type.as_str()],
         )
         .map_err(|e| BrokerError::Internal(e.to_string()))?;
+        // Codes nobody used are not left to pile up: a day is far past any
+        // code's life.
+        conn.execute(
+            "DELETE FROM pending_verifications WHERE created_at < ?1",
+            params![(Utc::now() - chrono::Duration::days(1)).to_rfc3339()],
+        )
+        .map_err(|e| BrokerError::Internal(e.to_string()))?;
 
         conn.execute(
             "INSERT INTO pending_verifications (secret, email, user_id, password_hash, verification_type, created_at)
@@ -1758,43 +1814,13 @@ impl UserStore for SqliteStore {
         Ok(())
     }
 
-    fn get_pending(&self, secret: &str) -> StoreResult<Option<PendingVerification>> {
-        let conn = self.conn.lock().unwrap();
-
-        conn.query_row(
-            "SELECT secret, email, user_id, password_hash, verification_type, created_at
-             FROM pending_verifications WHERE secret = ?1",
-            params![secret],
-            |row| {
-                let secret: String = row.get(0)?;
-                let email: String = row.get(1)?;
-                let user_id: Option<i64> = row.get(2)?;
-                let password_hash: Option<String> = row.get(3)?;
-                let vtype: String = row.get(4)?;
-                let created_at: String = row.get(5)?;
-                Ok(PendingVerification {
-                    secret,
-                    email,
-                    user_id: user_id.map(|id| UserId(id as u64)),
-                    password_hash,
-                    verification_type: VerificationType::from_str(&vtype)
-                        .unwrap_or(VerificationType::NewAccount),
-                    created_at: DateTime::parse_from_rfc3339(&created_at)
-                        .map(|dt| dt.with_timezone(&Utc))
-                        .unwrap_or_else(|_| Utc::now()),
-                })
-            },
-        )
-        .optional()
-        .map_err(|e| BrokerError::Internal(e.to_string()))
-    }
-
-    fn delete_pending(&self, secret: &str) -> StoreResult<()> {
+    fn delete_pending(&self, pending: &PendingVerification) -> StoreResult<()> {
         let conn = self.conn.lock().unwrap();
 
         conn.execute(
-            "DELETE FROM pending_verifications WHERE secret = ?1",
-            params![secret],
+            "DELETE FROM pending_verifications
+             WHERE LOWER(email) = ?1 AND verification_type = ?2 AND secret = ?3",
+            params![pending.email.to_lowercase(), pending.verification_type.as_str(), pending.secret],
         )
         .map_err(|e| BrokerError::Internal(e.to_string()))?;
 
@@ -3977,12 +4003,8 @@ impl UserStore for std::sync::Arc<SqliteStore> {
         (**self).create_pending(pending)
     }
 
-    fn get_pending(&self, secret: &str) -> StoreResult<Option<PendingVerification>> {
-        (**self).get_pending(secret)
-    }
-
-    fn delete_pending(&self, secret: &str) -> StoreResult<()> {
-        (**self).delete_pending(secret)
+    fn delete_pending(&self, pending: &PendingVerification) -> StoreResult<()> {
+        (**self).delete_pending(pending)
     }
 
     fn cleanup_expired_pending(&self, max_age_minutes: i64) -> StoreResult<u64> {
@@ -4691,12 +4713,31 @@ mod tests {
 
         store.create_pending(pending.clone()).unwrap();
 
-        let retrieved = store.get_pending("123456").unwrap();
-        assert!(retrieved.is_some());
-        assert_eq!(retrieved.unwrap().email, "test@example.com");
+        let by = |s: &SqliteStore| s.get_pending_by_email("test@example.com", VerificationType::NewAccount).unwrap();
+        assert_eq!(by(&store).unwrap().secret, "123456");
 
-        store.delete_pending("123456").unwrap();
-        assert!(store.get_pending("123456").unwrap().is_none());
+        store.delete_pending(&pending).unwrap();
+        assert!(by(&store).is_none());
+    }
+
+    /// Two addresses can be mailed the same six digits: each code lives
+    /// under its own address, and using one leaves the other alone.
+    #[test]
+    fn two_addresses_may_hold_the_same_code() {
+        let (store, _dir) = create_test_store();
+        let pending = |email: &str| PendingVerification {
+            secret: "123456".to_string(),
+            email: email.to_string(),
+            user_id: None,
+            password_hash: None,
+            verification_type: VerificationType::MailboxProof,
+            created_at: Utc::now(),
+        };
+        store.create_pending(pending("a@example.com")).unwrap();
+        store.create_pending(pending("b@example.com")).unwrap();
+        store.delete_pending(&pending("a@example.com")).unwrap();
+        assert!(store.get_pending_by_email("a@example.com", VerificationType::MailboxProof).unwrap().is_none());
+        assert!(store.get_pending_by_email("b@example.com", VerificationType::MailboxProof).unwrap().is_some());
     }
 
     #[test]

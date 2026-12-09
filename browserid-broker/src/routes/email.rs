@@ -517,7 +517,7 @@ where
     }
 
     // Clean up
-    state.user_store.delete_pending(&pending.secret)?;
+    state.user_store.delete_pending(&pending)?;
 
     // Funnel: an additional email was verified and added to an existing account.
     state.analytics.capture(

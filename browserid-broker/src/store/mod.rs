@@ -96,11 +96,11 @@ pub trait UserStore: Send + Sync {
     /// unused one and refused as invalid (seen on staging, 2026-12-08).
     fn create_pending(&self, pending: PendingVerification) -> StoreResult<()>;
 
-    /// Get a pending verification by secret
-    fn get_pending(&self, secret: &str) -> StoreResult<Option<PendingVerification>>;
-
-    /// Delete a pending verification
-    fn delete_pending(&self, secret: &str) -> StoreResult<()>;
+    /// Delete a pending verification: the one for its address and kind
+    /// that carries its code. A code is only ever looked up under its
+    /// address and kind (`get_pending_by_email`); two addresses may be
+    /// mailed the same six digits.
+    fn delete_pending(&self, pending: &PendingVerification) -> StoreResult<()>;
 
     /// Delete expired pending verifications (older than given duration)
     fn cleanup_expired_pending(&self, max_age_minutes: i64) -> StoreResult<u64>;

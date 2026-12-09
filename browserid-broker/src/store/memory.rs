@@ -19,7 +19,7 @@ use crate::error::BrokerError;
 pub struct InMemoryUserStore {
     users: RwLock<HashMap<UserId, User>>,
     emails: RwLock<HashMap<String, Email>>,
-    pending: RwLock<HashMap<String, PendingVerification>>,
+    pending: RwLock<Vec<PendingVerification>>,
     warrant_requests: RwLock<HashMap<String, WarrantRequestRecord>>,
     warrant_records: RwLock<HashMap<u64, WarrantRecord>>,
     next_warrant_id: AtomicU64,
@@ -65,7 +65,7 @@ impl InMemoryUserStore {
         Self {
             users: RwLock::new(HashMap::new()),
             emails: RwLock::new(HashMap::new()),
-            pending: RwLock::new(HashMap::new()),
+            pending: RwLock::new(Vec::new()),
             warrant_requests: RwLock::new(HashMap::new()),
             warrant_records: RwLock::new(HashMap::new()),
             next_warrant_id: AtomicU64::new(1),
@@ -296,17 +296,18 @@ impl UserStore for InMemoryUserStore {
         let mut all = self.pending.write().unwrap();
         // The newest code is the only one: see the trait.
         let email = pending.email.to_lowercase();
-        all.retain(|_, p| !(p.email.to_lowercase() == email && p.verification_type == pending.verification_type));
-        all.insert(pending.secret.clone(), pending);
+        all.retain(|p| !(p.email.to_lowercase() == email && p.verification_type == pending.verification_type));
+        all.push(pending);
         Ok(())
     }
 
-    fn get_pending(&self, secret: &str) -> StoreResult<Option<PendingVerification>> {
-        Ok(self.pending.read().unwrap().get(secret).cloned())
-    }
-
-    fn delete_pending(&self, secret: &str) -> StoreResult<()> {
-        self.pending.write().unwrap().remove(secret);
+    fn delete_pending(&self, pending: &PendingVerification) -> StoreResult<()> {
+        let email = pending.email.to_lowercase();
+        self.pending.write().unwrap().retain(|p| {
+            !(p.email.to_lowercase() == email
+                && p.verification_type == pending.verification_type
+                && p.secret == pending.secret)
+        });
         Ok(())
     }
 
@@ -314,7 +315,7 @@ impl UserStore for InMemoryUserStore {
         let cutoff = Utc::now() - chrono::Duration::minutes(max_age_minutes);
         let mut pending = self.pending.write().unwrap();
         let before = pending.len();
-        pending.retain(|_, p| p.created_at > cutoff);
+        pending.retain(|p| p.created_at > cutoff);
         Ok((before - pending.len()) as u64)
     }
 
@@ -342,7 +343,7 @@ impl UserStore for InMemoryUserStore {
         self.pending
             .write()
             .unwrap()
-            .retain(|_, p| p.user_id != Some(user_id));
+            .retain(|p| p.user_id != Some(user_id));
 
         Ok(())
     }
@@ -355,7 +356,7 @@ impl UserStore for InMemoryUserStore {
         let normalized = email.to_lowercase();
         let pending = self.pending.read().unwrap();
         Ok(pending
-            .values()
+            .iter()
             .find(|p| p.email.to_lowercase() == normalized && p.verification_type == verification_type)
             .cloned())
     }

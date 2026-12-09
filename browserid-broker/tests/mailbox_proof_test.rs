@@ -241,7 +241,6 @@ fn a_newer_code_replaces_the_earlier_one() {
 
         let got = store.get_pending_by_email("two@example.com", VerificationType::MailboxProof).unwrap().unwrap();
         assert_eq!(got.secret, "222222");
-        assert!(store.get_pending("111111").unwrap().is_none(), "the earlier code is gone");
         // Another kind of code for the same address is not touched.
         let other = store.get_pending_by_email("two@example.com", VerificationType::SigninCode).unwrap().unwrap();
         assert_eq!(other.secret, "999999");

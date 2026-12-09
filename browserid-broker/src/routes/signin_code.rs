@@ -197,7 +197,7 @@ where
         Some(user_id) => recovery = begin_reset(&state, user_id, &pending.email, password_hash.clone())?,
     }
 
-    state.user_store.delete_pending(&pending.secret)?;
+    state.user_store.delete_pending(&pending)?;
 
     // The code was redeemed — the anti-bombing cooldown has served its
     // purpose, so a legitimate follow-up staging (another reset moments
@@ -522,7 +522,7 @@ where
         VerificationType::MailboxProof,
         &req.token,
     )?;
-    state.user_store.delete_pending(&pending.secret)?;
+    state.user_store.delete_pending(&pending)?;
     state.clear_email_throttle(&pending.email).await;
     let email = pending.email.to_lowercase();
     let store = state.user_store.as_ref();
