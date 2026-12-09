@@ -10,6 +10,7 @@
 #   make watch            watch CI runs for HEAD until they all finish
 #   make deploy           push + watch
 #   make promote-plan     list what a promote would change in production
+#   make staging-wipe     empty the staging broker's database and restart it
 #   make promote          deploy what is staged to production (APPS=broker,www to pick)
 #   make release-<app>    fallback by hand: broker | www | wallet | mcp-demo | python-mcp-demo | guestbook
 #
@@ -26,7 +27,7 @@ HOST ?= dokku@browserid.me
 SSH  := ssh -i $(HOME)/.ssh/mini-ops -o StrictHostKeyChecking=accept-new
 REG  := ghcr.io/vthunder/browserid-ng
 
-.PHONY: release-check build test audit fuzz-smoke fuzz-smoke-install push watch release deploy promote promote-plan publish-status \
+.PHONY: release-check build test audit fuzz-smoke fuzz-smoke-install push watch release deploy promote promote-plan staging-wipe publish-status \
         release-broker release-www release-wallet release-mcp-demo \
         release-python-mcp-demo release-guestbook
 
@@ -93,6 +94,18 @@ release: release-broker release-www release-wallet release-mcp-demo release-pyth
 deploy: push watch
 
 APPS ?= all
+# Empty the STAGING broker's database (id-staging.dsp.fyi): every staging
+# account, login key and warrant goes, and the broker restarts on a new one.
+# Production is a different host and app; this cannot reach it. mingo-staging
+# keeps its own data, so its accounts then point at broker accounts that are
+# gone. Browsers keep their own state too: clear site data for the staging
+# site, or the old login key and "password used here" note linger.
+STAGING_HOST ?= dokku@sandmill.org
+staging-wipe:
+	$(SSH) $(STAGING_HOST) "enter id-staging web sh -c 'rm -f /data/browserid.db /data/browserid.db-shm /data/browserid.db-wal'"
+	$(SSH) $(STAGING_HOST) ps:restart id-staging >/dev/null
+	@curl -fsS -o /dev/null https://id-staging.dsp.fyi/.well-known/browserid && echo "staging broker is up on an empty database"
+
 promote-plan:
 	@scripts/promote-plan.sh $(APPS)
 
