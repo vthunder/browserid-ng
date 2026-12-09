@@ -27,7 +27,6 @@
     callback: null,
     winchanCallback: null,  // WinChan response callback
     emails: [],
-    proofs: null,  // per-address proof classes (listEmails) — keystore hygiene input
     derived: {},  // subordinate identity -> controlling parent email (mingo-cm8z)
     agents: [],       // agent identities (subset of emails) — collapsed section in the picker
     pendingAddressInfo: null,  // Stored addressInfo for transition flows
@@ -933,15 +932,14 @@
   }
 
   // Keystore hygiene, remote pass (y9vr), over the token lane: diff the
-  // local pairs against the registry + current proof classes, at most once
+  // local pairs against the registry, at most once
   // a day — the sign-in path must not grow a fetch on every open.
   function keystoreHygiene() {
     try {
-      if (!state.proofs) return; // proofs unseen this session — next time
       const last = Number(localStorage.getItem('browserid:keystore_health_ts') || 0);
       if (Date.now() - last > 24 * 3600 * 1000) {
         Registry.call('GET', '/api/v1/certs')
-          .then(dc => Keystore.healthRemote(dc.certs || [], state.proofs || [], location.host))
+          .then(dc => Keystore.healthRemote(dc.certs || [], location.host))
           .then(() => localStorage.setItem('browserid:keystore_health_ts', String(Date.now())))
           .catch(() => { /* hygiene only */ });
       }
@@ -2240,7 +2238,6 @@
         const info = await checkEmail(email);
         if (info.proof === 'oidc' || info.proof === 'atproto') {
           const owned = await apiCall(API.listEmails);
-          state.proofs = owned.proofs || state.proofs;
           const lower = email.toLowerCase();
           // Agent (+tag) and derived identities ride their parent — the
           // bridge proves the PARENT mailbox/handle, never these.
@@ -3181,12 +3178,8 @@
     if (!roster) { showScreen('email'); return; }
     applyRoster(roster);
     // A sign-in that ended between the issuer's session and the registry's
-    // binds here, silently; and the proof classes keystore hygiene diffs
-    // against come from that session while there is one.
-    Registry.admitSession({ storedOnly: true })
-      .then(ok => ok ? apiCall(API.listEmails) : null)
-      .then(r => { if (r) state.proofs = r.proofs || []; })
-      .catch(() => { /* no issuer session: hygiene waits */ });
+    // binds here, silently.
+    Registry.admitSession({ storedOnly: true }).catch(() => { /* no issuer session */ });
     if (state.emails.length >= 1) {
       // Even with one address, let the person confirm or add another.
       populateEmailList(state.emails);

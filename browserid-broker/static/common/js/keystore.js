@@ -213,16 +213,14 @@
       return Promise.all(drops).then(function () { return drops.length; });
     });
   }
-  // With a broker session: `registryCerts` = /wsapi/device_certs rows,
-  // `proofs` = list_emails proofs. Drops pairs whose registry row is revoked
-  // (any issuer) or missing (broker-issued only — foreign issuers own their
-  // own lists), and pairs whose issued-under class (`prov` claim, absent =
-  // smtp) no longer matches the address's current proof class.
-  function healthRemote(registryCerts, proofs, brokerHost) {
+  // `registryCerts` = the registry's rows for this account's certs. Drops
+  // pairs whose registry row is revoked (any issuer) or missing
+  // (broker-issued only: foreign issuers own their own lists). A cert left
+  // behind when its address moved to Google or Bluesky sign-in is among the
+  // revoked: the broker revokes every such cert when the address is re-proved.
+  function healthRemote(registryCerts, brokerHost) {
     var byPub = {};
     (registryCerts || []).forEach(function (c) { if (c.pubkey) byPub[c.pubkey] = c; });
-    var proofOf = {};
-    (proofs || []).forEach(function (p) { proofOf[(p.email || "").toLowerCase()] = p.proof; });
     return allDevice().then(function (recs) {
       var drops = [];
       (recs || []).forEach(function (r) {
@@ -233,9 +231,6 @@
         var row = r.publicKeyX ? byPub[r.publicKeyX] : null;
         if (row && row.revoked) dead = true;
         if (!row && c.iss === brokerHost) dead = true;
-        var current = proofOf[(r.email || "").toLowerCase()];
-        if (current && (current === "oidc" || current === "atproto")
-            && (c.prov || "smtp") !== current) dead = true;
         if (dead) {
           drops.push(delDevice(r.issuer, r.email, r.kind).catch(function () {}));
         }
