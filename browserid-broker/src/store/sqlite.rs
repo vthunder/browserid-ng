@@ -3370,9 +3370,9 @@ impl UserStore for SqliteStore {
         let conn = self.conn.lock().unwrap();
         // Same scan shape as revoke_domain_device_certs, keyed on who issued
         // the cert and the class it was issued under.
-        let rows: Vec<(i64, String, Option<i64>, String)> = {
+        let rows: Vec<(i64, String, Option<i64>, String, i64)> = {
             let mut stmt = conn
-                .prepare("SELECT id, identities, status_idx, prov FROM device_certs WHERE revoked_at IS NULL AND iss = ?1")
+                .prepare("SELECT id, identities, status_idx, prov, user_id FROM device_certs WHERE revoked_at IS NULL AND iss = ?1")
                 .map_err(|e| BrokerError::Internal(e.to_string()))?;
             let mapped = stmt
                 .query_map(params![issuer], |row| {
@@ -3381,6 +3381,7 @@ impl UserStore for SqliteStore {
                         row.get::<_, String>(1)?,
                         row.get::<_, Option<i64>>(2)?,
                         row.get::<_, String>(3)?,
+                        row.get::<_, i64>(4)?,
                     ))
                 })
                 .map_err(|e| BrokerError::Internal(e.to_string()))?
@@ -3390,13 +3391,32 @@ impl UserStore for SqliteStore {
         };
         let now = Utc::now().to_rfc3339();
         let mut count = 0u64;
-        for (id, identities_json, status_idx, prov) in rows {
+        for (id, identities_json, status_idx, prov, row_user) in rows {
             if keep_class == Some(prov.as_str()) {
                 continue;
             }
             let identities: Vec<String> = serde_json::from_str(&identities_json).unwrap_or_default();
             if !identities.iter().any(|i| i.to_lowercase().ends_with(&suffix)) {
                 continue;
+            }
+            // Rows written before 2026-12-09 through the registry's attach
+            // said "smtp" whatever the cert was issued under. A live row
+            // for an address its account holds under the class kept is such
+            // a cert: every cert of another class was revoked when the
+            // address was proved that way. Correct the label and keep it.
+            if let (Some(keep), [only]) = (keep_class, identities.as_slice()) {
+                let held: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM emails WHERE lower(email) = ?1 AND user_id = ?2 AND email_type = 'secondary' AND proof = ?3",
+                        params![only.to_lowercase(), row_user, keep],
+                        |r| r.get(0),
+                    )
+                    .map_err(|e| BrokerError::Internal(e.to_string()))?;
+                if held > 0 {
+                    conn.execute("UPDATE device_certs SET prov = ?1 WHERE id = ?2", params![keep, id])
+                        .map_err(|e| BrokerError::Internal(e.to_string()))?;
+                    continue;
+                }
             }
             if let Some(idx) = status_idx {
                 conn.execute(
@@ -4508,6 +4528,11 @@ mod tests {
                 .unwrap();
             idx
         };
+        // A Google-proved address whose row was mislabelled "smtp": kept,
+        // and the label corrected.
+        store.add_email(user, "g@gmail.com", true).unwrap();
+        store.set_email_proof("g@gmail.com", ProofMethod::Oidc, Some("g#1")).unwrap();
+        let mislabelled = add("k0", "g@gmail.com", "broker.test", "smtp");
         let mail = add("k1", "a@gmail.com", "broker.test", "smtp");
         let agent = add("k2", "A+bot@Gmail.com", "broker.test", "smtp");
         let google = add("k3", "a@gmail.com", "broker.test", "oidc");
@@ -4518,11 +4543,13 @@ mod tests {
         let dead = |i: u64| store.is_status_revoked_idx(i).unwrap();
         assert!(dead(mail) && dead(agent));
         assert!(!dead(google) && !dead(elsewhere) && !dead(foreign));
+        assert!(!dead(mislabelled));
+        assert_eq!(store.get_device_cert_by_pubkey("k0").unwrap().unwrap().prov, "oidc");
         assert!(store.get_device_cert_by_pubkey("k1").unwrap().unwrap().revoked_at.is_some());
         // Again: nothing left to do.
         assert_eq!(store.revoke_domain_stale_certs("gmail.com", "broker.test", Some("oidc")).unwrap(), 0);
         // The domain's own issuer comes online: nothing of this issuer's stays.
-        assert_eq!(store.revoke_domain_stale_certs("gmail.com", "broker.test", None).unwrap(), 1);
+        assert_eq!(store.revoke_domain_stale_certs("gmail.com", "broker.test", None).unwrap(), 2);
         assert!(dead(google) && !dead(foreign));
     }
 

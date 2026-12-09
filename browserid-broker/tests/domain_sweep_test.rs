@@ -104,3 +104,46 @@ async fn the_mint_refuses_a_cert_issued_under_an_earlier_answer_on_first_sight()
     let user = ctx.user_store.get_email("one@corp.example").unwrap().unwrap().user_id;
     assert!(ctx.user_store.list_device_certs(user).unwrap().iter().all(|c| c.revoked_at.is_some()));
 }
+
+/// The registry records a cert the browser attaches under the class the
+/// address is proved by now, as issuing does: a row that said "mail" for a
+/// Google-proved address would be revoked by the next sweep.
+#[test]
+fn an_attached_cert_is_recorded_under_the_address_s_current_proof() {
+    use browserid_broker::registrar_glue::BrokerRegistrarStore;
+    use browserid_broker::store::{EmailType, ProofMethod};
+    use browserid_registrar::models::DeviceCertRecord;
+    use browserid_registrar::RegistrarStore;
+    let ctx = create_test_context();
+    let uid = ctx.user_store.create_user_no_password().unwrap();
+    ctx.user_store.add_email(uid, "dan@gmail.com", true).unwrap();
+    ctx.user_store.set_email_proof("dan@gmail.com", ProofMethod::Oidc, Some("g#1")).unwrap();
+    ctx.user_store.add_email(uid, "dan@plain.example", true).unwrap();
+    ctx.user_store.add_email_with_type(uid, "dan+bot@gmail.com", true, EmailType::Agent).unwrap();
+
+    let reg = BrokerRegistrarStore { user_store: ctx.user_store.clone(), session_store: ctx.session_store.clone() };
+    for (key, identity, class) in [
+        ("k-a", "dan@gmail.com", "oidc"),
+        ("k-b", "dan@plain.example", "smtp"),
+        ("k-c", "dan+bot@gmail.com", "oidc"),
+    ] {
+        reg.insert_device_cert(DeviceCertRecord {
+            id: 0,
+            user_id: uid.0,
+            identities: vec![identity.to_string()],
+            purpose: "authentication".into(),
+            holder: "h.1".into(),
+            pubkey: key.into(),
+            iss: "localhost:3000".into(),
+            issued_at: chrono::Utc::now(),
+            expires_at: chrono::Utc::now() + chrono::Duration::days(7),
+            revoked_at: None,
+            status_uri: None,
+            status_idx: None,
+            login_key_id: None,
+        })
+        .unwrap();
+        let row = ctx.user_store.get_device_cert_by_pubkey(key).unwrap().unwrap();
+        assert_eq!(row.prov, class, "{identity}");
+    }
+}

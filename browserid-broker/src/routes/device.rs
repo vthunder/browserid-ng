@@ -571,9 +571,15 @@ where
     // The domain's current answer (fallback-idp-api-v1 §3.2): a cert issued
     // under another answer mints nothing. The sweep has already revoked the
     // recorded ones; a cert with no registry row has its own bit flipped.
+    // A cert that names no class (an agent's: it is issued under the proof
+    // of the address it rides on, recorded on its registry row) is left to
+    // the sweep and the revocation check above.
     if let Some(required) = proving_requirement(&state, &c.identity).await {
-        let issued_under = device_cert.claims().prov.as_deref().unwrap_or("smtp");
-        if required.class() != Some(issued_under) {
+        let stale = match device_cert.claims().prov.as_deref() {
+            Some(issued_under) => required.class() != Some(issued_under),
+            None => required.class().is_none(),
+        };
+        if stale {
             if let Some(status) = &device_cert.claims().status {
                 if status.uri == browserid_registrar::consent::status_list_uri(&state.domain) {
                     let _ = state.user_store.set_status_revoked_idx(status.idx);

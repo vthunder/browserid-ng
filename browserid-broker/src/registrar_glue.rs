@@ -189,7 +189,26 @@ fn to_reg_device_cert(c: crate::store::DeviceCertRecord) -> reg::DeviceCertRecor
     }
 }
 
-fn from_reg_device_cert(c: reg::DeviceCertRecord) -> crate::store::DeviceCertRecord {
+/// The proof class a cert for `identity` is issued under right now: the
+/// proof of the account's record for it, or, for an agent identity, of the
+/// address it rides on. The registry row must say what the cert says
+/// (`/device/issue` stamps the same value): the sweep for a domain whose
+/// addresses are now proved another way revokes by this column.
+fn issued_class<U: UserStore>(store: &U, user_id: UserId, identity: &str) -> &'static str {
+    let emails = store.list_emails(user_id).unwrap_or_default();
+    let find = |addr: &str| emails.iter().find(|e| e.email.eq_ignore_ascii_case(addr));
+    let Some(rec) = find(identity) else { return "smtp" };
+    if rec.email_type != crate::store::EmailType::Agent {
+        return rec.proof.as_str();
+    }
+    let parent = rec.parent_email.clone().or_else(|| {
+        let (local, domain) = browserid_core::identity::email_parts(&rec.email)?;
+        Some(format!("{}@{}", local.split('+').next()?, domain))
+    });
+    parent.and_then(|p| find(&p).map(|r| r.proof.as_str())).unwrap_or("smtp")
+}
+
+fn from_reg_device_cert(c: reg::DeviceCertRecord, prov: &str) -> crate::store::DeviceCertRecord {
     crate::store::DeviceCertRecord {
         id: c.id,
         user_id: UserId(c.user_id),
@@ -203,8 +222,7 @@ fn from_reg_device_cert(c: reg::DeviceCertRecord) -> crate::store::DeviceCertRec
         revoked_at: c.revoked_at,
         status_uri: c.status_uri,
         status_idx: c.status_idx,
-        // Registrar-recorded agent certs are broker-vouched (smtp class).
-        prov: "smtp".to_string(),
+        prov: prov.to_string(),
         login_key_id: c.login_key_id,
     }
 }
@@ -467,7 +485,12 @@ impl<U: UserStore, S: SessionStore> RegistrarStore for BrokerRegistrarStore<U, S
     }
 
     fn insert_device_cert(&self, rec: reg::DeviceCertRecord) -> Result<u64, RegistrarError> {
-        UserStore::insert_device_cert(self.user_store.as_ref(), from_reg_device_cert(rec))
+        let prov = rec
+            .identities
+            .first()
+            .map(|i| issued_class(self.user_store.as_ref(), UserId(rec.user_id), i))
+            .unwrap_or("smtp");
+        UserStore::insert_device_cert(self.user_store.as_ref(), from_reg_device_cert(rec, prov))
             .map_err(to_reg_err)
     }
 
@@ -665,7 +688,7 @@ impl<U: UserStore, S: SessionStore> RegistrarHost for BrokerRegistrarHost<U, S> 
             status_uri: status_idx
                 .map(|_| browserid_registrar::consent::status_list_uri(&self.domain)),
             status_idx,
-            prov: "smtp".to_string(),
+            prov: issued_class(self.user_store.as_ref(), UserId(user_id), identity).to_string(),
             login_key_id: None,
         };
         if let Err(e) = self.user_store.insert_device_cert(rec) {
