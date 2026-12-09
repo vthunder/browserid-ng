@@ -5,7 +5,7 @@ status: in-progress
 type: feature
 priority: high
 created_at: 2026-12-08T22:59:30Z
-updated_at: 2026-12-09T14:56:56Z
+updated_at: 2026-12-09T16:06:50Z
 parent: browserid-ng-9yyk
 ---
 
@@ -125,3 +125,5 @@ The dialog records what a derived identity rides on with the key-signed attach (
 - [x] Workspace address proved by Google can be re-proved by mailed code; the page offers 'Email me a code instead' beside Google sign-in (lookup field mailed_code), and mails only on that click
 - [x] Google client on staging (sandmill-infra bin/set-google-oidc.sh)
 - [ ] Browser run of the gmail and Workspace paths on staging (Dan)
+
+Promoted to production 2026-12-09 at c0781da (broker only). First gmail sweep on production revoked 6 cert rows.
