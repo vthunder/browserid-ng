@@ -1,7 +1,7 @@
 ---
 # browserid-ng-wx0s
 title: 'Protocol v2: typed keys, the DNSSEC bar, the attester'
-status: in-progress
+status: completed
 type: epic
 priority: normal
 created_at: 2026-12-06T21:30:24Z
@@ -17,7 +17,7 @@ Draft until Dan has reviewed the specs and the plan. Child beans per stage are n
 - [x] Stage 2: browserid-ng
 - [x] Stage 3: sbo
 - [x] Stage 4: mingo, browserid-pay, browserid-bsky
-- [ ] Stage 5: rehearsal and cutover
+- [x] Stage 5: rehearsal and cutover (2026-12-07, bean qh7n)
 
 ## State 2026-12-07 (after Dan's go-ahead)
 
@@ -43,3 +43,7 @@ Prereleases published 2026-12-07 under the npm tag next (Dan approved): agent 2.
 ## mingo rehearsal on hosted apps (2026-12-07)
 
 mingo-v2.dsp.fyi + da-v2.dsp.fyi (local chain) + id.dsp.fyi. Browser flow passes for an email identity and a new handle; node evidence refresh and checkpoints by name seen on chain. Findings and cutover to-dos are in the cutover notes (mingo rehearsal section). Open decision for Dan: how non-browser submitters (pay services, SDK, agents) pass the daemon's submit gate.
+
+## Summary of Changes
+
+Protocol v2 is in production in all five repos since 2026-12-07: typed keys, the DNSSEC bar, the attester. The v2 branches were deleted 2026-12-08 and the rehearsal apps became staging. Leftovers are in browserid-ng-80cx. Closed 2026-12-10.

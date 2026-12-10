@@ -1,7 +1,7 @@
 ---
 # browserid-ng-at88
 title: 'Releases are slow: cut the time from push to live'
-status: in-progress
+status: completed
 type: task
 priority: high
 created_at: 2026-12-07T20:11:59Z
@@ -21,10 +21,10 @@ Measured on mingo today:
 ## Candidates, biggest first
 
 - [x] Build each image once: the check job pushes the image it built and probed to GHCR by commit sha; the deploy job only runs git:from-image. Removes the second build in every repo.
-- [ ] Find why a new sbo rev compiles the daemon cold when its dependencies did not change (cargo-chef cook layer missing the gha cache? check and deploy jobs using different cache scopes?). Read the build logs of run 47865392213.
-- [ ] Publish the daemon image from the sbo repo on its own release, so mingo deploys a prebuilt image by rev and never compiles sbo.
-- [ ] browserid-ng: see which checks dominate the 10 minutes (e2e, image builds) and whether they can run in parallel or be skipped by changed paths without weakening the gate (Dan to approve any check that would be skipped).
-- [ ] Record before/after timings per repo.
+- [x] Find why a new sbo rev compiles the daemon cold (found: ARG SBO_REV in the build stage keyed the cook layer; see the work log) when its dependencies did not change (cargo-chef cook layer missing the gha cache? check and deploy jobs using different cache scopes?). Read the build logs of run 47865392213.
+- Publish the daemon image from the sbo repo: not done, no longer needed for speed (daemon image builds in 88 s).
+- [x] browserid-ng: see which checks dominate the 10 minutes (e2e, image builds) and whether they can run in parallel or be skipped by changed paths without weakening the gate (Dan to approve any check that would be skipped).
+- [x] Record before/after timings per repo (Results table below).
 
 Order (Dan, 2026-12-07): after the sign-in UX work (browserid-ng-zjyw), which is more urgent.
 
@@ -81,3 +81,7 @@ Later browserid-ng commits: 75c74ee (rust tests in two jobs; rust-cache prefix-k
 - Skipping checks by changed path (for example static-only changes) would cut more but weakens the gate: needs Dan's approval, not done.
 - browserid-bsky and sbo needed nothing.
 - Staging and promote-the-same-image stay with browserid-ng-poco.
+
+## Summary of Changes
+
+Push to live went from 17 to 19 minutes to about 6 in browserid-ng; mingo and pay build each image once; the daemon image builds in 88 s on a new sbo pin. Since then: staging and promote (a single-app promote is about 2 minutes) and bean-only pushes no longer start a run (2026-12-10). Not done, each Dan's call: a second vCPU on the hobby host (the floor for mingo and pay), skipping checks by changed path. The app.json healthcheck is part of 4c8h. Closed 2026-12-10.

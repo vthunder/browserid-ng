@@ -1,7 +1,7 @@
 ---
 # browserid-ng-qh7n
 title: 'Protocol v2 cutover: preflight against production state'
-status: in-progress
+status: completed
 type: task
 priority: normal
 created_at: 2026-12-07T15:40:07Z
@@ -18,7 +18,7 @@ Dan said ship (2026-12-07). Before pushing main, the upgrade was rehearsed again
 - [x] Rehearsed: genesis through TurboDA to Avail and a v2 daemon syncing it; pay's policy layer and contribution on that chain.
 - [x] Runbook: cutover notes, 'Production runbook'.
 - [x] bsky-bridge: new IDP_SECRET (same silent reuse).
-- [ ] pay, judge: delete v1 credential files; decide what happens to custodian.db / cases.db; re-apply the pay policy layer on the new genesis; Dan approves each service again.
+- [x] pay, judge: done at the cutover (pay layer on the new genesis; pay and judge approved under sandmill.org addresses and writing to the chain, see below). Whether the v1 credential files and old databases were deleted is not recorded here.
 - [x] Final SDK versions (agent 2.0.0, gate 0.12.0, mcp-auth 0.7.0, wallet 0.7.0; dependency ranges still say -rc.1, tidy after).
 - [x] mcp-demo BROWSERID_CREDENTIAL re-provision.
 - [x] Dan's ~/.sbo keyring and ~/secure-backup sys key are Ed25519: new sys key.
@@ -30,6 +30,10 @@ Production is on v2 (broker, wallet, mcp-demo, mingo on the new genesis at block
 Left:
 - [x] pay and judge approved (under sandmill.org addresses) and writing to the chain
 - [x] (Not removing: kept and turned into staging, browserid-ng-poco) Remove rehearsal apps (id-v2, mingo-v2, da-v2), v2-image workflows, deploy/rehearsal-daemon, dsp.fyi records
-- [ ] Tidy `-rc.1` dependency ranges and pay lockfiles
-- [ ] Verify the guestbook and python MCP demos against v2
-- [ ] Follow-up beans: release.yml npm publish 404; tenant admin locked out when every address is at the tenant domain; hosted sign-in through the proxy not covered by e2e; stale mingo live-test/seed; agents provisioned before v2 re-provision (github-mcp)
+- Tidy `-rc.1` dependency ranges and pay lockfiles: still there on 2026-12-10, moved to browserid-ng-80cx
+- Verify the guestbook and python MCP demos against v2: moved to browserid-ng-80cx
+- Follow-ups (the npm publish 404 is gone: publish runs are green in browserid-ng and browserid-bsky on 2026-12-10; the rest moved to browserid-ng-80cx): release.yml npm publish 404; tenant admin locked out when every address is at the tenant domain; hosted sign-in through the proxy not covered by e2e; stale mingo live-test/seed; agents provisioned before v2 re-provision (github-mcp)
+
+## Summary of Changes
+
+The upgrade was rehearsed against a copy of production's state, the gaps fixed, and production cut over to v2 on 2026-12-07. Leftovers moved to browserid-ng-80cx. Closed 2026-12-10.

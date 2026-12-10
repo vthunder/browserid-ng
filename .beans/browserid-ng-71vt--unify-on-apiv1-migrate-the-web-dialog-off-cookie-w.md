@@ -1,7 +1,7 @@
 ---
 # browserid-ng-71vt
 title: 'Unify on /api/v1: migrate the web dialog off cookie /wsapi, retire the duplicated surface'
-status: in-progress
+status: completed
 type: feature
 priority: normal
 created_at: 2026-08-28T21:00:26Z
@@ -112,10 +112,10 @@ Audit Q6 does not conflict: it decided agent approvals go through the same issui
 
 Remaining work, in order:
 - [x] 1. One issuing decision for cookie sessions (account_auth::authorize_mint_for_session): the session's level, or the device's standing as an enrolled one (bound live login key + the account's mint rule). Used by /device/issue, FedCM and agent approval. 2026-12-08. The level is still read for a browser that is not yet enrolled; that goes in step 4. Note: an admitted cookie now issues without a key-signed request, which step 2 closes.
-- [ ] 2. Dialog asks for certs as a wallet (login key / the sign-in page contract), no direct cookie /device/issue
-- [ ] 3. Approval card and account page the same; chooser reads the registry roster (bjiv)
-- [ ] 4. Remove 'Choose a password' from the dialog, the level from the cookie session, fallback-idp §3.2 wording ('password session for a plain mailbox')
-- [ ] 5. Close out 1sb3 (answered by login keys + admission), ig9p (re-decide), 0vdu status
+- [x] 2. Dialog asks for certs as a wallet (login key / the sign-in page contract); the cookie /device/issue only for a sign-in in progress (wmcl)
+- [x] 3. Approval card and account page the same; chooser reads the registry roster (bjiv)
+- [x] 4. Remove 'Choose a password' from the dialog, the level from the cookie session, fallback-idp §3.2 wording ('password session for a plain mailbox')
+- [x] 5. Close out 1sb3 (answered by login keys + admission), ig9p (re-decide), 0vdu status
 
 Map of the current logic: https://claude.ai/artifact/FjajPM21cASfPshQ7Nkja4
 
@@ -129,13 +129,17 @@ Map of the current logic: https://claude.ai/artifact/FjajPM21cASfPshQ7Nkja4
 - [x] 5a. 1sb3 closed (answered by registry accounts + login keys).
 
 Still open, each needs Dan:
-- [ ] The session level field stays, as "password shown in this session": it is what lets a browser not yet enrolled be issued by password. Removing the field entirely means the dialog becomes a pure wallet driving /device-authorize (option a above); not done.
-- [ ] agent-provision/complete and FedCM still accept the cookie of an enrolled browser without a key-signed request (9mfw is the bean for moving the agent lanes).
-- [ ] An enrolled browser whose 30-day cookie expired still has to re-prove an address before the dialog does anything (v2nb: certs are never a sign-in credential). A login key is one by the spec; opening the issuer session from the key would finish the model.
-- [ ] bjiv: the cold chooser from the local cache (expired session) is still there; ig9p: keep or scrap; 0vdu: still 'draft' with two unchecked review boxes.
+- [x] (wmcl: the dialog is a wallet driving the sign-in page; the level is read only there) The session level field stays, as "password shown in this session": it is what lets a browser not yet enrolled be issued by password. Removing the field entirely means the dialog becomes a pure wallet driving /device-authorize (option a above); not done.
+- [x] (2026-12-09: the approval card signs with the login key; FedCM keeps the cookie by decision) agent-provision/complete and FedCM still accept the cookie of an enrolled browser without a key-signed request (9mfw is the bean for moving the agent lanes).
+- [x] (wmcl slice 5: a live login key is what signed in means, cookie or not) An enrolled browser whose 30-day cookie expired still has to re-prove an address before the dialog does anything (v2nb: certs are never a sign-in credential). A login key is one by the spec; opening the issuer session from the key would finish the model.
+- [x] (bjiv done in wmcl, ig9p enforced then removed with its endpoint, 0vdu closed) bjiv: the cold chooser from the local cache (expired session) is still there; ig9p: keep or scrap; 0vdu: still 'draft' with two unchecked review boxes.
 
 ## 2026-12-09 (decisions with Dan)
 
 - [x] Agent approvals: the card signs /agent-provision/complete with the login key; a key-signed call is judged by the account's mint rule; the cookie counts only for a password typed in that session. FedCM keeps the session-bound-key standing (Dan: keep it working).
 - [x] ig9p enforced; 0vdu closed; bjiv folded into wmcl.
 - The level field, the pure-wallet restructure and 'the login key keeps a browser signed in' are now wmcl, which Dan wants next.
+
+## Summary of Changes
+
+The web dialog is a standard wallet: registry calls on /api/v1 with its login key, certs from the issuer's sign-in page (wmcl), issuing decided by whether the device is enrolled and not by a typed password. The duplicated cookie endpoints are deleted, the last four on 2026-12-10 (auth_with_presentation, set_parent, record_device_cert, remove_email). What stays on the cookie: a sign-in in progress, FedCM, and the account, authorize and consent pages' own reads. Closed 2026-12-10.

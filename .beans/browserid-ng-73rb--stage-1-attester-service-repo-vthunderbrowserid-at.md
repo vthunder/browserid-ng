@@ -1,7 +1,7 @@
 ---
 # browserid-ng-73rb
 title: 'Stage 1: attester service (repo vthunder/browserid-attester)'
-status: in-progress
+status: completed
 type: feature
 priority: normal
 created_at: 2026-12-06T22:09:33Z
@@ -19,7 +19,7 @@ Build plan stage 1. Code lives in ~/src/browserid-attester; prover fork in ~/src
 - [x] Public append-only log
 - [x] Email notices to the remembered contact
 - [x] DNS service over TCP and TLS
-- [ ] CI, release workflow, dokku app, sandmill-infra entry
+- [x] CI, dokku app, sandmill-infra entry: done 2026-12-07. The release workflow and a CI deploy key are not built (deploys are by hand): moved to browserid-ng-80cx
 - [x] LICENSE file (MPL-2.0 text) in the attester repo
 
 ## State 2026-12-07
@@ -37,3 +37,7 @@ Left, all needing Dan: dokku app + key generation + ports 53/853 + TLS cert for 
 - Not set up: notice email (no SMTP settings), a CI deploy key (deploys are by hand).
 
 Port 853 (DNS over TLS) closed 2026-12-07 on Dan's call: unused, answers are signed. Spec §3.4 says TCP only. Deploy steps: sandmill-infra apps/identity/attester.conf.
+
+## Summary of Changes
+
+The attester is live at attester.browserid.me with a second network location at attester-probe.sandmill.org, declared in sandmill-infra, its address and key built into browserid-dnssec and in spec Appendix B. Not built: a release workflow (browserid-ng-80cx) and notice email (44l2). Closed 2026-12-10.
