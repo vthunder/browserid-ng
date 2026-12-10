@@ -204,12 +204,6 @@ satisfy:
   §4.2, §4.3); the issuer learns of it by a broker-private bind of the
   session to the enrolled login key (the broker's
   `POST /wsapi/session_admit`, called under the registry session).
-- **A config cert covers the address's sub-addresses.** By core
-  §4.6 a config cert for `user@d` vouches for `user+tag@d`, the form
-  the holder's derived agent identities take; the fallback lists the
-  wildcard `local+*@domain` to say so. Whoever proves the address
-  therefore holds that authority too, on the account or not, as with
-  any issuer's cert for an address.
 - **Per-key status refs** on both certs (core §6.3). One documented
   exception: the browser-mediated FedCM path (core §6.3) mints a
   throwaway config cert and login warrant for a presentation that
@@ -327,15 +321,8 @@ Resolved (2026-08-28 review):
 6. **Fallback choice is bounded by RP acceptance** (core §8.1),
    enforced at verification. Gap: the native wallet lane does not
    yet forward the RP's `acceptedFallbacks`.
-7. **Config-cert coverage tracks the authentication bar** (§3.2):
-   the `local+*@domain` wildcard is allowed only when the ceremony
-   reached the bar. Revised 2026-12-07: a weaker proof (a mailed code
-   that does not add the device) issued nothing. Revised again
-   2026-12-09: it issues a short cert, as every other issuer would
-   for a proved address; enrolment is the registry's. The config
-   cert covers the sub-addresses as always (core §4.6), so this
-   item no longer restricts anything. Consolidation of the broker's three issuance
-   lanes onto one core is a broker implementation task.
+7. **One issuance core.** Consolidation of the broker's three
+   issuance lanes onto one core is a broker implementation task.
 8. **Return origins are issuer-accepted, native by construction**
    (§3.1). The ceremony authenticates the user, never the wallet, so
    any web page could otherwise obtain a victim-identity config cert
