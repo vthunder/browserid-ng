@@ -194,7 +194,6 @@ async fn anon_is_refused_on_every_cookie_session_route() {
         ("POST", "/wsapi/complete_email_addition", Some(json!({"token": "x", "csrf": ""})), &[401, 422]),
         ("POST", "/wsapi/remove_email", Some(json!({"email": BOB, "csrf": ""})), &[401]),
         ("GET", "/wsapi/parent_of?email=alice%2Bbot%40example.com", None, &[401]),
-        ("POST", "/wsapi/set_parent", Some(json!({"email": ALICE_BOT, "parent": ALICE, "csrf": ""})), &[401, 422]),
         ("POST", "/wsapi/set_public_name", Some(json!({"email": ALICE, "public_name": "x", "csrf": ""})), &[401, 422]),
         ("POST", "/device/issue", Some(json!({"email": ALICE, "device_pubkey": pub1, "config_pubkey": pub2})), &[401]),
         ("GET", "/wsapi/issuer_revoke_url?iss=example.org", None, &[401]),
@@ -209,7 +208,6 @@ async fn anon_is_refused_on_every_cookie_session_route() {
         ("POST", "/wsapi/tenant/revoke_all", Some(json!({"csrf": "", "domain": TENANT})), &[401]),
         ("POST", "/agent-provision/prepare", Some(json!({"code": "apr_x", "csrf": ""})), &[401, 403, 422]),
         ("POST", "/agent-provision/complete", Some(json!({"code": "apr_x", "csrf": ""})), &[401, 403, 422]),
-        ("POST", "/wsapi/auth_with_presentation", Some(json!({"presentation": "a~b~c~d"})), &[401, 400]),
     ];
     let mut failures = Vec::new();
     for (method, path, body, expected) in rows {
@@ -910,37 +908,6 @@ async fn idp_login_is_throttled() {
         }
     }
     assert!(saw_429, "25 wrong tenant passwords from one IP were never rate-limited");
-}
-
-/// W5-3 (audit 2026-11, fixed in bean imn6): `/wsapi/record_device_cert`
-/// is unauthenticated; it used to look the identity up BEFORE verifying
-/// the cert's signature, so an unsigned config cert naming an address
-/// answered "no account holds this identity" for strangers and something
-/// else for real accounts (July M7 class). The signature is checked first
-/// now and every refusal is the one generic answer.
-#[tokio::test]
-async fn record_device_cert_does_not_reveal_account_existence() {
-    let r = rig();
-    let _cookie = create_user(&r.server, &r.sender, ALICE, PASSWORD).await;
-    let rogue = KeyPair::generate();
-    let mk = |who: &str| {
-        DeviceCert::create(
-            "example.com",
-            &KeyPair::generate().public_key(),
-            Purpose::Authorization,
-            Holder::new("xx.dev").unwrap(),
-            vec![who.to_string()],
-            Duration::days(1),
-            &rogue,
-            None,
-        )
-        .unwrap()
-        .encoded()
-        .to_string()
-    };
-    let exists: Value = r.server.post("/wsapi/record_device_cert").json(&json!({"config_cert": mk(ALICE)})).await.json();
-    let absent: Value = r.server.post("/wsapi/record_device_cert").json(&json!({"config_cert": mk("nobody@example.com")})).await.json();
-    assert_eq!(exists, absent, "existence oracle: {exists} vs {absent}");
 }
 
 /// W5-4 (audit 2026-11, decision Q4 (a), fixed in bean a7mx): a password

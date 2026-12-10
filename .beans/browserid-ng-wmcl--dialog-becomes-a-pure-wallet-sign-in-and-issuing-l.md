@@ -1,7 +1,7 @@
 ---
 # browserid-ng-wmcl
 title: 'Dialog becomes a pure wallet: sign-in and issuing live only in the sign-in page'
-status: in-progress
+status: completed
 type: feature
 priority: high
 created_at: 2026-12-08T22:59:30Z
@@ -14,9 +14,9 @@ Decided by Dan 2026-12-08: do this as soon as the remaining 71vt items are settl
 Why: the dialog and the sign-in page each implement password, mailed code, add-this-browser, reset and the bridges. Two paths for the same thing is what hid the password-less bugs (eepj).
 
 - [x] Audit: what the dialog does that the sign-in page does not (see Audit section below)
-- [ ] Plan back to Dan before building
-- [ ] Build, moving the browser tests with it
-- [ ] Delete the dialog's duplicate sign-in screens and the cookie endpoints only it used
+- [x] Plan back to Dan before building (the slices below, agreed 2026-12-09)
+- [x] Build, moving the browser tests with it
+- [x] Delete the dialog's duplicate sign-in screens and the cookie endpoints only it used
 
 Notes: I suggested having the scripted staging run (mbag) first as a safety net; Dan's call is asap, so treat mbag as helpful, not a blocker. Continues 71vt. Map of the current logic: https://claude.ai/artifact/FjajPM21cASfPshQ7Nkja4
 
@@ -70,11 +70,11 @@ Fits the spec as: the sign-in page for a first proof or adding the device; key-s
 - [x] 1. Sign-in page embeddable by the dialog (same origin), returns certs to it, reuses the browser's holder (optional holder fragment param, fallback-idp §3.1/§3.2)
 - [x] 2. Dialog embeds the page for password, mailed code, add-this-browser, reset (signInAtIssuer); page gained choose-a-password by mailed code and hands reset-by-proofs to the embedding wallet; /account signs in through the dialog; dialog's verify/create screens and their code deleted (2026-12-09)
 - [x] 2b. scripts/v2-rehearsal (sign-in.mjs, mingo-post.mjs, chain-post.mjs) drive the embedded page (syntax-checked, not run). scripts/e2e/*.mjs were already stale before this (they expect a new address to open the create screen) and are left alone.
-- [ ] 2c. Registry-login page vs the sign-in page's add-this-device step: decide how they become one (the dialog's enrol screen and proveIdentities remain for now)
+- [x] 2c. Settled by 2913: the sign-in page's add-this-device step is gone; the dialog's screen is the only one in the browser, and the registry-login page stays for native wallets
 - [x] 3. Google and Bluesky through the page: embedded, the page starts the provider window at once (the dialog opens it for the page, which has no click of its own, and relays its messages); blocked, the page shows its Continue button and opens the window itself; in redirect mode the page asks the dialog to navigate (browserid:bridge_redirect) and the resume entry points embed the page again (resumed=1 / handle_attestation / bridge_error). Dialog's password and one-more-tap screens deleted. Adding a Google or Bluesky address to a signed-in account goes the same way (bridge=1). e2e: tests/dialog-bridge.spec.ts (7), all faked providers; not exercised against real Google or Bluesky
 - [x] 4. Add an address through the page (add=1): a mailbox gets the mailed code there and is added to the signed-in account, then the page says browserid:added and the dialog gets the certs on its login key (the page's cookie issue would ask a password-less account for a password); Google and Bluesky addresses go to the provider and the page issues on the grant. Dialog's add-code screen deleted. Primary addresses still go to their own issuer from the dialog
-- [ ] 5. Account reads on key-signed calls (roster with derived_from/agent, holders prefix, attach for primaries); spec + registrar
-- [ ] 6. Delete the cookie endpoints only the dialog used; dialog no longer depends on a session cookie
+- [x] 5. Account reads on key-signed calls (roster with derived_from/agent, holders prefix, attach for primaries); spec + registrar
+- [x] 6. Delete the cookie endpoints only the dialog used (2026-12-10: auth_with_presentation, set_parent, record_device_cert; mailbox_admit and mailbox_transfer went with 2913). The dialog uses the cookie only for a sign-in in progress, which Dan decided stays
 
 ## Notes from slice 2
 
@@ -124,6 +124,16 @@ The dialog records what a derived identity rides on with the key-signed attach (
 - [x] Password reset from a fresh Google sign-in (a Google sign-in on a mail-proven address acts as a mailed code: signs in when the one proof meets the account rule, else an identity session); notice mail to every address on any reset. Not exercised in a browser: local and staging have no Google client.
 - [x] Workspace address proved by Google can be re-proved by mailed code; the page offers 'Email me a code instead' beside Google sign-in (lookup field mailed_code), and mails only on that click
 - [x] Google client on staging (sandmill-infra bin/set-google-oidc.sh)
-- [ ] Browser run of the gmail and Workspace paths on staging (Dan)
+- Browser run of the gmail and Workspace paths on staging (Dan): moved to browserid-ng-n610
 
 Promoted to production 2026-12-09 at c0781da (broker only). First gmail sweep on production revoked 6 cert rows.
+
+## Summary of Changes
+
+The web dialog is a wallet: it keeps keys, the choice of address and registry calls, and gets certs from the issuer's sign-in page, which it embeds. Password, mailed code, reset, Google and Bluesky, and adding an address all happen in that page. A live login key is what signed in means; the account is read on key-signed calls (roster, holders, attach with derived_from). The fallback issues on proof of the address, and adding the browser to the account is one step, in the dialog (2913).
+
+What the dialog still takes from the issuer's cookie session, all for a sign-in in progress (before the browser has a usable login key): session_context (the CSRF token and whether the session just proved the chosen address), the /device/issue fallback when the key cannot have the address yet, parent_of before there is a roster, and logout when adding the browser fails. registry_login, registry_login_hints, registry_login_proofs and recovery_proofs are the registry login's own backend, shared with the registry-login page.
+
+Left as it is: /wsapi/remove_email has no page calling it (the account page uses the registry's detach) but is not the dialog's; it has its own broker and browser tests. /wsapi/browser_holder is still read by the authorize and consent pages.
+
+Deleting auth_with_presentation also removed the only test of the registry-scope refusal (bean ig9p), which applied to that endpoint alone.

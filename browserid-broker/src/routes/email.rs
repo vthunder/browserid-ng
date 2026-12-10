@@ -269,67 +269,6 @@ where
     Ok(Json(SetPublicNameResponse { success: true, public_name: name }))
 }
 
-#[derive(Deserialize)]
-pub struct SetParentRequest {
-    pub email: String,
-    pub parent_email: String,
-    #[serde(default)]
-    pub csrf: String,
-}
-
-#[derive(Serialize)]
-pub struct SetParentResponse {
-    pub success: bool,
-}
-
-/// POST /wsapi/set_parent — record that `email` is a subordinate/derived identity
-/// controlled by `parent_email` (mingo-cm8z). Session-gated: BOTH emails must
-/// belong to the caller's account, so a caller can only relate their own
-/// identities. The mapping is private account metadata — readable only by the
-/// owning session (via `parent_of` / `list_emails`), never by another account,
-/// an unauthenticated caller, or in a cert/assertion sent to an RP.
-pub async fn set_parent<U, S, E>(
-    State(state): State<Arc<AppState<U, S, E>>>,
-    cookies: Cookies,
-    Json(req): Json<SetParentRequest>,
-) -> Result<Json<SetParentResponse>, BrokerError>
-where
-    U: UserStore,
-    S: SessionStore,
-    E: EmailSender,
-{
-    let session = super::session::get_session_from_cookies(&cookies, state.session_store.as_ref())
-        .ok_or(BrokerError::NotAuthenticated)?;
-    super::session::require_csrf(&session, &req.csrf)?;
-    // Account-wide: admitted browsers only (bean 160l).
-    super::session::require_admitted(&session)?;
-
-    if req.email.eq_ignore_ascii_case(&req.parent_email) {
-        return Err(BrokerError::ValidationError(
-            "an identity cannot be its own parent".to_string(),
-        ));
-    }
-
-    // Both the child and parent must belong to the authenticated account.
-    let child = state
-        .user_store
-        .get_email(&req.email)?
-        .ok_or(BrokerError::EmailNotFound)?;
-    let parent = state
-        .user_store
-        .get_email(&req.parent_email)?
-        .ok_or(BrokerError::EmailNotFound)?;
-    if child.user_id != session.user_id || parent.user_id != session.user_id {
-        return Err(BrokerError::NotAuthenticated);
-    }
-
-    state
-        .user_store
-        .set_parent_email(&req.email, Some(&req.parent_email))?;
-
-    Ok(Json(SetParentResponse { success: true }))
-}
-
 /// Gate on the claim-time authority hierarchy (browserid-ng-tsqk): a
 /// verification code may only be mailed to a domain whose authority IS the
 /// mailbox. A resolved atproto handle domain is proven at the bridge — a

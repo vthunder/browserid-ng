@@ -1098,10 +1098,9 @@ impl browserid_registrar::IssuerKeyResolver for BrokerIssuerResolver {
 }
 
 /// The broker's core §6 verification stack behind the registry API token
-/// lane (registry-api-v1 §3): the exact `verify_access_with_dns` call the
-/// cookie sibling `auth_with_presentation` makes — same audience (the
-/// broker's own public origin), same accepted fallback, same fail-closed
-/// status context — plus the per-call status re-check token-authed
+/// lane (registry-api-v1 §3): `verify_access_with_dns` with the broker's
+/// own public origin as audience, the accepted fallback and a fail-closed
+/// status context, plus the per-call status re-check token-authed
 /// endpoints run on the bound config cert.
 pub struct BrokerPresentationVerifier<U: UserStore, S: SessionStore, E: crate::email::EmailSender>
 {
@@ -1123,7 +1122,7 @@ where
     {
         Box::pin(async move {
             let state = &self.state;
-            // Same authority routing as record_device_cert: our own list is
+            // Authority routing: our own list is
             // authoritative locally; a hosted tenant's list lives under the
             // idp host's /status/<domain>; anything else is a foreign list,
             // fetched and verified fail-closed.
@@ -1160,10 +1159,9 @@ where
         })
     }
 
-    /// The §7.1 validity bar behind `attach` (§5.2.4) — the same pipeline
-    /// as the cookie lane's `record_device_cert` (issuer-conformant key from
-    /// DNSSEC discovery, signature, fail-closed status at the cert's own
-    /// authority), with distinguishable refusals for §7.1's `invalid_cert`
+    /// The §7.1 validity bar behind `attach` (§5.2.4): issuer-conformant
+    /// key from DNSSEC discovery, signature, fail-closed status at the
+    /// cert's own authority, with distinguishable refusals for §7.1's `invalid_cert`
     /// vocabulary.
     fn verify_device_cert<'a>(
         &'a self,
@@ -1209,8 +1207,7 @@ where
                 .await
                 .map_err(|e| Refusal::Internal(format!("DNS discovery not configured: {e}")))?;
             // The operator's accepted-fallback set (registry-api-v1 §5.3):
-            // the broker's registry accepts its own fallback role only —
-            // same set as the cookie lane's record_device_cert.
+            // the broker's registry accepts its own fallback role only.
             let accepted = vec![state.domain.clone()];
             let key = crate::verifier::resolve_conformant_key(
                 fetcher.as_ref(),

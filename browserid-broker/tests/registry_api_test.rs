@@ -1386,32 +1386,6 @@ async fn a_reset_waits_for_the_accounts_proof_bar() {
     assert_ne!(r.status(), 200);
 }
 
-/// Bean ig9p: a presentation opens a session at the broker only when the
-/// warrant addressed to it carries the `registry` scope. Without it, a
-/// warrant that merely names the broker as its audience is refused before
-/// anything else is looked at; with it, the call goes on to the next check
-/// (here: a broker-rooted address signs in another way).
-#[tokio::test]
-async fn a_presentation_without_the_registry_scope_opens_no_session() {
-    let l = live_broker().await;
-    let email = "scope-check@gmail.com";
-    let (scopeless, ..) = broker_presentation(&l, email, vec!["login".into()]).await;
-    let r = l.client.post(format!("{}/wsapi/auth_with_presentation", l.base))
-        .json(&json!({ "presentation": scopeless })).send().await.unwrap();
-    let status = r.status().as_u16();
-    let body: Value = r.json().await.unwrap();
-    assert!(status == 403 || status == 400, "{status} {body}");
-    assert!(body.to_string().contains("registry_scope_required"), "{body}");
-    assert_ne!(body["success"], json!(true), "{body}");
-
-    let (scoped, ..) = broker_presentation(&l, email, vec!["login".into(), "registry".into()]).await;
-    let r = l.client.post(format!("{}/wsapi/auth_with_presentation", l.base))
-        .json(&json!({ "presentation": scoped })).send().await.unwrap();
-    let body: Value = r.json().await.unwrap();
-    assert!(!body.to_string().contains("registry_scope_required"), "{body}");
-    assert!(body.to_string().contains("broker-rooted"), "{body}");
-}
-
 /// registry-api-v1 §5.2.4 `derived_from` and the §4.5 roster: attach
 /// records which of the account's identities another one rides on; the
 /// roster tells the account's own sessions, and lists agent identities

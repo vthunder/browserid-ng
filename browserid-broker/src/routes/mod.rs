@@ -14,7 +14,6 @@ mod handle_claim;
 mod holders;
 mod hosted_idp;
 mod oidc;
-mod primary;
 mod registry_login;
 mod rate_limit;
 pub(crate) mod session;
@@ -115,8 +114,7 @@ where
                 Default::default()
             },
             // Registry API token lane (registry-api-v1 §3): full core §6
-            // verification + fail-closed status checks, via the same stack
-            // as the cookie sibling auth_with_presentation.
+            // verification + fail-closed status checks.
             presentation_verifier: Some(Arc::new(
                 crate::registrar_glue::BrokerPresentationVerifier { state: state.clone() },
             )),
@@ -249,7 +247,6 @@ where
         // Primary-IdP session join (device model): a presentation for the
         // broker's own audience links the identity into an account so the
         // chooser remembers it.
-        .route("/wsapi/auth_with_presentation", post(primary::auth_with_presentation))
         .route("/wsapi/logout", post(auth::logout))
         .route("/wsapi/update_password", post(auth::update_password))
         // First-password set for a signed-in passwordless account — the
@@ -268,7 +265,6 @@ where
         .route("/wsapi/complete_email_addition", post(email::complete_email_addition))
         .route("/wsapi/remove_email", post(email::remove_email))
         .route("/wsapi/address_info", get(email::address_info))
-        .route("/wsapi/set_parent", post(email::set_parent))
         .route("/wsapi/set_public_name", post(email::set_public_name))
         .route("/wsapi/parent_of", get(email::parent_of))
         // Device-cert model (DC Phases 2/6) — additive alongside the legacy routes.
@@ -276,7 +272,6 @@ where
         .route("/access/mint", post(device::access_mint))
         .route("/wsapi/issuer_revoke_url", get(device::issuer_revoke_url))
         .route("/wsapi/browser_holder", get(device::browser_holder))
-        .route("/wsapi/record_device_cert", post(primary::record_device_cert))
         .route("/wsapi/account_cancel", post(account::account_cancel))
         // Unified sign-in code (dw35/8gqm): the ONLY cold code-mailing lane —
         // creates the account or resets its password, decided server-side

@@ -102,14 +102,15 @@ async fn test_list_emails_multiple() {
 /// from `derived`.
 #[tokio::test]
 async fn test_list_emails_reports_derived() {
-    let (server, email_sender) = create_test_server();
+    let ctx = common::create_test_context();
+    let (server, email_sender) = (&ctx.server, &ctx.email_sender);
     let parent = "parent@example.com";
     let child = "child@example.com";
     let password = "testpassword";
 
     // Create the account with the parent email, then add the child email.
-    let session_cookie = create_user(&server, &email_sender, parent, password).await;
-    let csrf = get_csrf(&server, &session_cookie).await;
+    let session_cookie = create_user(server, email_sender, parent, password).await;
+    let csrf = get_csrf(server, &session_cookie).await;
 
     let response = server
         .post("/wsapi/stage_email")
@@ -126,12 +127,10 @@ async fn test_list_emails_reports_derived() {
     assert_eq!(response.status_code(), 200);
 
     // Mark the child as subordinate to the parent.
-    let response = server
-        .post("/wsapi/set_parent")
-        .add_cookie(cookie::Cookie::new("browserid_session", session_cookie.clone()))
-        .json(&json!({ "email": child, "parent_email": parent, "csrf": csrf }))
-        .await;
-    assert_eq!(response.status_code(), 200);
+    {
+        use browserid_broker::store::UserStore;
+        ctx.user_store.set_parent_email(child, Some(parent)).unwrap();
+    }
 
     // list_emails now reports the derived pairing.
     let response = server
