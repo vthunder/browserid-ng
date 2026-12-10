@@ -263,7 +263,6 @@ where
             post(handle_claim::complete_handle_claim),
         )
         .route("/wsapi/complete_email_addition", post(email::complete_email_addition))
-        .route("/wsapi/remove_email", post(email::remove_email))
         .route("/wsapi/address_info", get(email::address_info))
         .route("/wsapi/set_public_name", post(email::set_public_name))
         .route("/wsapi/parent_of", get(email::parent_of))

@@ -472,50 +472,6 @@ where
 }
 
 #[derive(Deserialize)]
-pub struct RemoveEmailRequest {
-    pub email: String,
-    #[serde(default)]
-    pub csrf: String,
-}
-
-#[derive(Serialize)]
-pub struct RemoveEmailResponse {
-    pub success: bool,
-}
-
-/// POST /wsapi/remove_email
-pub async fn remove_email<U, S, E>(
-    State(state): State<Arc<AppState<U, S, E>>>,
-    cookies: Cookies,
-    Json(req): Json<RemoveEmailRequest>,
-) -> Result<Json<RemoveEmailResponse>, BrokerError>
-where
-    U: UserStore,
-    S: SessionStore,
-    E: EmailSender,
-{
-    let session = super::session::get_session_from_cookies(&cookies, state.session_store.as_ref())
-        .ok_or(BrokerError::NotAuthenticated)?;
-    super::session::require_csrf(&session, &req.csrf)?;
-    // Account-wide: admitted browsers only (bean 160l).
-    super::session::require_admitted(&session)?;
-
-    // Ensure user has at least one other email
-    let emails = state.user_store.list_emails(session.user_id)?;
-    if emails.len() <= 1 {
-        return Err(BrokerError::Internal(
-            "Cannot remove last email".to_string(),
-        ));
-    }
-
-    // Detach (registry-api-v1 §5.2.2): the identity leaves — on hold here,
-    // its derived agents suspended with it — and the row is removed.
-    crate::membership::detach(state.user_store.as_ref(), session.user_id, &req.email)?;
-
-    Ok(Json(RemoveEmailResponse { success: true }))
-}
-
-#[derive(Deserialize)]
 pub struct AddressInfoQuery {
     pub email: String,
 }

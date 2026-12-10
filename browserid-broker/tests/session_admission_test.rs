@@ -96,10 +96,6 @@ async fn password_session_is_an_identity_session_until_admitted() {
         "set_public_name",
     );
     assert_not_admitted(
-        post(&ctx, &session, "/wsapi/remove_email", json!({ "email": email })).await,
-        "remove_email",
-    );
-    assert_not_admitted(
         post(&ctx, &session, "/wsapi/update_password", json!({ "oldpass": "password123", "newpass": "password456" })).await,
         "update_password",
     );

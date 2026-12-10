@@ -192,7 +192,6 @@ async fn anon_is_refused_on_every_cookie_session_route() {
         ("POST", "/wsapi/set_password", Some(json!({"pass": "bbbbbbbbbb", "csrf": ""})), &[401, 422]),
         ("POST", "/wsapi/stage_email", Some(json!({"email": BOB, "csrf": ""})), &[401]),
         ("POST", "/wsapi/complete_email_addition", Some(json!({"token": "x", "csrf": ""})), &[401, 422]),
-        ("POST", "/wsapi/remove_email", Some(json!({"email": BOB, "csrf": ""})), &[401]),
         ("GET", "/wsapi/parent_of?email=alice%2Bbot%40example.com", None, &[401]),
         ("POST", "/wsapi/set_public_name", Some(json!({"email": ALICE, "public_name": "x", "csrf": ""})), &[401, 422]),
         ("POST", "/device/issue", Some(json!({"email": ALICE, "device_pubkey": pub1, "config_pubkey": pub2})), &[401]),
@@ -335,7 +334,6 @@ async fn cookie_mutations_require_the_session_csrf_token() {
     let rows: Vec<(&str, Value)> = vec![
         ("/wsapi/update_password", json!({"oldpass": PASSWORD, "newpass": "another long one", "csrf": "wrong"})),
         ("/wsapi/stage_email", json!({"email": "alice2@example.com", "csrf": "wrong"})),
-        ("/wsapi/remove_email", json!({"email": ALICE, "csrf": "wrong"})),
         ("/device/issue", json!({"email": ALICE, "device_pubkey": pub1, "config_pubkey": pub2, "csrf": "wrong"})),
         ("/wsapi/tenant/create", json!({"csrf": "wrong", "domain": TENANT, "admin_email": ALICE})),
         ("/wsapi/tenant/check", json!({"csrf": "wrong", "domain": TENANT})),
@@ -449,9 +447,6 @@ async fn other_account_cannot_issue_or_remove_a_foreign_identity() {
     )
     .await;
     assert!(!is_2xx(&resp), "bob issued for alice: {}", resp.text());
-    let resp = cookie_call(&r.server, "POST", "/wsapi/remove_email", Some(&bob), Some(json!({"email": ALICE, "csrf": csrf}))).await;
-    assert!(!is_2xx(&resp), "bob removed alice's email: {}", resp.text());
-    assert!(r.store.get_email(ALICE).unwrap().is_some(), "alice's email survived");
 }
 
 // ===========================================================================
