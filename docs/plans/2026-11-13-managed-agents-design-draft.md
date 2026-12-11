@@ -3,7 +3,8 @@
 **Date:** 2026-11-13 · **Status:** design draft, from conversation. Nothing
 is built.
 **Updated 2026-12-10**, after protocol v2 and a pass over the Dulybound
-dashboard design: the handle is chosen before the trip to the wallet, the
+dashboard design: the handle is chosen before the grant is signed (two
+trips for a new person, corrected 2026-12-12), the
 bundle carries hashes for objects the verifier already has, and the one-trip
 question is narrowed to a prototype.
 **Repos touched later:** browserid-ng (spec, core, verifier, registrar,
@@ -299,26 +300,31 @@ stranger's agent being connected by a link.
 
 1. Agent generates a key and asks the manager to connect, with a label and
    the limits it wants. It gets a link and a code.
-2. Owner opens the link and **chooses a handle** at the manager, before
-   anything else. The manager holds it for this browser; it belongs to
-   nobody yet.
-3. One trip to the wallet. The owner signs in with their own address; the
-   manager's identity provider binds the held handle to that address and
-   issues the handle's certs to the wallet; the wallet shows the manager
-   grant, signed as the handle. Once.
-4. Owner sets limits on the manager's connect screen and allows.
-5. Manager issues the agent's device cert (if it names the agent), registers
+2. Owner opens the link and **signs in** with their own address: the first
+   trip to the wallet, with nothing to allow. Only now does the manager
+   know whether this person has an account and a handle.
+3. If they have no handle, the owner **chooses one** at the manager. The
+   manager's identity provider binds it to the signed-in address.
+4. Second trip to the wallet: the handle's certs are issued to the wallet
+   and it shows the manager grant and the paymaster grant, signed as the
+   handle. Once.
+5. Owner sets limits on the manager's connect screen and allows.
+6. Manager issues the agent's device cert (if it names the agent), registers
    the agent, signs agent records. The agent collects them with the manager
    grant.
-6. Agent acts, presenting seven objects.
+7. Agent acts, presenting seven objects.
 
-The handle comes first because the grant is signed as the handle: it has to
-exist before the wallet can sign. A handle held but never bound (the owner
-left, or declined to sign in) is released when the agent's link expires. An
-owner who signs in but declines the grant keeps the handle and has no
-manager grant.
+Two trips, not one (corrected 2026-12-12, from the design pass). The grant
+is signed as the handle, so the handle must exist first; and the manager
+cannot ask for a handle before sign-in, because it does not yet know
+whether the person already has one. An earlier version had the handle
+chosen first and held for the browser, which would have asked every
+returning person on a new browser to choose again. An owner who declines
+the grant keeps the handle and has no manager grant.
 
-**Returning owner:** steps 1, 4, 5, 6. No page at the wallet.
+**Returning owner, signed in:** steps 1, 5, 6, 7. No page at the wallet.
+**Returning owner, not signed in:** the sign-in trip, then the same.
+**Has a handle, has not granted:** steps 1, 2, 4 onward.
 
 **Over a limit:** the manager's resource refuses, the manager asks the owner
 its own way, and issues a wider record if the owner agrees.
@@ -460,7 +466,10 @@ paths in `browserid-pay-ntd0`.
 
 ## Open questions
 
-1. **Sign-in and the manager grant in one trip.** The pieces exist. Merged
+1. **Sign-in and the manager grant in one trip.** Closed 2026-12-12: it is
+   two trips for a new person (see End to end), so the grants ride in an
+   ordinary request signed as the handle, after sign-in. What follows is
+   kept for the record. The pieces exist. Merged
    provisioning already takes a grantor pin and a foreign grantee with its
    own holder (`grantee`, `grantee_holder`: how mingo's poster is granted),
    the `provision` request kind takes the identity that must sign and drives
@@ -515,7 +524,8 @@ paths in `browserid-pay-ntd0`.
   (`handle@users.dulybound.org`, backed privately by the person's own
   address, as mingo does). The owner signs the manager grant as the handle,
   so the public record never carries their address. The handle is therefore
-  chosen before the trip to the wallet (2026-12-10).
+  chosen after sign-in and before the grant, which makes two trips for a
+  new person (2026-12-12; replaces "before the trip to the wallet").
 - One registration per (owner, manager, agent).
 - Objects the verifier already has are sent by hash (2026-12-10; replaces
   "size is not a concern", which predates ML-DSA signatures).
