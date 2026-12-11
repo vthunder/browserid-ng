@@ -1,11 +1,14 @@
 # Managed agents: a manager passes an owner's grant on to agents
 
 **Date:** 2026-11-13 · **Status:** design draft, from conversation. Nothing
-is built. Lives here because browserid-ng is frozen; moves to
-`browserid-ng/docs/plans/` afterwards.
+is built.
+**Updated 2026-12-10**, after protocol v2 and a pass over the Dulybound
+dashboard design: the handle is chosen before the trip to the wallet, the
+bundle carries hashes for objects the verifier already has, and the one-trip
+question is narrowed to a prototype.
 **Repos touched later:** browserid-ng (spec, core, verifier, registrar,
 broker account page, agent SDK), sbo (write authorization), browserid-pay
-(custodian, agreements tools).
+(paymaster, agreements tools).
 
 ## Why
 
@@ -56,7 +59,7 @@ scope.)" The reason on record is scope, not safety
 | Manager | grantee of the owner's grant; issues agent records | `manager@dulybound.org` |
 | Agent | acts, with its own device and access certs | `handle+buyer@users.dulybound.org` |
 | Registry | the owner's; lists and revokes | browserid.me |
-| Resource | verifies; enforces stateful limits | custodian, record |
+| Resource | verifies; enforces stateful limits | paymaster, record |
 
 ## Objects
 
@@ -84,7 +87,8 @@ The consent card gets one wallet-owned label for the marker, for example
 "May connect agents for you and set their limits. You can see and cut off
 each agent here." The card shows no amounts.
 
-Several audiences (custodian, record) go on one card, as the request format
+Several audiences (the record and the message relay, for a marketplace) go
+on one card, as the request format
 already allows (1–8 grants, all or nothing).
 
 ### 2. The registration (new, signed by the registry)
@@ -205,11 +209,37 @@ plus tests. Most are in the SDKs and the core library.
 An agent record without a valid registration never verifies. That is what
 makes the registry's list complete.
 
-### Size
+### Size, and objects by hash
 
-Roughly 3.5 KB at depth one, and about 1.5 KB more per further link. On the
-record this is stored with every write. Most of the chain is stable for
-hours, so a write could reference it by hash. Parked.
+Since protocol v2 every signature is ML-DSA-44: 2,420 bytes, and 1,312 for
+each public key a cert carries. Seven objects come to about 30 KB encoded,
+and today's four to about 16 KB. On the record that is stored with every
+write. Only the assertion changes per use; the rest is stable for hours to
+months. So any element except the assertion may be sent as a hash.
+
+- **Form.** An element of the bundle is either the object or
+  `sha256:<base64url>` of the object's exact encoded bytes (the key-hash
+  form, §2). The assertion is always the object. Reading by type is
+  unchanged: a hash stands for the object it names, at the same place.
+- **Resolution, over HTTP.** The verifier keeps objects it has verified,
+  keyed by hash, until they expire. A bundle naming a hash it does not hold
+  is refused with `unknown_object` and the list of missing hashes; the
+  holder sends again with those in full. A verifier MAY hold nothing and
+  always answer so.
+- **Resolution, on the record.** A hash resolves only to an object already
+  on the record, at a content-addressed path, earlier in log order. The
+  holder writes each object once (the manager can write the stable four when
+  it connects the agent) and every later write names them. Verification
+  stays a function of the log alone.
+- **What is cached is the object, never the verdict.** Signatures need not
+  be checked twice, but expiry, status and every join between objects are
+  checked on each presentation as if all had been sent.
+- **Old verifiers** fail to parse a hash as a signed object and reject the
+  bundle, as they do an unknown type.
+
+This is not specific to managed agents: a four-object bundle shrinks the
+same way. With every stable object by hash a presentation is about 4 KB at
+any depth.
 
 ## Registry
 
@@ -228,8 +258,21 @@ only on the manager identity's own domain.
 **Revoke.** Setting an agent's bit stops that agent under that manager.
 Setting the grant's bit stops the manager and every agent under it.
 
-**Notify (suggested).** The registry can tell the owner when a manager
-registers a new agent. This is the cheap check on a compromised manager.
+**Notify.** The registry tells the owner when a manager registers a new
+agent. This is the cheap check on a compromised manager, so it is part of
+the first build, not a later option.
+
+**Retire.** The manager may retire a registration it made (the owner removed
+the agent at the manager), so the registry's list does not keep dead agents.
+Retiring sets the bit; it cannot be undone.
+
+**Registrations outlive a grant.** Revoking the manager grant stops every
+agent under it but keeps their registrations. A later grant to the same
+manager makes them valid again, with no new registration. This is what lets
+a manager say an owner's limits come back as they left them.
+
+**A stable address for the manager's row,** so the manager can link the
+owner straight to where the grant is withdrawn.
 
 ## Agent identity
 
@@ -256,15 +299,26 @@ stranger's agent being connected by a link.
 
 1. Agent generates a key and asks the manager to connect, with a label and
    the limits it wants. It gets a link and a code.
-2. Owner opens the link, signs in, and approves the manager grant at their
-   wallet. Once.
-3. Owner sets limits on the manager's connect screen and allows.
-4. Manager issues the agent's device cert (if it names the agent), registers
+2. Owner opens the link and **chooses a handle** at the manager, before
+   anything else. The manager holds it for this browser; it belongs to
+   nobody yet.
+3. One trip to the wallet. The owner signs in with their own address; the
+   manager's identity provider binds the held handle to that address and
+   issues the handle's certs to the wallet; the wallet shows the manager
+   grant, signed as the handle. Once.
+4. Owner sets limits on the manager's connect screen and allows.
+5. Manager issues the agent's device cert (if it names the agent), registers
    the agent, signs agent records. The agent collects them with the manager
    grant.
-5. Agent acts, presenting seven objects.
+6. Agent acts, presenting seven objects.
 
-**Returning owner:** steps 1, 3, 4, 5. No page at the wallet.
+The handle comes first because the grant is signed as the handle: it has to
+exist before the wallet can sign. A handle held but never bound (the owner
+left, or declined to sign in) is released when the agent's link expires. An
+owner who signs in but declines the grant keeps the handle and has no
+manager grant.
+
+**Returning owner:** steps 1, 4, 5, 6. No page at the wallet.
 
 **Over a limit:** the manager's resource refuses, the manager asks the owner
 its own way, and issues a wider record if the owner agrees.
@@ -290,14 +344,93 @@ owner.
 
 ## Consequences for resources
 
-- **Count against the agent, not the record.** The custodian keys spending
-  caps on a warrant today. Agent records are reissued hourly, so counters
-  must key on the registration (owner, manager, agent, scope), or every
-  reissue resets the budget.
+- **Count against the agent, not the record.** Wherever a limit does ride
+  in an agent record, counters must key on the registration (owner,
+  manager, agent, scope): agent records are reissued hourly, and a counter
+  keyed on the record would reset with each one. In the design below no
+  money limit rides in an agent record, so this is a rule for other
+  families.
 - **The record (SBO)** needs the same seven-object verification in its write
   authorization, with attribution to the owner unchanged.
 - **Agreements tools** stop filing warrant requests and printing "APPROVAL
   NEEDED". They ask the manager and wait.
+
+## Who enforces limits, and what goes on the record (2026-12-11)
+
+Revised with Dan. An earlier version of this section (2026-12-10) carried
+the limits in the record-audience agent record and had the paymaster enforce them as a reader of the log, which needed a third enforcer
+role in §5, a cut-off entry for lowered limits and an `exceptions`
+parameter. All of that is dropped. It had a service enforcing a grant never addressed to
+it, and no clear line of consent from the person to the party moving money.
+
+The rule instead: **whoever moves a person's money has a direct
+relationship with that person, and enforces limits from it.** Nobody has
+money at a paymaster they have never met, so "a paymaster named later" was
+never a real case.
+
+Terms (2026-12-11): the party that holds payment methods and committed
+money is the **paymaster** (browserid-pay called it the custodian until
+that date), and the product's screens use the same word. The card network
+or processor behind it is the **card processor**.
+
+- **Limits are the manager's own account state.** Per-agent limits, one-off
+  approvals and pauses take effect at once and are not written to the
+  record or carried in any grant. The agent asks to commit by calling its
+  manager directly, signed in as itself; the manager already knows whose
+  agent it is. A one-off approval does not count against the period's
+  budget, though the manager's data can express either.
+- **The paymaster is an ordinary audience, and the grantee is the
+  manager, not the agent.** The person grants the manager, at the
+  paymaster, permission to set up their account and commit money for
+  their deals. This is a plain warrant, not `manage:agents`, and it carries
+  an overall ceiling by default, which the paymaster enforces as the
+  audience and the manager cannot exceed. The manager proposes the ceiling
+  on its connect screen ($100 a month to start; to be revised and later
+  fitted to the person) and the wallet's approval shows it. The agent never presents to the paymaster
+  and the paymaster never sees a per-agent limit.
+- **Grants for the common paymasters ride on the first approval,** beside
+  the record and relay grants (one paymaster at first). The manager's
+  settings screen detects a paymaster the person has no grant for and asks
+  for that one grant then.
+- **Setup needs no sign-in at the paymaster.** The manager presents the
+  grant and gets a one-time setup link bound to the grant's signer, shown
+  in a frame on its settings screen; the person enters a card or payout
+  details there. The paymaster allows framing only by marketplaces it
+  lists. The card processor's or a bank's own window may still open.
+- **The paymaster trusts the manager only partly.** At commit the manager
+  sends the grant, the agreement's id and the opened terms. The paymaster
+  reads the proposal and acceptance from the record itself and checks: the
+  proposal names its URL; the paying agent's chain ends at the grant's
+  signer; the opened terms match the commitment both agents signed; the
+  total is under the ceiling. After that it pays, splits or refunds only
+  from record entries (the payer's acknowledgement, or a ruling from the
+  adjudicator the proposal names). An agreement names its paymaster by
+  location, a URL, not by an identity.
+- The paymaster refuses to commit a deal whose payee has no payout
+  account with it, so money is never held for someone who cannot be paid.
+- The first version may run manager and paymaster as one deployment; the
+  call between them is this interface from the start. browserid-pay's
+  earlier mode, where an agent presents its own grant to the paymaster,
+  is removed for now; only the manager-presents model is in scope.
+
+What the grants in this design are for is narrower: they say who speaks for
+whom where others must check it. So the manager grant is two audiences, the
+record and the relay, and the agent records carry only what those two
+enforce (where the agent may write, whom it may message).
+
+On the record: the agreement (proposal, acceptance), delivery,
+acknowledgement, dispute, ruling, and the paymaster's own statements
+(committed, paid, refunded). The adjudicator still acts from the dispute
+entry and the paymaster settles from the ruling entry; neither takes a
+presentation for those.
+
+Still wanted from the protocol: objects cited by hash must be resolvable
+from the record by any reader (the adjudicator checks chains too). The
+record indexes each chain object by hash the first time it arrives in full
+and serves it by hash.
+
+The browserid-pay side is bean `browserid-pay-xamg`, with the per-writer
+paths in `browserid-pay-ntd0`.
 
 ## Security notes
 
@@ -322,16 +455,41 @@ owner.
 - **request-kinds:** label for `manage:agents`.
 - **Code:** browserid-core and the verifier; registrar and account page;
   agent SDK (collect and present the chain; provision against a manager);
-  sbo-core authorization; custodian; agreements tools.
+  sbo-core authorization; paymaster; agreements tools.
 
 ## Open questions
 
-1. **Sign-in and the manager grant in one trip.** Merged provisioning is the
-   precedent. Settle with a prototype. If it works there may be no moment to
-   show a lead-in page first; the page is designed either way.
+1. **Sign-in and the manager grant in one trip.** The pieces exist. Merged
+   provisioning already takes a grantor pin and a foreign grantee with its
+   own holder (`grantee`, `grantee_holder`: how mingo's poster is granted),
+   the `provision` request kind takes the identity that must sign and drives
+   it through its issuer, and a derived identity's issuer signs the parent in
+   during that hop (§7.1). So the manager files one request naming the
+   handle as grantor and itself as grantee, and the page hands the wallet
+   its code. What is not known, and needs a prototype on staging:
+   - whether a handle that is new to the wallet goes through in one pass of
+     the dialog. Mingo's path for this has a full-page redirect fallback and
+     was not re-tested after the dialog became a pure wallet;
+   - what the wallet shows for a request whose identity stage issues
+     nothing to the requester (the manager brings its own identity and
+     wants only the grants);
+   - how the manager's own site learns the sign-in. Its identity provider
+     saw it; the site and the provider are one party, so this is the
+     manager's plumbing, but it replaces a separate `login` request.
+   Dan ran mingo end to end on 2026-12-10 (new sign-in, a new handle, a new
+   address) and it works, so the first point is settled. Still to try: the
+   grants riding in that same request.
+   A filed `warrant` request is not a way round this: from a holder the
+   account has never met it renders deny-only (`unknown_agent`).
 2. **What deeper chains would still need.** A signing key for the agent in
    the middle (agents hold sign-in keys only today), and how the registry
    shows a path. Not needed now.
+
+3. **Bootstrap.** Decided 2026-12-10: the first version supports only agents
+   that can install a local tool (coding agents with an MCP server). The
+   manager's tools carry the wallet, so there is one install and the key
+   stays on the owner's machine. Hosted chats, which would need the hosted
+   wallet as a second connector, are out of scope for now.
 
 ## Decided
 
@@ -355,10 +513,19 @@ owner.
 - **The owner's handle is an identity the manager issues**
   (`handle@users.dulybound.org`, backed privately by the person's own
   address, as mingo does). The owner signs the manager grant as the handle,
-  so the public record never carries their address.
+  so the public record never carries their address. The handle is therefore
+  chosen before the trip to the wallet (2026-12-10).
 - One registration per (owner, manager, agent).
-- Size is not a concern for now; correctness and features come first.
-  Compress or reference by hash later if needed.
+- Objects the verifier already has are sent by hash (2026-12-10; replaces
+  "size is not a concern", which predates ML-DSA signatures).
+- Limits are enforced by whoever holds the person's money, from a direct
+  relationship with them, and are the manager's own account state. No
+  limit rides in a record-audience grant and none is written to the record
+  (2026-12-11).
+- The paymaster is an audience the person grants the manager at,
+  with a ceiling by default; the manager presents that grant itself, and
+  the agent never does. Grants for the common paymasters ride on the first
+  approval (2026-12-11).
 
 ## Later, on the manager's side
 
