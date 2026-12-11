@@ -400,12 +400,13 @@ or processor behind it is the **card processor**.
 - **The paymaster trusts the manager only partly.** At commit the manager
   sends the grant, the agreement's id and the opened terms. The paymaster
   reads the proposal and acceptance from the record itself and checks: the
-  proposal names its URL; the paying agent's chain ends at the grant's
+  proposal names its identity; the paying agent's chain ends at the grant's
   signer; the opened terms match the commitment both agents signed; the
   total is under the ceiling. After that it pays, splits or refunds only
   from record entries (the payer's acknowledgement, or a ruling from the
   adjudicator the proposal names). An agreement names its paymaster by
-  location, a URL, not by an identity.
+  identity (an email); its site is found from its listing on the record
+  and confirmed by the site (revised 2026-12-11).
 - The paymaster refuses to commit a deal whose payee has no payout
   account with it, so money is never held for someone who cannot be paid.
 - The first version may run manager and paymaster as one deployment; the
