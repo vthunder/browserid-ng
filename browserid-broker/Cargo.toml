@@ -41,6 +41,7 @@ rustls.workspace = true
 webpki-roots.workspace = true
 
 [dev-dependencies]
+browserid-agent = { path = "../browserid-agent" }
 tempfile = "3"
 axum-test = "16"
 tower = { workspace = true, features = ["util"] }

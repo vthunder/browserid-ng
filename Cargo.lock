@@ -308,6 +308,7 @@ dependencies = [
  "axum-test",
  "base64 0.22.1",
  "bcrypt",
+ "browserid-agent",
  "browserid-core",
  "browserid-dnssec",
  "browserid-registrar",
