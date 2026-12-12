@@ -27,4 +27,8 @@ paths = [
     # Audit 2026-11 WS4 broker tests reuse the same throwaway OIDC JWKS test
     # key as browserid-broker/src/oidc/tests.rs. Reviewed 2026-11-03.
     '''^browserid-broker/tests/audit_2026_11_ws4\.rs$''',
+    # Managed-agents cross-language vector: certs, grant, registration and
+    # agent record signed under fixed throwaway seeds written by the JS test
+    # and verified by browserid-agent's Rust test. Reviewed 2026-12-12.
+    '''^sdk/agent/test-vectors/.*\.json$''',
 ]
