@@ -1,18 +1,20 @@
 # @browserid-ng/agent changelog
 
-## 2.0.0 (unreleased)
-
-Breaking: browserid protocol v2. Ed25519 is gone. Keys are typed
-(`mldsa44:` or `rsa3072-pss-sha256:`), agents generate ML-DSA-44 keys, and
-issuers are resolved through the `v=browserid2` record (real DNSSEC at the
-bar, else the attester). A 1.x credential file cannot be used: provision
-again. Requires Node 24.7 or later. Works only against a v2 broker.
+## 2.1.0
 
 Managed agents (protocol §5, §7.7): `AgentManager` registers agents at an
 owner's registry and signs their agent records; `DeviceAgent.addManagedGrant`
 holds the five objects a manager hands over, and `assertionFor` then presents
 seven. Also `grantExpiry`, `isManagedGrant`, `storedManagedGrants`,
 `AgentRecordExpiredError`, `narrowingError`, `objectHash`.
+
+## 2.0.0
+
+Breaking: browserid protocol v2. Ed25519 is gone. Keys are typed
+(`mldsa44:` or `rsa3072-pss-sha256:`), agents generate ML-DSA-44 keys, and
+issuers are resolved through the `v=browserid2` record (real DNSSEC at the
+bar, else the attester). A 1.x credential file cannot be used: provision
+again. Requires Node 24.7 or later. Works only against a v2 broker.
 
 ## 1.0.0
 

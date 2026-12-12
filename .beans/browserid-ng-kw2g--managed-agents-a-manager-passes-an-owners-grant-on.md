@@ -7,7 +7,7 @@ priority: normal
 tags:
     - browserid-ng
 created_at: 2026-11-13T12:38:33Z
-updated_at: 2026-12-12T00:59:45Z
+updated_at: 2026-12-12T01:40:04Z
 ---
 
 Design draft: docs/plans/2026-11-13-managed-agents-design-draft.md
@@ -29,3 +29,7 @@ Build plan: docs/plans/2026-12-12-managed-agents-build-plan.md (decisions for th
 - [ ] 6 sbo: chain in write authorization (built in ~/src/sbo, uncommitted: Cargo.toml has a temporary [patch] to the local checkout; swap for a pinned rev after browserid-ng is pushed. Changes consensus rules with no activation height: upgrade every daemon first. Registry key rule differs from the web verifier for hosted tenants.)
 - [ ] 7 browserid-pay on the new core
 - [ ] 8 notify the person on registration
+
+## 2026-12-12: pushed
+
+browserid-ng main 1919117 failed rc (new lettre advisories, unrelated; agent SDK needed a bump). Fixed: lettre 0.11.26, @browserid-ng/agent 2.1.0 (managed agents). sbo pushed at 82e2b9e on the pinned rev. browserid-pay stage 7 committed locally (e525b55), not released.
