@@ -8,6 +8,10 @@
 //!   rooted at the issuing device's status index.
 //! - `POST /verify` → verify an `access_cert~assertion~warrant~config_cert`
 //!   bundle with real primary/fallback conformance (convenience verifier).
+//!   A managed agent's seven objects (one
+//!   `agent_record~config_cert~registration` link before the warrant) verify
+//!   on the same route; the response then also carries `actor` and
+//!   `manager`.
 //!
 //! The warrant is signed CLIENT-side by the config cert; its registry/status
 //! (revocation) lands with DC Phase 4.
@@ -659,6 +663,12 @@ where
 // ---------------------------------------------------------------------------
 // POST /verify  (convenience verifier, real conformance)
 // ---------------------------------------------------------------------------
+//
+// Response (`AccessVerificationResult`): `email` is the attributed identity,
+// `grantee` the acting one, `scopes` the innermost record's entries. With a
+// managed agent's link the owner stays `email`, and two fields are added:
+// `actor` (the agent, equal to `grantee`) and `manager`. Both are absent
+// for four objects, whose response is unchanged.
 
 #[derive(Deserialize)]
 pub struct VerifyAccessRequest {

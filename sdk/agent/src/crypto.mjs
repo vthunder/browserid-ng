@@ -29,6 +29,9 @@ const digest = (typedKey) => createHash("sha256").update(typedKey, "utf8").diges
 
 /** `sha256:<base64url>` of the typed key string: what DNS and key statements carry. */
 export const keyHash = (typedKey) => `sha256:${digest(typedKey).toString("base64url")}`;
+/** `sha256:<base64url>` of a signed object's exact compact-JWS bytes: how an
+ *  agent record names its parent (protocol §5; core `chain::object_hash`). */
+export const objectHash = (encoded) => `sha256:${digest(encoded).toString("base64url")}`;
 /** First 8 bytes of that hash, hex: the `kid` of an issuer-signed object. */
 export const keyId = (typedKey) => digest(typedKey).subarray(0, 8).toString("hex");
 /** The whole hash, base64url: the `kid` of a registry request proof. */

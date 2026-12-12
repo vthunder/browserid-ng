@@ -35,3 +35,12 @@ export class NoWarrantError extends AgentError {
     this.audience = audience;
   }
 }
+
+/** assertionFor() called for an audience whose held agent record has expired:
+ *  get a fresh one from the manager and `addManagedGrant` it. */
+export class AgentRecordExpiredError extends AgentError {
+  constructor(audience) {
+    super(`the agent record held for ${audience} has expired: get a fresh one from the manager`);
+    this.audience = audience;
+  }
+}

@@ -341,3 +341,22 @@ pub struct NamespaceRecord {
     pub prefix: String,
     pub label: String,
 }
+
+/// One managed-agent registration (registry-api-v1 §5.7): the registry's
+/// signed statement that `agent` is registered under `manager` for
+/// `grantor`, and where the agent's revocation bit is. One per
+/// `(grantor, manager, agent)`; the three are stored normalized (domain
+/// lowercased, local part exact). It names no grant.
+#[derive(Debug, Clone)]
+pub struct AgentRegistrationRecord {
+    pub id: u64,
+    pub grantor: String,
+    pub manager: String,
+    pub agent: String,
+    /// The status list the agent's bit is on, and the bit.
+    pub status_uri: String,
+    pub status_idx: u64,
+    /// The signed registration (`browserid-agent-registration-v1`).
+    pub registration: String,
+    pub registered_at: DateTime<Utc>,
+}

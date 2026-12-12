@@ -145,6 +145,19 @@ fn from_reg_warrant(w: reg::WarrantRecord) -> crate::store::WarrantRecord {
     }
 }
 
+fn to_reg_agent_registration(r: crate::store::AgentRegistration) -> reg::AgentRegistrationRecord {
+    reg::AgentRegistrationRecord {
+        id: r.id,
+        grantor: r.grantor,
+        manager: r.manager,
+        agent: r.agent,
+        status_uri: r.status_uri,
+        status_idx: r.status_idx,
+        registration: r.registration,
+        registered_at: r.registered_at,
+    }
+}
+
 fn to_reg_login_cert(c: crate::store::LoginCert) -> reg::LoginCertRecord {
     reg::LoginCertRecord {
         id: c.id,
@@ -303,6 +316,65 @@ impl<U: UserStore, S: SessionStore> RegistrarStore for BrokerRegistrarStore<U, S
     fn delete_warrant(&self, user_id: u64, warrant_id: u64) -> Result<(), RegistrarError> {
         UserStore::delete_warrant(self.user_store.as_ref(), UserId(user_id), warrant_id)
             .map_err(to_reg_err)
+    }
+
+    fn warrants_by_status_idx(&self, idx: u64) -> Result<Vec<reg::WarrantRecord>, RegistrarError> {
+        UserStore::warrants_by_status_idx(self.user_store.as_ref(), idx)
+            .map(|v| v.into_iter().map(to_reg_warrant).collect())
+            .map_err(to_reg_err)
+    }
+
+    fn insert_agent_registration(
+        &self,
+        rec: reg::AgentRegistrationRecord,
+    ) -> Result<reg::AgentRegistrationRecord, RegistrarError> {
+        self.user_store
+            .insert_agent_registration(crate::store::AgentRegistration {
+                id: rec.id,
+                grantor: rec.grantor,
+                manager: rec.manager,
+                agent: rec.agent,
+                status_uri: rec.status_uri,
+                status_idx: rec.status_idx,
+                registration: rec.registration,
+                registered_at: rec.registered_at,
+            })
+            .map(to_reg_agent_registration)
+            .map_err(to_reg_err)
+    }
+
+    fn get_agent_registration(
+        &self,
+        grantor: &str,
+        manager: &str,
+        agent: &str,
+    ) -> Result<Option<reg::AgentRegistrationRecord>, RegistrarError> {
+        self.user_store
+            .get_agent_registration(grantor, manager, agent)
+            .map(|o| o.map(to_reg_agent_registration))
+            .map_err(to_reg_err)
+    }
+
+    fn get_agent_registration_by_id(&self, id: u64) -> Result<Option<reg::AgentRegistrationRecord>, RegistrarError> {
+        self.user_store
+            .get_agent_registration_by_id(id)
+            .map(|o| o.map(to_reg_agent_registration))
+            .map_err(to_reg_err)
+    }
+
+    fn list_agent_registrations(
+        &self,
+        grantor: &str,
+        manager: &str,
+    ) -> Result<Vec<reg::AgentRegistrationRecord>, RegistrarError> {
+        self.user_store
+            .list_agent_registrations(grantor, manager)
+            .map(|v| v.into_iter().map(to_reg_agent_registration).collect())
+            .map_err(to_reg_err)
+    }
+
+    fn set_agent_registration_jws(&self, id: u64, registration: &str) -> Result<bool, RegistrarError> {
+        self.user_store.set_agent_registration_jws(id, registration).map_err(to_reg_err)
     }
 
     fn create_session(&self, rec: reg::SessionRecord) -> Result<(), RegistrarError> {
@@ -1159,6 +1231,27 @@ where
         })
     }
 
+    /// A hosted tenant's list (`…/status/<domain>` on the idp host): the
+    /// broker serves it and signs it with the tenant's key, so a managed-agent
+    /// registration whose bit is on it is signed with that key too.
+    fn hosted_status_list(
+        &self,
+        uri: &str,
+    ) -> Option<Box<dyn browserid_registrar::api::HostedStatusList>> {
+        let prefix = format!(
+            "{}/status/",
+            browserid_registrar::consent::public_origin(&self.state.idp_host)
+        );
+        let domain = uri.strip_prefix(&prefix)?.to_lowercase();
+        let tenant = self.state.user_store.get_tenant(&domain).ok().flatten()?;
+        // The list must be the one `GET /status/<domain>` serves: an active
+        // tenant, addressed by its own domain.
+        if tenant.status != crate::store::TenantStatus::Active || tenant.domain != domain {
+            return None;
+        }
+        Some(Box::new(TenantStatusList { state: self.state.clone(), tenant }))
+    }
+
     /// The §7.1 validity bar behind `attach` (§5.2.4): issuer-conformant
     /// key from DNSSEC discovery, signature, fail-closed status at the
     /// cert's own authority, with distinguishable refusals for §7.1's `invalid_cert`
@@ -1243,6 +1336,44 @@ where
                 status_idx: cc.status.as_ref().map(|s| s.idx),
             })
         })
+    }
+}
+
+/// One hosted tenant's status list, for managed-agent registrations.
+struct TenantStatusList<U: UserStore, S: SessionStore, E: crate::email::EmailSender> {
+    state: Arc<crate::state::AppState<U, S, E>>,
+    tenant: crate::store::Tenant,
+}
+
+impl<U, S, E> browserid_registrar::api::HostedStatusList for TenantStatusList<U, S, E>
+where
+    U: UserStore + 'static,
+    S: SessionStore + 'static,
+    E: crate::email::EmailSender + 'static,
+{
+    fn domain(&self) -> String {
+        self.tenant.domain.clone()
+    }
+
+    fn slot(&self, subject: &str) -> Result<(u64, browserid_core::KeyPair), String> {
+        // The key first: no index is taken on a list this deployment
+        // cannot sign.
+        let keystore = self
+            .state
+            .tenant_keystore
+            .as_ref()
+            .ok_or_else(|| "tenant keystore not configured".to_string())?;
+        let key = keystore
+            .unseal(&self.tenant.domain, &self.tenant.private_key_sealed)
+            .map_err(|e| format!("tenant key unseal: {e}"))?;
+        // Cert subjects on this list are typed public keys; a registration's
+        // is prefixed so the two can never meet.
+        let idx = self
+            .state
+            .user_store
+            .tenant_status_allocate(self.tenant.id, &format!("agent|{subject}"))
+            .map_err(|e| e.to_string())?;
+        Ok((idx, key))
     }
 }
 

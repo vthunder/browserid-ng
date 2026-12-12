@@ -14,7 +14,7 @@
       "post": {
         "operationId": "verifyAccess",
         "summary": "Verify a four-object presentation (RP sign-in check)",
-        "description": "The one call a relying party makes. POST the presentation received from the client (`access_cert~assertion~warrant~config_cert`) with the audience you expect, pinned server-side. The broker does all cryptography — DNSSEC-rooted key resolution, signature checks, issuer binding, warrant validation, and three fail-closed revocation checks — and returns the verified identity.\n\nVerification failures are HTTP 200 with `status: \"failure\"`; inspect `status`, not the HTTP code. Treat anything but `status === \"okay\"` plus a present `email` as a failed sign-in (fail closed).",
+        "description": "The one call a relying party makes. POST the presentation received from the client (`access_cert~assertion~warrant~config_cert`) with the audience you expect, pinned server-side. The broker does all cryptography — DNSSEC-rooted key resolution, signature checks, issuer binding, warrant validation, and three fail-closed revocation checks — and returns the verified identity.\n\nA managed agent presents seven objects (`access_cert~assertion~agent_record~config_cert~registration~warrant~config_cert`): a manager the human granted passes that grant on, narrowed, to an agent the human's registry lists. The same call verifies it, with five revocation checks instead of three. `email` is still the human, `scopes` are what the manager passed on, and the response adds `actor` (the agent) and `manager`. Both are absent for four objects.\n\nVerification failures are HTTP 200 with `status: \"failure\"`; inspect `status`, not the HTTP code. Treat anything but `status === \"okay\"` plus a present `email` as a failed sign-in (fail closed).",
         "tags": ["verification"],
         "requestBody": {
           "required": true,
@@ -270,6 +270,8 @@
           "issuer": { "type": "string", "description": "The issuing domain, checked against its own DNS." },
           "grantee_issuer": { "type": "string", "description": "The acting identity's issuing domain — equals issuer for a human sign-in; differs for a cross-issuer delegated grant." },
           "status_refs": { "type": "array", "items": { "$ref": "#/components/schemas/StatusRef" }, "description": "Refs for later revocation re-checks via POST /status/check." },
+          "actor": { "type": "string", "description": "Managed agents only: the agent that acted, equal to grantee. Present only when the presentation carried a manager's link." },
+          "manager": { "type": "string", "description": "Managed agents only: the manager that passed the human's grant on to actor. Present only when the presentation carried a manager's link." },
           "reason": { "type": "string", "description": "Failure reason (present when status is failure)." }
         }
       },

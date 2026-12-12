@@ -8,6 +8,12 @@ issuers are resolved through the `v=browserid2` record (real DNSSEC at the
 bar, else the attester). A 1.x credential file cannot be used: provision
 again. Requires Node 24.7 or later. Works only against a v2 broker.
 
+Managed agents (protocol §5, §7.7): `AgentManager` registers agents at an
+owner's registry and signs their agent records; `DeviceAgent.addManagedGrant`
+holds the five objects a manager hands over, and `assertionFor` then presents
+seven. Also `grantExpiry`, `isManagedGrant`, `storedManagedGrants`,
+`AgentRecordExpiredError`, `narrowingError`, `objectHash`.
+
 ## 1.0.0
 
 Breaking (audit 2026-11, W4-44): the legacy provisioning-cert lane is gone.

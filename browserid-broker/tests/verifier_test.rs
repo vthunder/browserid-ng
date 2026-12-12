@@ -580,3 +580,210 @@ async fn validate_record_rejects_garbage_shapes() {
         assert_eq!(r.status, "failure", "shape '{bad}' must reject");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Managed agents (spec §6.1, one link): the hosted `/verify` call on the
+// seven-object presentation. Here the broker is everything a hosted
+// deployment is at once: the fallback issuer of the owner's, the manager's
+// and the agent's certs, and the owner's registry, so all five status refs
+// are on its own list and the registration is signed with its issuer key.
+// (Each party under its own primary, and foreign lists, are covered in
+// browserid-verifier/tests/managed_agents.rs.)
+// ---------------------------------------------------------------------------
+
+mod managed_agents {
+    use super::*;
+    use browserid_core::chain::{AgentRecord, AgentRegistration, MANAGE_AGENTS};
+    use browserid_core::device::Binding;
+    use serde_json::json;
+
+    const OWNER: &str = "dan@owner.example";
+    const MANAGER: &str = "manager@manager.example";
+    const AGENT: &str = "dan+buyer@agents.example";
+    const ACCESS_IDX: u64 = 7;
+    const MANAGER_CERT_IDX: u64 = 3;
+    const REGISTRATION_IDX: u64 = 77;
+    const WARRANT_IDX: u64 = 42;
+    const OWNER_CERT_IDX: u64 = 2;
+
+    fn own(idx: u64) -> StatusRef {
+        StatusRef { uri: OWN_STATUS_URI.to_string(), idx }
+    }
+
+    /// The seven objects, every cert issued by the broker; `manager_idp`
+    /// signs the manager's config cert under `manager_iss`, and
+    /// `registry_key` the registration.
+    fn chain(broker: &KeyPair, manager_iss: &str, manager_idp: &KeyPair, registry_key: &KeyPair) -> String {
+        let (access, owner_config, manager_config) =
+            (KeyPair::generate(), KeyPair::generate(), KeyPair::generate());
+        let access_cert = DAccessCert::create(
+            BROKER, AGENT, Holder::new("ag.one").unwrap(), &access.public_key(),
+            Duration::hours(24), broker, Some(own(ACCESS_IDX)),
+        ).unwrap();
+        let assertion = Assertion::create(RP, Duration::minutes(5), &access).unwrap();
+        let owner_cert = DeviceCert::create(
+            BROKER, &owner_config.public_key(), Purpose::Authorization, Holder::new("br.main").unwrap(),
+            vec![OWNER.to_string()], Duration::days(90), broker, Some(own(OWNER_CERT_IDX)),
+        ).unwrap();
+        let manager_cert = DeviceCert::create(
+            manager_iss, &manager_config.public_key(), Purpose::Authorization, Holder::new("mg.main").unwrap(),
+            vec![MANAGER.to_string()], Duration::days(90), manager_idp,
+            Some(StatusRef { uri: format!("https://{manager_iss}/.well-known/browserid-status"), idx: MANAGER_CERT_IDX }),
+        ).unwrap();
+        let grant = DWarrant::create_v2(
+            OWNER, MANAGER, Binding::Holder { matcher: HolderMatcher::new("mg.*").unwrap() }, RP,
+            vec![MANAGE_AGENTS.into(), "post".into(), "read".into()],
+            Duration::days(90), &owner_config, own(WARRANT_IDX),
+        ).unwrap();
+        let registration =
+            AgentRegistration::create(BROKER, OWNER, MANAGER, AGENT, own(REGISTRATION_IDX), registry_key).unwrap();
+        let record = AgentRecord::create(
+            &grant, &registration, HolderMatcher::new("ag.*").unwrap(), vec!["post".into()],
+            Duration::hours(24), &manager_config,
+        ).unwrap();
+        [
+            access_cert.encoded(), assertion.encoded(), record.encoded(), manager_cert.encoded(),
+            registration.encoded(), grant.encoded(), owner_cert.encoded(),
+        ]
+        .join("~")
+    }
+
+    #[tokio::test]
+    async fn verify_returns_owner_actor_manager_and_the_records_scopes() {
+        let broker = KeyPair::generate();
+        let disc = MockDiscoverer::new(broker.public_key());
+        let pres = chain(&broker, BROKER, &broker, &broker);
+        let cache = RwLock::new(HashMap::new());
+        let r = verify_access_with_dns(&pres, RP, &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
+        assert_eq!(r.status, "okay", "{:?}", r);
+        // The `/verify` response body, whole.
+        assert_eq!(
+            serde_json::to_value(&r).unwrap(),
+            json!({
+                "status": "okay",
+                "email": OWNER,
+                "grantee": AGENT,
+                "actor": AGENT,
+                "manager": MANAGER,
+                "holder": "ag.one",
+                "scopes": ["post"],
+                "issuer": BROKER,
+                "grantee_issuer": BROKER,
+                "status_refs": [
+                    { "uri": OWN_STATUS_URI, "idx": ACCESS_IDX },
+                    { "uri": OWN_STATUS_URI, "idx": OWNER_CERT_IDX },
+                    { "uri": OWN_STATUS_URI, "idx": WARRANT_IDX },
+                    { "uri": OWN_STATUS_URI, "idx": MANAGER_CERT_IDX },
+                    { "uri": OWN_STATUS_URI, "idx": REGISTRATION_IDX },
+                ],
+            })
+        );
+    }
+
+    /// Four objects: no `actor`, no `manager`, nothing else new.
+    #[tokio::test]
+    async fn verify_four_objects_response_has_no_new_fields() {
+        let broker = KeyPair::generate();
+        let disc = MockDiscoverer::new(broker.public_key());
+        let pres = device_presentation_with_status(BROKER, BROKER, "alice@example.com", RP, &broker, Some(own(ACCESS_IDX)));
+        let cache = RwLock::new(HashMap::new());
+        let r = verify_access_with_dns(&pres, RP, &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
+        assert_eq!(
+            serde_json::to_value(&r).unwrap(),
+            json!({
+                "status": "okay",
+                "email": "alice@example.com",
+                "grantee": "alice@example.com",
+                "holder": "br1a2b3c.main",
+                "scopes": ["login"],
+                "issuer": BROKER,
+                "grantee_issuer": BROKER,
+                "status_refs": [{ "uri": OWN_STATUS_URI, "idx": ACCESS_IDX }],
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn each_of_the_five_own_status_bits_refuses() {
+        let broker = KeyPair::generate();
+        let disc = MockDiscoverer::new(broker.public_key());
+        let pres = chain(&broker, BROKER, &broker, &broker);
+        let cache = RwLock::new(HashMap::new());
+        for (idx, reason) in [
+            (ACCESS_IDX, "access cert revoked"),
+            (MANAGER_CERT_IDX, "manager config cert revoked"),
+            (REGISTRATION_IDX, "registration revoked"),
+            (WARRANT_IDX, "warrant revoked"),
+            (OWNER_CERT_IDX, "config cert revoked"),
+        ] {
+            let revoked = move |i: u64| -> Result<bool, String> { Ok(i == idx) };
+            let r = verify_access_with_dns(&pres, RP, &disc, &[BROKER.to_string()], status_ctx!(&cache, &revoked)).await;
+            assert_eq!(r.status, "failure", "bit {idx} must refuse: {:?}", r);
+            assert_eq!(r.reason.as_deref(), Some(reason));
+            assert!(r.email.is_none() && r.actor.is_none() && r.manager.is_none());
+        }
+        // The store cannot answer: fail-closed.
+        fn broken(_idx: u64) -> Result<bool, String> { Err("store down".into()) }
+        let r = verify_access_with_dns(&pres, RP, &disc, &[BROKER.to_string()], status_ctx!(&cache, &broken)).await;
+        assert_eq!(r.status, "failure", "{:?}", r);
+    }
+
+    #[tokio::test]
+    async fn unresolvable_manager_issuer_refuses() {
+        let broker = KeyPair::generate();
+        let manager_idp = KeyPair::generate();
+        let cache = RwLock::new(HashMap::new());
+        let pres = chain(&broker, "manager.example", &manager_idp, &broker);
+
+        // manager.example is the manager's own primary: in order. (Its list
+        // is seeded as after one authenticated fetch.)
+        let uri = "https://manager.example/.well-known/browserid-status";
+        let list = browserid_core::StatusList::from_revoked([], 16);
+        cache.write().unwrap().insert(
+            uri.to_string(),
+            StatusListToken::create("manager.example", uri, &list, &manager_idp).unwrap(),
+        );
+        let disc = MockDiscoverer::new(broker.public_key()).with_primary("manager.example", manager_idp.public_key());
+        let r = verify_access_with_dns(&pres, RP, &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
+        assert_eq!(r.status, "okay", "{:?}", r);
+        assert_eq!(r.manager.as_deref(), Some(MANAGER));
+
+        // Its DNSSEC validation fails: no keys, no verdict.
+        let disc = MockDiscoverer::new(broker.public_key()).with_bogus("manager.example");
+        let r = verify_access_with_dns(&pres, RP, &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
+        assert_eq!(r.status, "failure", "{:?}", r);
+        assert!(r.reason.as_deref().unwrap().starts_with("manager: discovery failed"), "{:?}", r);
+
+        // It has no record, so it is not an issuer at all: only an accepted
+        // fallback may vouch for the manager.
+        let disc = MockDiscoverer::new(broker.public_key());
+        let r = verify_access_with_dns(&pres, RP, &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
+        assert_eq!(r.status, "failure", "{:?}", r);
+        assert!(r.reason.as_deref().unwrap().contains("not an accepted fallback"), "{:?}", r);
+    }
+
+    #[tokio::test]
+    async fn unresolvable_registry_host_refuses() {
+        let broker = KeyPair::generate();
+        let cache = RwLock::new(HashMap::new());
+        let pres = chain(&broker, BROKER, &broker, &broker);
+
+        // The registry host fails DNSSEC validation. (The three parties'
+        // domains have no primary and still resolve to the fallback's key,
+        // so the registry lookup is the one that fails.)
+        let disc = MockDiscoverer::new(broker.public_key()).with_bogus(BROKER);
+        let r = verify_access_with_dns(&pres, RP, &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
+        assert_eq!(r.status, "failure", "{:?}", r);
+        assert!(
+            r.reason.as_deref().unwrap().starts_with("registration: the registry at https://broker.example.com/.well-known/browserid-status did not resolve"),
+            "{:?}", r
+        );
+
+        // A registration signed by anyone but the registry refuses.
+        let stranger = KeyPair::generate();
+        let disc = MockDiscoverer::new(broker.public_key());
+        let pres = chain(&broker, BROKER, &broker, &stranger);
+        let r = verify_access_with_dns(&pres, RP, &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
+        assert_eq!(r.status, "failure", "{:?}", r);
+    }
+}

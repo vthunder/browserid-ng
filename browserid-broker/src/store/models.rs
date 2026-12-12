@@ -676,3 +676,22 @@ pub struct RosterEntry {
     pub created_at: DateTime<Utc>,
     pub last_login_at: Option<DateTime<Utc>>,
 }
+
+/// One managed-agent registration (registry-api-v1 §5.7): the registry's
+/// signed statement that `agent` is registered under `manager` for
+/// `grantor`, with the agent's own status bit. One row per
+/// `(grantor, manager, agent)`; the registrar hands the three in already
+/// normalized and the store compares them byte-exact. It names no grant and
+/// no account, and its row is never deleted: a set bit is final for the key.
+#[derive(Debug, Clone)]
+pub struct AgentRegistration {
+    pub id: u64,
+    pub grantor: String,
+    pub manager: String,
+    pub agent: String,
+    pub status_uri: String,
+    pub status_idx: u64,
+    /// The signed registration (`browserid-agent-registration-v1`).
+    pub registration: String,
+    pub registered_at: DateTime<Utc>,
+}

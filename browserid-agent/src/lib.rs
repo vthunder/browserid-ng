@@ -19,14 +19,25 @@
 //! let bundle = agent.assertion_for("https://api.example.com").await?;
 //! # Ok(()) }
 //! ```
+//!
+//! A **managed agent** (protocol §5, §7.7) holds five objects from its
+//! manager instead of a warrant of its own ([`DeviceAgent::add_managed_grant`])
+//! and presents seven. The manager side is [`manager::Manager`].
+
+pub mod manager;
 
 use base64::Engine;
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 
-use browserid_core::device::{
-    AccessCert, AccessPresentation, AccessRequest, DeviceCert, Holder, Warrant as DeviceWarrant,
+use browserid_core::chain::{
+    check_passable, object_hash, AgentRecord, AgentRegistration, ChainLink, ChainPresentation,
 };
+use browserid_core::device::{
+    AccessCert, AccessPresentation, AccessRequest, DeviceCert, Holder, Purpose,
+    Warrant as DeviceWarrant,
+};
+use browserid_core::identity::identity_eq;
 use browserid_core::{Assertion, KeyPair};
 
 /// Default validity for assertions minted by [`DeviceAgent::assertion_for`]
@@ -57,6 +68,15 @@ pub enum AgentError {
 
     #[error("invalid warrant: {0}")]
     InvalidWarrant(String),
+
+    #[error("invalid managed grant: {0}")]
+    InvalidManagedGrant(String),
+
+    #[error("the agent record held for {audience} has expired: get a fresh one from the manager")]
+    RecordExpired { audience: String },
+
+    #[error("the registry rejected the request ({status}): {reason}")]
+    Registry { status: u16, reason: String },
 
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
@@ -387,6 +407,25 @@ struct AccessSession {
     cert: AccessCert,
 }
 
+/// The five objects a managed agent holds for one audience (protocol §7.7),
+/// in bundle order after the actor.
+#[derive(Clone)]
+struct ManagedGrant {
+    record: AgentRecord,
+    manager_config_cert: DeviceCert,
+    registration: AgentRegistration,
+    grant: DeviceWarrant,
+    owner_config_cert: DeviceCert,
+}
+
+/// What is held for one audience.
+#[derive(Clone)]
+enum HeldGrant {
+    /// A warrant signed by the user's config cert, and that config cert.
+    Direct(DeviceWarrant, DeviceCert),
+    Managed(Box<ManagedGrant>),
+}
+
 /// A headless device-cert agent. Holds the device key + agent device cert, a
 /// cached short-lived access cert (re-minted near expiry), and per-audience
 /// config-cert-signed warrants (+ the config cert) needed to present at an RP.
@@ -403,8 +442,9 @@ pub struct DeviceAgent {
     // MANAGED identity (device cert `managed: true`, spec §4.7) mints per
     // audience so the IdP can scope each cert.
     access: std::collections::HashMap<String, AccessSession>,
-    /// audience → (warrant signed by the user's config cert, that config cert)
-    grants: std::collections::HashMap<String, (DeviceWarrant, DeviceCert)>,
+    /// audience → the grant held for it. One slot per audience: the most
+    /// recently added wins.
+    grants: std::collections::HashMap<String, HeldGrant>,
 }
 
 impl std::fmt::Debug for DeviceAgent {
@@ -498,8 +538,137 @@ impl DeviceAgent {
             .verify(config_cert.public_key())
             .map_err(|e| AgentError::InvalidWarrant(format!("warrant not signed by config cert: {e}")))?;
         let audience = wc.audience.clone();
-        self.grants.insert(audience.clone(), (warrant, config_cert));
+        self.grants.insert(audience.clone(), HeldGrant::Direct(warrant, config_cert));
         Ok(audience)
+    }
+
+    /// Hold a MANAGED grant for its audience (protocol §5, §7.7): what a
+    /// manager hands an agent it has registered. `bundle` is the five objects
+    /// in bundle order after the actor, tilde-joined, exactly as
+    /// [`manager::Manager::bundle_for`] returns them:
+    ///
+    /// ```text
+    /// agent_record ~ manager_config_cert ~ registration ~ manager_grant ~ owner_config_cert
+    /// ```
+    ///
+    /// Presenting to that audience then composes the seven-object bundle.
+    /// Returns the audience.
+    ///
+    /// Checked on the way in: five objects of those types in that order; the
+    /// record's grantee is this agent's identity and its holder entry covers
+    /// this agent's holder; the manager grant can be passed on; the record
+    /// names it as its parent and agrees with it and with the registration on
+    /// owner, manager, agent, audience and status; the record is signed by
+    /// the manager's config key and the grant by the owner's; the record has
+    /// not expired. (The issuers' signatures and the status bits are the
+    /// verifier's to check.)
+    ///
+    /// An agent record is short-lived (24 hours): read
+    /// [`Self::grant_expiry`] and call this again with a fresh bundle before
+    /// then. Adding replaces.
+    ///
+    /// One grant is held per audience. An ordinary grant
+    /// ([`Self::add_grant`]) and a managed grant for the same audience do not
+    /// coexist: the most recently added wins, simply.
+    pub fn add_managed_grant(&mut self, bundle: &str) -> Result<String> {
+        let bad = |m: String| AgentError::InvalidManagedGrant(m);
+        let parts: Vec<&str> = bundle.split('~').collect();
+        let [record, manager_config_cert, registration, grant, owner_config_cert] = parts.as_slice()
+        else {
+            return Err(bad(format!(
+                "expected five objects (agent_record~manager_config_cert~registration~manager_grant~owner_config_cert), got {}",
+                parts.len()
+            )));
+        };
+        let at = |n: u8, what: &str, e: browserid_core::Error| {
+            AgentError::InvalidManagedGrant(format!("expected {what} at position {n}: {e}"))
+        };
+        let record = AgentRecord::parse(record).map_err(|e| at(1, "an agent record", e))?;
+        let manager_config_cert = DeviceCert::parse(manager_config_cert)
+            .map_err(|e| at(2, "the manager's config cert", e))?;
+        let registration = AgentRegistration::parse(registration)
+            .map_err(|e| at(3, "an agent registration", e))?;
+        let grant = DeviceWarrant::parse(grant).map_err(|e| at(4, "the manager grant", e))?;
+        let owner_config_cert = DeviceCert::parse(owner_config_cert)
+            .map_err(|e| at(5, "the owner's config cert", e))?;
+
+        let (rc, gc, reg) = (record.claims(), grant.claims(), registration.claims());
+        if !identity_eq(&rc.grantee, &self.email) {
+            return Err(bad(format!(
+                "the agent record's grantee is '{}', this identity is '{}'",
+                rc.grantee, self.email
+            )));
+        }
+        // AgentRecord::parse required exactly one holder entry.
+        if !rc.holder_matcher().is_some_and(|m| m.matches(&self.holder)) {
+            return Err(bad("the agent record's holder does not cover this agent's holder".into()));
+        }
+        check_passable(gc).map_err(|e| bad(e.to_string()))?;
+        if rc.audience != gc.audience {
+            return Err(bad("the agent record's audience is not the manager grant's".into()));
+        }
+        if rc.parent != object_hash(grant.encoded()) {
+            return Err(bad("the agent record's parent is not the presented manager grant".into()));
+        }
+        if !identity_eq(&rc.grantor, &gc.grantor) {
+            return Err(bad("the agent record's grantor is not the manager grant's".into()));
+        }
+        if !identity_eq(&rc.manager, &gc.grantee) {
+            return Err(bad("the agent record's manager is not the manager grant's grantee".into()));
+        }
+        if !identity_eq(&reg.grantor, &rc.grantor)
+            || !identity_eq(&reg.manager, &rc.manager)
+            || !identity_eq(&reg.grantee, &rc.grantee)
+        {
+            return Err(bad("the registration is not for this owner, manager and agent".into()));
+        }
+        if rc.status != reg.status {
+            return Err(bad("the agent record's status is not the registration's".into()));
+        }
+        if manager_config_cert.purpose() != Purpose::Authorization
+            || owner_config_cert.purpose() != Purpose::Authorization
+        {
+            return Err(bad("both config certs must be authorization certs".into()));
+        }
+        record.verify(manager_config_cert.public_key()).map_err(|e| {
+            bad(format!("the agent record is not signed by the manager's config cert key: {e}"))
+        })?;
+        grant.verify(owner_config_cert.public_key()).map_err(|e| {
+            bad(format!("the manager grant is not signed by the owner's config cert key: {e}"))
+        })?;
+        if record.is_expired() {
+            return Err(bad("the agent record has expired".into()));
+        }
+
+        let audience = rc.audience.clone();
+        self.grants.insert(
+            audience.clone(),
+            HeldGrant::Managed(Box::new(ManagedGrant {
+                record,
+                manager_config_cert,
+                registration,
+                grant,
+                owner_config_cert,
+            })),
+        );
+        Ok(audience)
+    }
+
+    /// When the grant held for `audience` expires, in seconds since the
+    /// epoch; `None` when none is held. For a managed grant this is the AGENT
+    /// RECORD's `exp` (24 hours from signing): ask the manager for a fresh
+    /// record before then and [`Self::add_managed_grant`] it. For an ordinary
+    /// grant it is the warrant's.
+    pub fn grant_expiry(&self, audience: &str) -> Option<i64> {
+        self.grants.get(audience).map(|g| match g {
+            HeldGrant::Direct(warrant, _) => warrant.claims().exp,
+            HeldGrant::Managed(m) => m.record.claims().exp,
+        })
+    }
+
+    /// Whether the grant held for `audience` is a managed one.
+    pub fn is_managed_grant(&self, audience: &str) -> bool {
+        matches!(self.grants.get(audience), Some(HeldGrant::Managed(_)))
     }
 
     /// Audiences this agent currently holds a warrant for.
@@ -610,12 +779,16 @@ impl DeviceAgent {
         Ok((presentation, seed))
     }
 
-    /// Assemble an RP-facing `access_cert~assertion~warrant~config_cert` bundle
-    /// for `audience`. Re-mints the access cert first if stale. Requires a held
-    /// config-cert-signed warrant for `audience` ([`Self::add_grant`]).
+    /// Assemble an RP-facing bundle for `audience`. Under an ordinary grant
+    /// ([`Self::add_grant`]) it is `access_cert~assertion~warrant~config_cert`.
+    /// Under a managed grant ([`Self::add_managed_grant`]) it is the seven
+    /// objects `access_cert~assertion~agent_record~manager_config_cert~
+    /// registration~manager_grant~owner_config_cert`. Re-mints the access
+    /// cert first if stale. Requires a held grant for `audience`; an expired
+    /// agent record is [`AgentError::RecordExpired`].
     pub async fn assertion_for(&mut self, audience: &str) -> Result<String> {
         self.ensure_fresh_access(audience).await?;
-        let (warrant, config_cert) = self
+        let held = self
             .grants
             .get(audience)
             .ok_or_else(|| AgentError::NoWarrant { audience: audience.to_string() })?
@@ -629,13 +802,33 @@ impl DeviceAgent {
             Duration::minutes(ASSERTION_VALIDITY_MINUTES),
             &session.key,
         )?;
-        let presentation = AccessPresentation {
-            access_cert: session.cert.clone(),
-            assertion,
-            warrant,
-            config_cert,
-        };
-        Ok(presentation.encode())
+        match held {
+            HeldGrant::Direct(warrant, config_cert) => Ok(AccessPresentation {
+                access_cert: session.cert.clone(),
+                assertion,
+                warrant,
+                config_cert,
+            }
+            .encode()),
+            HeldGrant::Managed(m) => {
+                if m.record.is_expired() {
+                    return Err(AgentError::RecordExpired { audience: audience.to_string() });
+                }
+                let m = *m;
+                Ok(ChainPresentation {
+                    access_cert: session.cert.clone(),
+                    assertion,
+                    links: vec![ChainLink {
+                        record: m.record,
+                        config_cert: m.manager_config_cert,
+                        registration: m.registration,
+                    }],
+                    warrant: m.grant,
+                    config_cert: m.owner_config_cert,
+                }
+                .encode())
+            }
+        }
     }
 }
 

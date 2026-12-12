@@ -198,6 +198,33 @@ pub trait UserStore: Send + Sync {
     /// owning user; errors with `WarrantRequestNotFound` if absent.
     fn delete_warrant(&self, user_id: UserId, warrant_id: u64) -> StoreResult<()>;
 
+    /// Every warrant record whose status index is `idx`, across accounts
+    /// (registry-api-v1 §5.7: a manager names its grant by the warrant, and
+    /// the registry finds the record by the warrant's status ref).
+    fn warrants_by_status_idx(&self, idx: u64) -> StoreResult<Vec<WarrantRecord>>;
+
+    // --- Managed-agent registrations (registry-api-v1 §5.7) ---
+
+    /// Store a registration unless one exists for its
+    /// `(grantor, manager, agent)`; the stored row either way.
+    fn insert_agent_registration(&self, rec: AgentRegistration) -> StoreResult<AgentRegistration>;
+
+    fn get_agent_registration(
+        &self,
+        grantor: &str,
+        manager: &str,
+        agent: &str,
+    ) -> StoreResult<Option<AgentRegistration>>;
+
+    fn get_agent_registration_by_id(&self, id: u64) -> StoreResult<Option<AgentRegistration>>;
+
+    /// The registrations under one (grantor, manager), oldest first.
+    fn list_agent_registrations(&self, grantor: &str, manager: &str) -> StoreResult<Vec<AgentRegistration>>;
+
+    /// Replace a registration's signed object (re-signed after a key
+    /// rotation). `false` if there is no such row.
+    fn set_agent_registration_jws(&self, id: u64, registration: &str) -> StoreResult<bool>;
+
     // --- Registry sessions (registry-api-v1 §4.5; bean 0c49 step 2) ---
 
     fn create_registry_session(&self, rec: RegistrySession) -> StoreResult<()>;

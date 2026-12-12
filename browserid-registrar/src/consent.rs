@@ -831,6 +831,9 @@ pub(crate) async fn validate_grant_warrants(
                 return Err(vfail("scope_mismatch", "warrant scopes do not match the requested grant"));
             }
         }
+        // Whatever the stored grant says, nothing outside the reserved-scope
+        // rules is recorded (core §5: the `manage:agents` marker).
+        check_reserved_scopes(&claims.scopes).map_err(|m| vfail("warrant_invalid", m))?;
         // This flow signs PRESENTATION grants for an agent, so the record must
         // be holder-bound (a connection-bound record is admission-only and is
         // minted by the broker's own consent surface, never supplied here).
@@ -963,7 +966,45 @@ pub(crate) fn validate_grant_shape(
     for e in scopes {
         validate_scope_params(e)?;
     }
+    check_reserved_scopes(scopes).map_err(|m| RegistrarError::ValidationError(format!("bad scopes: {m}")))?;
     Ok(())
+}
+
+/// The scopes this protocol reserves (core §5), checked on every signing
+/// surface: `manage:` holds one name, `manage:agents`; that marker is bare;
+/// and a record carrying it carries no `as:` scope (a manager's agents act
+/// as themselves, with the owner as grantor).
+pub(crate) fn check_reserved_scopes(scopes: &[browserid_core::ScopeEntry]) -> Result<(), &'static str> {
+    use browserid_core::chain::{carries_as_scope, MANAGE_AGENTS};
+    let mut marker = false;
+    for e in scopes {
+        if e.scope() == MANAGE_AGENTS {
+            if !scope_is_bare(e) {
+                return Err("manage:agents takes no parameter");
+            }
+            marker = true;
+        } else if e.scope().starts_with("manage:") {
+            return Err("manage:agents is the only scope in the manage: namespace");
+        }
+    }
+    if marker && carries_as_scope(scopes) {
+        return Err("a grant carrying manage:agents cannot carry an as: scope");
+    }
+    Ok(())
+}
+
+/// A bare entry: a string, or an object with no parameter.
+pub(crate) fn scope_is_bare(e: &browserid_core::ScopeEntry) -> bool {
+    match e {
+        browserid_core::ScopeEntry::Bare(_) => true,
+        browserid_core::ScopeEntry::Parameterized(p) => {
+            p.mode.is_none()
+                && p.cap.is_none()
+                && p.counterparties.is_none()
+                && p.max_duration.is_none()
+                && p.min_reputation.is_none()
+        }
+    }
 }
 
 /// Shape check on one entry's parameters (spec §5). The registrar never
@@ -1088,6 +1129,11 @@ pub struct WarrantInfo {
     pub requester_origin: Option<String>,
     pub signed_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
+    /// On a manager's row (its scopes carry `manage:agents`): the agents
+    /// registered under (grantor, grantee), registry-api-v1 §5.7. Present
+    /// when empty; absent on every other row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agents: Option<Vec<crate::agents::AgentInfo>>,
 }
 
 #[derive(Serialize)]
@@ -1145,6 +1191,7 @@ pub(crate) fn list_warrants_core(
                 requester_origin,
                 signed_at: r.signed_at,
                 expires_at: r.expires_at,
+                agents: None,
             }
         })
         .collect();
@@ -1183,6 +1230,7 @@ pub(crate) async fn register_warrant_core(
     if !warrant.claims().scopes.iter().all(|e| browserid_core::validate_scope_string(e.scope())) {
         return Err(vfail("warrant_invalid", "a scope string is outside the scope grammar"));
     }
+    check_reserved_scopes(&warrant.claims().scopes).map_err(|m| vfail("warrant_invalid", m))?;
     let grantor = &warrant.claims().grantor;
     if !config_cert.authorizes_identity(grantor) {
         return Err(vfail(
@@ -1278,6 +1326,7 @@ pub(crate) fn allocate_status_core(
     for e in scopes {
         validate_scope_params(e)?;
     }
+    check_reserved_scopes(scopes).map_err(|m| RegistrarError::ValidationError(format!("bad scopes: {m}")))?;
     let scopes = scope_strings(scopes);
     let scopes = scopes.as_slice();
     if audience.is_empty()
@@ -2150,6 +2199,37 @@ mod tests {
         // Host comparison is case-insensitive.
         assert!(ok("https://MCP.Example.Com/return",
             "gate@browserid.me", &["https://mcp.example.com"]));
+    }
+
+    /// The reserved scopes on every signing surface (core §5): a bare
+    /// `manage:agents` passes beside ordinary scopes; a parameterized marker,
+    /// any other `manage:` name, and the marker beside an `as:` scope do not.
+    #[test]
+    fn signing_surfaces_admit_only_the_bare_marker() {
+        use browserid_core::ScopeEntry;
+        let aud = "https://rp.example";
+        let entry = |v: serde_json::Value| -> ScopeEntry { serde_json::from_value(v).unwrap() };
+        let bare = |s: &str| ScopeEntry::Bare(s.to_string());
+        assert!(validate_grant_shape(aud, &[bare("post"), bare("manage:agents")]).is_ok());
+        assert!(validate_grant_shape(aud, &[bare("manage:agents")]).is_ok());
+        // The object form with no parameter is the bare form.
+        assert!(validate_grant_shape(aud, &[bare("post"), entry(serde_json::json!({"scope": "manage:agents"}))]).is_ok());
+        // `as:` alone, and scopes that merely look alike, are untouched.
+        assert!(validate_grant_shape(aud, &[bare("as:dan@sandmill.org"), bare("post")]).is_ok());
+        assert!(validate_grant_shape(aud, &[bare("manage"), bare("managed:x"), bare("tool:manage:agents")]).is_ok());
+
+        for refused in [
+            vec![bare("post"), entry(serde_json::json!({"scope": "manage:agents", "mode": "prompt"}))],
+            vec![bare("post"), entry(serde_json::json!({"scope": "manage:agents", "max_duration": "P1D"}))],
+            vec![bare("manage:agents"), bare("as:dan@sandmill.org")],
+            vec![bare("manage:users")],
+            vec![bare("manage:")],
+            vec![bare("manage:agents:deep")],
+            vec![bare("post"), entry(serde_json::json!({"scope": "manage:other", "mode": "prompt"}))],
+        ] {
+            assert!(validate_grant_shape(aud, &refused).is_err(), "{refused:?}");
+            assert!(check_reserved_scopes(&refused).is_err(), "{refused:?}");
+        }
     }
 
     #[test]

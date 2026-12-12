@@ -7,7 +7,7 @@ priority: normal
 tags:
     - browserid-ng
 created_at: 2026-11-13T12:38:33Z
-updated_at: 2026-12-12T00:23:52Z
+updated_at: 2026-12-12T00:48:09Z
 ---
 
 Design draft: docs/plans/2026-11-13-managed-agents-design-draft.md
@@ -22,10 +22,10 @@ Build plan: docs/plans/2026-12-12-managed-agents-build-plan.md (decisions for th
 
 - [x] 0 spec text
 - [x] 1 core: objects, typed parser, chain verification (browserid_core::chain; ChainPresentation beside AccessPresentation)
-- [ ] 2 verifier, rp, hosted /verify
-- [ ] 3 registry: register, retire, list, revoke
+- [x] 2 verifier, rp, hosted /verify
+- [x] 3 registry: register, retire, list, revoke
 - [ ] 4 account page and label
-- [ ] 5 holders: agent presents a chain; manager helper
+- [x] 5 holders: agent presents a chain; manager helper
 - [ ] 6 sbo: chain in write authorization
 - [ ] 7 browserid-pay on the new core
 - [ ] 8 notify the person on registration

@@ -63,11 +63,45 @@ const { credential, grants, grantsDenied } = await pending.wait();
   it has one — `unknown_agent` means this account never met you: run
   `requestProvision` first.
 
+### Managed agents
+
+An owner grants a **manager** a warrant carrying `manage:agents`. The manager
+then connects agents without another approval at the owner's wallet.
+
+```js
+import { AgentManager, DeviceAgent } from "@browserid-ng/agent";
+
+// The manager: its own device credential and the grants owners gave it.
+const manager = new AgentManager({ authCert, authKey, configCert, configKey, grants });
+const registration = await manager.register(registry, audience, agentEmail);
+const record = manager.signRecord({
+  audience, agentIdentity: agentEmail, holder: agentHolder, scopes: ["post"], registration,
+});
+const bundle = manager.bundleFor({ audience, record, registration });
+
+// The agent: holds the five objects, presents seven.
+agent.addManagedGrant(bundle);
+const presentation = await agent.assertionFor(audience);
+```
+
+- `registry` is the owner's registry: the host of the grant's `status.uri`.
+  `register` and `retire` are signed with the manager's authentication cert
+  key (a `Proof` header over the body).
+- `signRecord` checks the scopes against the manager grant before signing.
+  A parameter the grant carries (a `cap`, say) must be passed on unchanged:
+  the protocol also allows a stricter value, this SDK does not.
+- An agent record lasts 24 hours. `agent.grantExpiry(audience)` is when it
+  runs out; sign a fresh one and call `addManagedGrant` again before then.
+  Past it, `assertionFor` throws `AgentRecordExpiredError`.
+- One grant is held per audience: of an ordinary grant and a managed one,
+  the most recently added wins.
+- `manager.retire(registry, { grantor, agent })` cuts the agent off for good.
+
 ### Typed errors
 
 `WarrantDeniedError`, `WarrantExpiredError`, `NoWarrantError` (no warrant held
-for the audience), `RequestError` (carries `status` + server `reason`); all
-extend `AgentError`.
+for the audience), `AgentRecordExpiredError`, `RequestError` (carries
+`status` + server `reason`); all extend `AgentError`.
 
 ## How it maps to the protocol
 

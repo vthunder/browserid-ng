@@ -19,10 +19,24 @@
 // The device key never leaves the process; only signed requests cross the
 // wire. The assertion is signed with the ACCESS key (not the device key),
 // which is what binds a presentation to the cert the IdP just issued.
-import { KeyPair, b64u, b64uJson, proofKid, decodeJwtClaims } from "./crypto.mjs";
+import { KeyPair, PublicKey, b64u, b64uJson, proofKid, decodeJwtClaims, objectHash, verifyJws } from "./crypto.mjs";
 import { createHash, randomBytes } from "node:crypto";
-import { accessRequest, assertion as makeAssertion, accessPresentation, nowS } from "./protocol.mjs";
-import { AgentError, RequestError, NoWarrantError } from "./errors.mjs";
+import {
+  accessRequest, assertion as makeAssertion, accessPresentation, chainPresentation, nowS,
+  identityEq, holderCovers, soleHolderMatcher,
+  TYP_DEVICE_CERT, TYP_WARRANT, TYP_AGENT_RECORD, TYP_AGENT_REGISTRATION,
+} from "./protocol.mjs";
+import { AgentError, RequestError, NoWarrantError, AgentRecordExpiredError } from "./errors.mjs";
+
+/** The five objects a managed agent holds for one audience, in bundle order
+ *  after the actor (protocol §5, §7.7). */
+const MANAGED_GRANT_ORDER = [
+  ["an agent record", TYP_AGENT_RECORD],
+  ["the manager's config cert", TYP_DEVICE_CERT],
+  ["an agent registration", TYP_AGENT_REGISTRATION],
+  ["the manager grant (a warrant)", TYP_WARRANT],
+  ["the owner's config cert", TYP_DEVICE_CERT],
+];
 
 /** Re-mint the access cert when it expires within this margin (Rust: 60s). */
 const ACCESS_REFRESH_MARGIN_S = 60;
@@ -324,7 +338,11 @@ export class DeviceAgent {
   // identity (device cert `managed: true`, spec §4.7) mints per audience so
   // the IdP can scope each cert; several concurrent certs may be held.
   #access = new Map(); // audienceKey -> { key, cert, claims }
-  #grants = new Map(); // audience -> { warrant, configCert }
+  // audience -> { warrant, configCert, exp } (an ordinary grant) or
+  // { managed: { record, managerConfigCert, registration, grant,
+  // ownerConfigCert }, exp } (a managed grant). One slot per audience: the
+  // most recently added wins.
+  #grants = new Map();
 
   constructor(credential, { http = fetch } = {}) {
     this.#credential = credential;
@@ -404,8 +422,105 @@ export class DeviceAgent {
     if (claims.holder && !holderMatches(claims.holder, this.holder)) {
       throw new AgentError("warrant holder does not cover this agent's holder");
     }
-    this.#grants.set(audience, { warrant, configCert });
+    this.#grants.set(audience, { warrant, configCert, exp: claims.exp });
     return audience;
+  }
+
+  /**
+   * Hold a MANAGED grant for its audience (protocol §5, §7.7): what a
+   * manager hands an agent it has registered. `bundle` is the five objects in
+   * bundle order after the actor, tilde-joined, exactly as
+   * `AgentManager.bundleFor` returns them:
+   *
+   *   agent_record ~ manager_config_cert ~ registration ~ manager_grant ~ owner_config_cert
+   *
+   * Presenting to that audience then composes the seven-object bundle.
+   * Returns the audience.
+   *
+   * Checked on the way in: five objects of those types in that order; the
+   * record's grantee is this agent's identity and its one holder entry covers
+   * this agent's holder; the record names the presented manager grant as its
+   * parent, and agrees with it and with the registration on owner, manager,
+   * agent, audience and status; the record is signed by the manager's config
+   * key and the grant by the owner's; the record has not expired. (The
+   * issuers' signatures and the status bits are the verifier's to check.)
+   *
+   * An agent record is short-lived (24 hours): read `grantExpiry(audience)`
+   * and call this again with a fresh bundle before then. Adding replaces.
+   *
+   * One grant is held per audience. An ordinary grant (`addGrant`) and a
+   * managed grant for the same audience do not coexist: the most recently
+   * added wins, simply.
+   */
+  addManagedGrant(bundle) {
+    const parts = String(bundle).split("~");
+    if (parts.length !== MANAGED_GRANT_ORDER.length) {
+      throw new AgentError(
+        `a managed grant is five objects (agent_record~manager_config_cert~registration~manager_grant~owner_config_cert), got ${parts.length}`,
+      );
+    }
+    const claims = parts.map((p, i) => {
+      let c;
+      try { c = decodeJwtClaims(p); } catch { /* fall through */ }
+      const [name, typ] = MANAGED_GRANT_ORDER[i];
+      if (!c || typeof c !== "object" || c.typ !== typ) {
+        throw new AgentError(`managed grant: expected ${name} at position ${i + 1}, found ${c?.typ ? `typ '${c.typ}'` : "something else"}`);
+      }
+      return c;
+    });
+    const [rec, mcc, reg, grant, occ] = claims;
+    const [record, managerConfigCert, registration, grantJws, ownerConfigCert] = parts;
+    const bad = (m) => new AgentError(`managed grant: ${m}`);
+
+    if (!identityEq(rec.grantee, this.email)) {
+      throw bad(`the agent record's grantee is '${rec.grantee}', this identity is '${this.email}'`);
+    }
+    const matcher = soleHolderMatcher(rec.binding);
+    if (!matcher) throw bad("the agent record must carry exactly one holder entry");
+    if (!holderCovers(matcher, this.holder)) throw bad("the agent record's holder does not cover this agent's holder");
+    const audience = rec.audience;
+    if (typeof audience !== "string" || !audience) throw bad("the agent record has no audience");
+    if (grant.audience !== audience) throw bad("the agent record's audience is not the manager grant's");
+    if (rec.parent !== objectHash(grantJws)) throw bad("the agent record's parent is not the presented manager grant");
+    if (!identityEq(rec.grantor, grant.grantor)) throw bad("the agent record's grantor is not the manager grant's");
+    if (!identityEq(rec.manager, grant.grantee)) throw bad("the agent record's manager is not the manager grant's grantee");
+    if (!identityEq(reg.grantor, rec.grantor) || !identityEq(reg.manager, rec.manager) || !identityEq(reg.grantee, rec.grantee)) {
+      throw bad("the registration is not for this owner, manager and agent");
+    }
+    if (!rec.status || !reg.status || rec.status.uri !== reg.status.uri || rec.status.idx !== reg.status.idx) {
+      throw bad("the agent record's status is not the registration's");
+    }
+    if (mcc.purpose !== "authorization" || occ.purpose !== "authorization") {
+      throw bad("both config certs must be authorization certs");
+    }
+    const signedBy = (jws, cert) => {
+      try { return verifyJws(jws, PublicKey.parse(cert["public-key"])); } catch { return false; }
+    };
+    if (!signedBy(record, mcc)) throw bad("the agent record is not signed by the manager's config cert key");
+    if (!signedBy(grantJws, occ)) throw bad("the manager grant is not signed by the owner's config cert key");
+    if (!Number.isFinite(rec.exp) || rec.exp <= nowS()) throw bad("the agent record has expired");
+
+    this.#grants.set(audience, {
+      managed: { record, managerConfigCert, registration, grant: grantJws, ownerConfigCert },
+      exp: rec.exp,
+    });
+    return audience;
+  }
+
+  /**
+   * When the grant held for `audience` expires, in seconds since the epoch;
+   * `undefined` when none is held. For a managed grant this is the AGENT
+   * RECORD's `exp` (24 hours from signing): ask the manager for a fresh
+   * record before then and `addManagedGrant` it. For an ordinary grant it is
+   * the warrant's.
+   */
+  grantExpiry(audience) {
+    return this.#grants.get(audience)?.exp;
+  }
+
+  /** Whether the grant held for `audience` is a managed one. */
+  isManagedGrant(audience) {
+    return !!this.#grants.get(audience)?.managed;
   }
 
   warrantedAudiences() {
@@ -415,9 +530,18 @@ export class DeviceAgent {
   /** Held warrants in the `warrant~config_cert` form, for persistence — feed
    *  each `grant` back to `addGrant` after reloading the credential. */
   storedGrants() {
-    return [...this.#grants.entries()].map(([audience, g]) => ({
+    return [...this.#grants.entries()].filter(([, g]) => !g.managed).map(([audience, g]) => ({
       audience,
       grant: `${g.warrant}~${g.configCert}`,
+    }));
+  }
+
+  /** Held MANAGED grants as the five-object string, for persistence — feed
+   *  each `grant` back to `addManagedGrant` (which refuses an expired one). */
+  storedManagedGrants() {
+    return [...this.#grants.entries()].filter(([, g]) => g.managed).map(([audience, { managed: m }]) => ({
+      audience,
+      grant: [m.record, m.managerConfigCert, m.registration, m.grant, m.ownerConfigCert].join("~"),
     }));
   }
 
@@ -487,14 +611,25 @@ export class DeviceAgent {
   }
 
   /**
-   * The four-part presentation for `audience`:
-   * `access_cert ~ assertion ~ warrant ~ config_cert`. Re-mints the access
-   * cert if stale. Requires a held warrant for the audience.
+   * The presentation for `audience`. Under an ordinary grant, four parts:
+   * `access_cert ~ assertion ~ warrant ~ config_cert`. Under a managed grant
+   * (`addManagedGrant`), seven: `access_cert ~ assertion ~ agent_record ~
+   * manager_config_cert ~ registration ~ manager_grant ~ owner_config_cert`.
+   * Re-mints the access cert if stale. Requires a held grant for the
+   * audience; an expired agent record throws `AgentRecordExpiredError`.
    */
   async assertionFor(audience) {
     const access = await this.#ensureFreshAccess(audience);
     const grant = this.#grants.get(audience);
     if (!grant) throw new NoWarrantError(audience);
+    if (grant.managed) {
+      if (grant.exp <= nowS()) throw new AgentRecordExpiredError(audience);
+      return chainPresentation({
+        accessCert: access.cert,
+        assertion: makeAssertion(access.key, audience),
+        ...grant.managed,
+      });
+    }
     return accessPresentation({
       accessCert: access.cert,
       assertion: makeAssertion(access.key, audience),

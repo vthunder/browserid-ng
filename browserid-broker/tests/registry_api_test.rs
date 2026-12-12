@@ -37,6 +37,13 @@ struct Live {
 }
 
 async fn live_broker() -> Live {
+    live_broker_with(|_| {}).await
+}
+
+/// The same, with the state adjusted before the router is built.
+async fn live_broker_with(
+    adjust: impl FnOnce(&mut AppState<InMemoryUserStore, InMemorySessionStore, MockEmailSender>),
+) -> Live {
     let keypair = KeyPair::generate();
     let idp = keypair.clone();
     // 127.0.0.1 (not "localhost") end to end, so the server's own well-known
@@ -55,6 +62,7 @@ async fn live_broker() -> Live {
         email_sender.clone(),
     );
     state.agent_provisioning_enabled = true;
+    adjust(&mut state);
     let app = routes::create_router(Arc::new(state));
     tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
@@ -1430,4 +1438,439 @@ async fn attach_records_what_an_identity_rides_on_and_the_roster_says_so() {
     assert_eq!(row(second), json!({ "identity": second, "state": "active", "derived_from": first }));
     assert_eq!(row(agent), json!({ "identity": agent, "state": "active", "agent": true, "derived_from": first }));
     assert_eq!(roster.len(), 3, "{body}");
+}
+
+// --- §5.7 managed agents ---------------------------------------------------
+
+/// An owner with a session and a manager with an auth cert, on one broker.
+struct Managed {
+    owner: String,
+    token: String,
+    login_kp: KeyPair,
+    config_kp: KeyPair,
+    config_cert: String,
+    manager: String,
+    mgr_cert: String,
+    mgr_kp: KeyPair,
+    mgr_holder: String,
+}
+
+async fn managed_setup(l: &Live, tag: &str) -> Managed {
+    let owner = format!("agents-owner-{tag}@gmail.com");
+    let manager = format!("agents-manager-{tag}@gmail.com");
+    let (_p, config_kp, _dc, config_cert) = broker_presentation(l, &owner, vec!["registry".into()]).await;
+    let (token, _account, login_kp) = login_session(l, &owner, &config_kp, &config_cert).await;
+    broker_presentation(l, &manager, vec!["registry".into()]).await;
+    let (mgr_cert, _mgr_config_cert, mgr_kp, _mgr_config_kp) = issue_keys(l, &manager).await;
+    let mgr_holder = browserid_core::device::DeviceCert::parse(&mgr_cert).unwrap().holder().as_str().to_string();
+    Managed { owner, token, login_kp, config_kp, config_cert, manager, mgr_cert, mgr_kp, mgr_holder }
+}
+
+/// Allocate a ref, sign a grant from the owner to the manager, register it.
+/// Returns (warrant JWS, record id, its status ref).
+async fn manager_grant(l: &Live, m: &Managed, audience: &str, scopes: &[&str]) -> (String, u64, browserid_core::StatusRef) {
+    let (status, alloc, _) = session_call(l, &m.login_kp, &m.token, "POST", "/api/v1/warrants/allocate_status",
+        Some(json!({"grantee": m.manager, "audience": audience, "scopes": scopes}))).await;
+    assert_eq!(status, 200, "{alloc}");
+    let st = browserid_core::StatusRef { uri: alloc["uri"].as_str().unwrap().into(), idx: alloc["idx"].as_u64().unwrap() };
+    let warrant = Warrant::create(&m.owner, &m.manager, HolderMatcher::new(m.mgr_holder.as_str()).unwrap(), audience,
+        scopes.iter().map(|s| s.to_string()).collect(), Duration::days(30), &m.config_kp, Some(st.clone())).unwrap().encoded().to_string();
+    let (status, body, _) = session_call(l, &m.login_kp, &m.token, "POST", "/api/v1/warrants/register",
+        Some(json!({"warrant": warrant, "config_cert": m.config_cert}))).await;
+    assert_eq!(status, 200, "{body}");
+    (warrant, body["id"].as_u64().unwrap(), st)
+}
+
+/// A manager-lane call (§5.7): no session, the `Proof` header by `kp`.
+async fn manager_call(l: &Live, path: &str, kp: &KeyPair, body: Value) -> (reqwest::StatusCode, Value) {
+    let bytes = body.to_string().into_bytes();
+    let header = browserid_registrar::session::build_proof_now("POST", &format!("{}{path}", l.base), Some(&bytes), kp);
+    post_proven(l, path, bytes, header, None).await
+}
+
+async fn register_agent(l: &Live, m: &Managed, warrant: &str, agent: &str) -> (reqwest::StatusCode, Value) {
+    manager_call(l, "/api/v1/agents/register", &m.mgr_kp, json!({"device_cert": m.mgr_cert, "warrant": warrant, "agent": agent})).await
+}
+
+async fn status_list_at(l: &Live, path: &str) -> browserid_core::StatusListToken {
+    let text = l.client.get(format!("{}{path}", l.base)).send().await.unwrap().text().await.unwrap();
+    browserid_core::StatusListToken::parse(text.trim()).unwrap()
+}
+
+async fn warrant_rows(l: &Live, m: &Managed) -> Vec<Value> {
+    let (status, body, _) = session_call(l, &m.login_kp, &m.token, "GET", "/api/v1/warrants", None).await;
+    assert_eq!(status, 200, "{body}");
+    body["warrants"].as_array().unwrap().clone()
+}
+
+fn row(rows: &[Value], id: u64) -> Value {
+    rows.iter().find(|w| w["id"] == id).unwrap_or_else(|| panic!("row {id} missing: {rows:?}")).clone()
+}
+
+/// registry-api-v1 §5.7 end to end: a manager registers an agent under its
+/// grant and gets a registration signed as the status list is; registering
+/// again returns the same one; the owner sees the agent on every row for
+/// that manager; a re-issued grant keeps the registration; revoking a grant
+/// leaves its agents listed; the owner's revoke and the manager's retire set
+/// the bit for good.
+#[tokio::test]
+async fn managed_agents_register_list_revoke_and_retire() {
+    use browserid_core::chain::AgentRegistration;
+    let l = live_broker().await;
+    let m = managed_setup(&l, "flow").await;
+    let own_list = format!("{}/.well-known/browserid-status", l.base);
+    let list_keys = browserid_core::IssuerKeys::single(l.idp.public_key()).unwrap();
+
+    let (g1, g1_id, g1_st) = manager_grant(&l, &m, "https://one.example", &["post", "manage:agents"]).await;
+    let (_plain, plain_id, _) = manager_grant(&l, &m, "https://plain.example", &["post"]).await;
+
+    // A manager's row carries `agents`, present when empty; another row does not.
+    let rows = warrant_rows(&l, &m).await;
+    assert_eq!(row(&rows, g1_id)["agents"], json!([]));
+    assert!(row(&rows, plain_id).get("agents").is_none());
+
+    // Register: the registration names the three, has its own bit on the
+    // grant's list, and verifies under the keys that verify that list.
+    let agent = "worker-1@example.com";
+    let (status, body) = register_agent(&l, &m, &g1, agent).await;
+    assert_eq!(status, 200, "{body}");
+    let jws = body["registration"].as_str().unwrap().to_string();
+    assert_eq!(body.as_object().unwrap().len(), 1, "{body}");
+    let reg = AgentRegistration::parse(&jws).unwrap();
+    let c = reg.claims().clone();
+    assert_eq!((c.grantor.as_str(), c.manager.as_str(), c.grantee.as_str()), (m.owner.as_str(), m.manager.as_str(), agent));
+    assert_eq!(c.iss, "127.0.0.1");
+    assert_eq!(c.status.uri, own_list);
+    assert_eq!(c.status.uri, g1_st.uri);
+    assert_ne!(c.status.idx, g1_st.idx, "the agent has a bit of its own");
+    let list = status_list_at(&l, "/.well-known/browserid-status").await;
+    list.verify_issuer(&list_keys, &own_list).unwrap();
+    reg.verify_issuer(&list_keys, &own_list).unwrap();
+    assert!(reg.verify(&KeyPair::generate().public_key(), &own_list).is_err());
+    assert!(!list.is_revoked(c.status.idx));
+
+    // Idempotent: the same registration, byte for byte.
+    let (status, body) = register_agent(&l, &m, &g1, agent).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["registration"], jws);
+
+    // The list shape.
+    let rows = warrant_rows(&l, &m).await;
+    let agents = row(&rows, g1_id)["agents"].as_array().unwrap().clone();
+    assert_eq!(agents.len(), 1);
+    let a = agents[0].as_object().unwrap();
+    let mut keys: Vec<&str> = a.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["agent", "id", "registered_at", "revoked", "status"]);
+    assert_eq!(a["agent"], agent);
+    assert_eq!(a["revoked"], false);
+    assert_eq!(a["status"], json!({"uri": own_list, "idx": c.status.idx}));
+    assert!(chrono::DateTime::parse_from_rfc3339(a["registered_at"].as_str().unwrap()).is_ok());
+    let agent_id = a["id"].as_u64().unwrap();
+
+    // A second grant to the same manager, at another audience: its row
+    // carries the same list, and the registration is the same one under it.
+    let (g2, g2_id, _) = manager_grant(&l, &m, "https://two.example", &["read", "manage:agents"]).await;
+    let rows = warrant_rows(&l, &m).await;
+    assert_eq!(row(&rows, g2_id)["agents"], row(&rows, g1_id)["agents"]);
+    let (status, body) = register_agent(&l, &m, &g2, agent).await;
+    assert_eq!((status.as_u16(), &body["registration"]), (200, &json!(jws)), "{body}");
+
+    // Revoking a manager grant keeps its registrations, listed on the
+    // revoked row; the agent's own bit is untouched. The grant no longer
+    // registers anything.
+    let (status, _, _) = session_call(&l, &m.login_kp, &m.token, "POST", "/api/v1/warrants/revoke", Some(json!({"id": g2_id}))).await;
+    assert_eq!(status, 204);
+    let rows = warrant_rows(&l, &m).await;
+    let revoked_row = row(&rows, g2_id);
+    assert_eq!(revoked_row["revoked"], true);
+    assert_eq!(revoked_row["agents"][0]["id"], agent_id);
+    assert_eq!(revoked_row["agents"][0]["revoked"], false);
+    let (status, body) = register_agent(&l, &m, &g2, "worker-late@example.com").await;
+    assert_eq!((status.as_u16(), body["error"].as_str(), body["reason"].as_str()), (422, Some("invalid_warrant"), Some("grant_not_live")), "{body}");
+
+    // A re-issued grant (revoked, then signed again on a fresh index): the
+    // existing registration is valid under it and listed on it.
+    let (status, _, _) = session_call(&l, &m.login_kp, &m.token, "POST", "/api/v1/warrants/revoke", Some(json!({"id": g1_id}))).await;
+    assert_eq!(status, 204);
+    let (g1b, g1b_id, g1b_st) = manager_grant(&l, &m, "https://one.example", &["post", "manage:agents"]).await;
+    assert_ne!(g1b_st.idx, g1_st.idx, "a new warrant index");
+    let (status, body) = register_agent(&l, &m, &g1b, agent).await;
+    assert_eq!((status.as_u16(), &body["registration"]), (200, &json!(jws)), "{body}");
+    let rows = warrant_rows(&l, &m).await;
+    assert_eq!(row(&rows, g1b_id)["revoked"], false);
+    assert_eq!(row(&rows, g1b_id)["agents"][0]["id"], agent_id);
+    assert_eq!(row(&rows, g1b_id)["agents"][0]["status"]["idx"], c.status.idx);
+    assert!(!status_list_at(&l, "/.well-known/browserid-status").await.is_revoked(c.status.idx));
+
+    // Only the owner revokes: another account's session sees no such agent.
+    let (_mgr_dc, mgr_cc, _mgr_dkp, mgr_ckp) = issue_keys(&l, &m.manager).await;
+    let (mgr_token, _, mgr_login_kp) = login_session(&l, &m.manager, &mgr_ckp, &mgr_cc).await;
+    let (status, body, _) = session_call(&l, &mgr_login_kp, &mgr_token, "POST", "/api/v1/agents/revoke", Some(json!({"id": agent_id}))).await;
+    assert_eq!(status, 404, "{body}");
+    let (status, body, _) = session_call(&l, &m.login_kp, &m.token, "POST", "/api/v1/agents/revoke", Some(json!({"id": 999_999}))).await;
+    assert_eq!(status, 404, "{body}");
+    let (status, body, _) = session_call(&l, &m.login_kp, &m.token, "POST", "/api/v1/agents/revoke", Some(json!({"id": agent_id, "extra": 1}))).await;
+    assert_eq!(status, 400, "{body}");
+    assert!(!status_list_at(&l, "/.well-known/browserid-status").await.is_revoked(c.status.idx));
+
+    // The owner's revoke sets the bit; sticky; the served list shows it; the
+    // key is not registered again, under any grant.
+    for _ in 0..2 {
+        let (status, body, _) = session_call(&l, &m.login_kp, &m.token, "POST", "/api/v1/agents/revoke", Some(json!({"id": agent_id}))).await;
+        assert_eq!(status, 204, "{body}");
+    }
+    let list = status_list_at(&l, "/.well-known/browserid-status").await;
+    list.verify_issuer(&list_keys, &own_list).unwrap();
+    assert!(list.is_revoked(c.status.idx));
+    assert!(!list.is_revoked(g1b_st.idx), "the grant itself is untouched");
+    let rows = warrant_rows(&l, &m).await;
+    assert_eq!(row(&rows, g1b_id)["agents"][0]["revoked"], true);
+    assert_eq!(row(&rows, g1b_id)["revoked"], false);
+    let (status, body) = register_agent(&l, &m, &g1b, agent).await;
+    assert_eq!((status.as_u16(), body["error"].as_str(), body["reason"].as_str()), (409, Some("conflict"), Some("agent_revoked")), "{body}");
+
+    // Retire, the manager's own lever: refused for a cert that does not
+    // name the manager, 404 for an unknown key, then sticky.
+    let agent2 = "worker-2@example.com";
+    let (status, body) = register_agent(&l, &m, &g1b, agent2).await;
+    assert_eq!(status, 200, "{body}");
+    let reg2 = AgentRegistration::parse(body["registration"].as_str().unwrap()).unwrap();
+    assert_ne!(reg2.claims().status.idx, c.status.idx);
+    let (owner_dc, _occ, owner_dkp, _ockp) = issue_keys(&l, &m.owner).await;
+    let retire = |agent: &str| json!({"grantor": m.owner, "manager": m.manager, "agent": agent});
+    let mut body = retire(agent2);
+    body["device_cert"] = json!(owner_dc);
+    let (status, body) = manager_call(&l, "/api/v1/agents/retire", &owner_dkp, body).await;
+    assert_eq!((status.as_u16(), body["error"].as_str(), body["reason"].as_str()), (403, Some("forbidden"), Some("not_manager")), "{body}");
+    let mut body = retire("nobody@example.com");
+    body["device_cert"] = json!(m.mgr_cert);
+    let (status, body) = manager_call(&l, "/api/v1/agents/retire", &m.mgr_kp, body).await;
+    assert_eq!(status, 404, "{body}");
+    assert!(!status_list_at(&l, "/.well-known/browserid-status").await.is_revoked(reg2.claims().status.idx));
+    for _ in 0..2 {
+        let mut body = retire(agent2);
+        body["device_cert"] = json!(m.mgr_cert);
+        let (status, body) = manager_call(&l, "/api/v1/agents/retire", &m.mgr_kp, body).await;
+        assert_eq!(status, 204, "{body}");
+    }
+    assert!(status_list_at(&l, "/.well-known/browserid-status").await.is_revoked(reg2.claims().status.idx));
+    let (status, body) = register_agent(&l, &m, &g1b, agent2).await;
+    assert_eq!((status.as_u16(), body["reason"].as_str()), (409, Some("agent_revoked")), "{body}");
+    let rows = warrant_rows(&l, &m).await;
+    let listed: Vec<(String, bool)> = row(&rows, g1b_id)["agents"].as_array().unwrap().iter()
+        .map(|a| (a["agent"].as_str().unwrap().to_string(), a["revoked"].as_bool().unwrap())).collect();
+    assert_eq!(listed, vec![(agent.to_string(), true), (agent2.to_string(), true)]);
+}
+
+/// registry-api-v1 §5.7 / §7.1: every refusal of `agents/register`, in the
+/// spec's check order, and the signing surfaces' rules for the marker.
+#[tokio::test]
+async fn managed_agents_register_refusals() {
+    use browserid_broker::store::{AgentRegistration as StoredRegistration, WarrantRecord};
+    use browserid_core::device::Binding;
+    use browserid_core::ScopeEntry;
+    let l = live_broker().await;
+    let m = managed_setup(&l, "refuse").await;
+    let (grant, grant_id, _) = manager_grant(&l, &m, "https://one.example", &["post", "manage:agents"]).await;
+    let agent = "worker-1@example.com";
+    let expect = |got: (reqwest::StatusCode, Value), status: u16, error: &str, reason: Option<&str>| {
+        assert_eq!((got.0.as_u16(), got.1["error"].as_str(), got.1["reason"].as_str()), (status, Some(error), reason), "{}", got.1);
+    };
+    let body = |cert: &str, warrant: &str, agent: &str| json!({"device_cert": cert, "warrant": warrant, "agent": agent});
+    let path = "/api/v1/agents/register";
+
+    // The lane: a proof, by the carried cert's key, over this body.
+    let bytes = body(&m.mgr_cert, &grant, agent).to_string().into_bytes();
+    let r = l.client.post(format!("{}{path}", l.base)).header("content-type", "application/json").body(bytes.clone()).send().await.unwrap();
+    assert_eq!(r.status(), 401, "no Proof header");
+    expect(manager_call(&l, path, &KeyPair::generate(), body(&m.mgr_cert, &grant, agent)).await, 401, "invalid_proof", None);
+    let stale = browserid_registrar::session::build_proof_now("POST", &format!("{}{path}", l.base), Some(b"{}"), &m.mgr_kp);
+    expect(post_proven(&l, path, bytes, stale, None).await, 401, "invalid_proof", None);
+    expect(manager_call(&l, path, &m.mgr_kp, json!({"device_cert": m.mgr_cert, "warrant": grant, "agent": agent, "extra": true})).await, 400, "invalid_request", None);
+
+    // The cert: the validity bar, and `purpose: authentication`.
+    expect(manager_call(&l, path, &m.mgr_kp, body("not-a-cert", &grant, agent)).await, 422, "invalid_cert", Some("cert_malformed"));
+    let (_mdc, mgr_config_cert, _mdkp, mgr_config_kp) = issue_keys(&l, &m.manager).await;
+    expect(manager_call(&l, path, &mgr_config_kp, body(&mgr_config_cert, &grant, agent)).await, 422, "invalid_cert", Some("wrong_purpose"));
+
+    // The warrant is one the registry holds.
+    let unheld = Warrant::create(&m.owner, &m.manager, HolderMatcher::new(m.mgr_holder.as_str()).unwrap(), "https://one.example",
+        vec!["post".into(), "manage:agents".into()], Duration::days(30), &m.config_kp,
+        Some(browserid_core::StatusRef { uri: format!("{}/.well-known/browserid-status", l.base), idx: 999_999 })).unwrap();
+    expect(register_agent(&l, &m, unheld.encoded(), agent).await, 404, "not_found", None);
+    expect(register_agent(&l, &m, "garbage", agent).await, 404, "not_found", None);
+    let elsewhere = Warrant::create(&m.owner, &m.manager, HolderMatcher::new(m.mgr_holder.as_str()).unwrap(), "https://one.example",
+        vec!["post".into(), "manage:agents".into()], Duration::days(30), &m.config_kp,
+        Some(browserid_core::StatusRef { uri: "https://lists.example/status".into(), idx: 1 })).unwrap();
+    expect(register_agent(&l, &m, elsewhere.encoded(), agent).await, 404, "not_found", None);
+
+    // The cert names the manager, on a holder the grant covers.
+    let (owner_dc, _occ, owner_dkp, _ockp) = issue_keys(&l, &m.owner).await;
+    expect(manager_call(&l, path, &owner_dkp, body(&owner_dc, &grant, agent)).await, 403, "forbidden", Some("not_manager"));
+    let (other_holder_cert, _cc, other_holder_kp, _ckp) = issue_keys_on(&l, &m.manager, Some(&format!("{}x", m.mgr_holder))).await;
+    expect(manager_call(&l, path, &other_holder_kp, body(&other_holder_cert, &grant, agent)).await, 403, "forbidden", Some("not_manager"));
+
+    // Warrants the registry would not sign today are planted in the store:
+    // the register checks must hold on their own.
+    let owner_uid = l.user_store.get_email(&m.owner).unwrap().unwrap().user_id;
+    let own_list = format!("{}/.well-known/browserid-status", l.base);
+    let plant = |audience: &str, scopes: Vec<ScopeEntry>, validity: Duration| -> String {
+        let idx = l.user_store.get_or_allocate_status("warrant", &format!("planted|{audience}")).unwrap();
+        let w = Warrant::create_v2(&m.owner, &m.manager,
+            Binding::Holder { matcher: HolderMatcher::new(m.mgr_holder.as_str()).unwrap() }, audience, scopes.clone(),
+            validity, &m.config_kp, browserid_core::StatusRef { uri: own_list.clone(), idx }).unwrap();
+        l.user_store.upsert_warrant(WarrantRecord {
+            id: 0, user_id: owner_uid, delegator_email: m.owner.clone(), agent_email: m.manager.clone(),
+            audience: audience.into(), scopes: scopes.iter().map(|s| s.scope().to_string()).collect(),
+            warrant: w.encoded().to_string(), status_idx: Some(idx), holder: Some(m.mgr_holder.clone()),
+            config_cert: Some(m.config_cert.clone()), binding_id: None,
+            signed_at: chrono::Utc::now(), expires_at: chrono::Utc::now() + validity,
+        }).unwrap();
+        w.encoded().to_string()
+    };
+    let entry = |v: Value| -> ScopeEntry { serde_json::from_value(v).unwrap() };
+
+    // The grant is live: unexpired, unrevoked.
+    let expired = plant("https://expired.example", vec!["post".into(), "manage:agents".into()], Duration::seconds(-600));
+    expect(register_agent(&l, &m, &expired, agent).await, 422, "invalid_warrant", Some("grant_not_live"));
+    let (dead, dead_id, _) = manager_grant(&l, &m, "https://dead.example", &["post", "manage:agents"]).await;
+    let (status, _, _) = session_call(&l, &m.login_kp, &m.token, "POST", "/api/v1/warrants/revoke", Some(json!({"id": dead_id}))).await;
+    assert_eq!(status, 204);
+    expect(register_agent(&l, &m, &dead, agent).await, 422, "invalid_warrant", Some("grant_not_live"));
+
+    // It carries the marker, bare; and no `as:` scope.
+    let (plain, _, _) = manager_grant(&l, &m, "https://plain.example", &["post"]).await;
+    expect(register_agent(&l, &m, &plain, agent).await, 422, "invalid_warrant", Some("not_passable"));
+    let parameterized = plant("https://param.example", vec!["post".into(), entry(json!({"scope": "manage:agents", "mode": "prompt"}))], Duration::days(1));
+    expect(register_agent(&l, &m, &parameterized, agent).await, 422, "invalid_warrant", Some("not_passable"));
+    let with_as = plant("https://as.example", vec![ScopeEntry::from(format!("as:{}", m.owner)), "manage:agents".into()], Duration::days(1));
+    expect(register_agent(&l, &m, &with_as, agent).await, 422, "invalid_warrant", Some("as_scope"));
+
+    // The agent: one exact identity, and not the grantor.
+    for bad in ["", "not-an-email", "*@example.com", "*", "a@b@example.com", "a b@example.com"] {
+        expect(register_agent(&l, &m, &grant, bad).await, 400, "invalid_request", None);
+    }
+    expect(register_agent(&l, &m, &grant, &m.owner).await, 422, "invalid_warrant", Some("agent_is_grantor"));
+
+    // Nothing above registered anything.
+    let rows = warrant_rows(&l, &m).await;
+    assert_eq!(row(&rows, grant_id)["agents"], json!([]));
+
+    // The registry's own limit: registrations under one (grantor, manager).
+    let (status, first) = register_agent(&l, &m, &grant, agent).await;
+    assert_eq!(status, 200, "{first}");
+    for i in 1..browserid_registrar::agents::MAX_AGENTS_PER_MANAGER {
+        l.user_store.insert_agent_registration(StoredRegistration {
+            id: 0, grantor: m.owner.clone(), manager: m.manager.clone(), agent: format!("filler-{i}@example.com"),
+            status_uri: own_list.clone(), status_idx: l.user_store.get_or_allocate_status("agent", &format!("filler-{i}")).unwrap(),
+            registration: "filler".into(), registered_at: chrono::Utc::now(),
+        }).unwrap();
+    }
+    expect(register_agent(&l, &m, &grant, "one-too-many@example.com").await, 403, "forbidden", Some("registration_refused"));
+    // One already registered is still returned.
+    let (status, again) = register_agent(&l, &m, &grant, agent).await;
+    assert_eq!((status.as_u16(), &again["registration"]), (200, &first["registration"]), "{again}");
+
+    // Signing surfaces (core §5): a bare marker is signed and recorded (the
+    // grants above); another `manage:` name, a parameterized marker, and the
+    // marker beside an `as:` scope are not.
+    let (status, body, _) = session_call(&l, &m.login_kp, &m.token, "POST", "/api/v1/warrants/allocate_status",
+        Some(json!({"grantee": m.manager, "audience": "https://sign.example", "scopes": ["post", "manage:users"]}))).await;
+    assert_eq!(status, 400, "{body}");
+    let (status, body, _) = session_call(&l, &m.login_kp, &m.token, "POST", "/api/v1/warrants/allocate_status",
+        Some(json!({"grantee": m.manager, "audience": "https://sign.example", "scopes": ["post", {"scope": "manage:agents", "mode": "prompt"}]}))).await;
+    assert_eq!(status, 400, "{body}");
+    let (status, body, _) = session_call(&l, &m.login_kp, &m.token, "POST", "/api/v1/warrants/register",
+        Some(json!({"warrant": with_as, "config_cert": m.config_cert}))).await;
+    assert_eq!((status.as_u16(), body["reason"].as_str()), (422, Some("warrant_invalid")), "{body}");
+    let (status, body, _) = session_call(&l, &m.login_kp, &m.token, "POST", "/api/v1/warrants/register",
+        Some(json!({"warrant": parameterized, "config_cert": m.config_cert}))).await;
+    assert_eq!((status.as_u16(), body["reason"].as_str()), (422, Some("warrant_invalid")), "{body}");
+}
+
+/// A grant whose bit is on a hosted tenant's list (registry-api-v1 §5.7:
+/// "the key that signs that list"): the registration is signed by the
+/// tenant's key, not the registry's own, its bit is on the tenant's list,
+/// and that served list shows it once set.
+#[tokio::test]
+async fn managed_agents_on_a_hosted_tenants_list_are_signed_by_the_tenant_key() {
+    use browserid_broker::store::{EmailType, TenantStatus, WarrantRecord};
+    use browserid_broker::tenant_keys::KeystoreKey;
+    use browserid_core::chain::AgentRegistration;
+    let keystore = || KeystoreKey::from_env_value(&"ab".repeat(32)).unwrap();
+    let l = live_broker_with(|state| state.tenant_keystore = Some(keystore())).await;
+    let tenant_domain = "tenant.example";
+    let (tenant_pub, sealed) = keystore().generate_sealed(tenant_domain).unwrap();
+    let tenant = l.user_store.create_tenant(tenant_domain, &tenant_pub, &sealed, None, "admin@example.org").unwrap();
+    l.user_store.set_tenant_status(tenant_domain, TenantStatus::Active).unwrap();
+    let tenant_keys = browserid_core::IssuerKeys::single(browserid_core::PublicKey::parse(&tenant_pub).unwrap()).unwrap();
+    let tenant_list = format!("{}/status/{tenant_domain}", l.base);
+    let tenant_path = format!("/status/{tenant_domain}");
+
+    // The manager: an ordinary account with an auth cert.
+    let manager = "agents-manager-tenant@gmail.com";
+    broker_presentation(&l, manager, vec!["registry".into()]).await;
+    let (mgr_cert, _cc, mgr_kp, _ckp) = issue_keys(&l, manager).await;
+    let mgr_holder = browserid_core::device::DeviceCert::parse(&mgr_cert).unwrap().holder().as_str().to_string();
+
+    // The owner: an identity at the tenant, on an account here, whose
+    // recorded grant carries a ref on the tenant's list.
+    let owner = format!("alice@{tenant_domain}");
+    let owner_uid = l.user_store.create_user_no_password().unwrap();
+    l.user_store.add_email_with_type(owner_uid, &owner, true, EmailType::Primary).unwrap();
+    let config_kp = KeyPair::generate();
+    let record = |grantor: &str, uid, audience: &str| -> String {
+        let idx = l.user_store.tenant_status_allocate(tenant.id, &format!("grant|{grantor}|{audience}")).unwrap();
+        let w = Warrant::create(grantor, manager, HolderMatcher::new(mgr_holder.as_str()).unwrap(), audience,
+            vec!["post".into(), "manage:agents".into()], Duration::days(30), &config_kp,
+            Some(browserid_core::StatusRef { uri: tenant_list.clone(), idx })).unwrap().encoded().to_string();
+        l.user_store.upsert_warrant(WarrantRecord {
+            id: 0, user_id: uid, delegator_email: grantor.into(), agent_email: manager.into(), audience: audience.into(),
+            scopes: vec!["post".into(), "manage:agents".into()], warrant: w.clone(), status_idx: None,
+            holder: Some(mgr_holder.clone()), config_cert: None, binding_id: None,
+            signed_at: chrono::Utc::now(), expires_at: chrono::Utc::now() + Duration::days(30),
+        }).unwrap();
+        w
+    };
+    let grant = record(&owner, owner_uid, "https://one.example");
+    let call = |warrant: String, agent: &'static str| {
+        let body = json!({"device_cert": mgr_cert, "warrant": warrant, "agent": agent});
+        manager_call(&l, "/api/v1/agents/register", &mgr_kp, body)
+    };
+
+    let (status, body) = call(grant.clone(), "worker-1@example.com").await;
+    assert_eq!(status, 200, "{body}");
+    let jws = body["registration"].as_str().unwrap().to_string();
+    let reg = AgentRegistration::parse(&jws).unwrap();
+    assert_eq!(reg.claims().status.uri, tenant_list);
+    assert_eq!(reg.claims().grantor, owner);
+    // Signed as the tenant's list is, not as the registry's own.
+    let list = status_list_at(&l, &tenant_path).await;
+    list.verify_issuer(&tenant_keys, &tenant_list).unwrap();
+    reg.verify_issuer(&tenant_keys, &tenant_list).unwrap();
+    assert!(reg.verify(&l.idp.public_key(), &tenant_list).is_err());
+    assert!(!list.is_revoked(reg.claims().status.idx));
+    // The same one again.
+    let (status, body) = call(grant.clone(), "worker-1@example.com").await;
+    assert_eq!((status.as_u16(), &body["registration"]), (200, &json!(jws)), "{body}");
+
+    // A grantor outside the tenant's domain gets nothing on the tenant's list.
+    let outsider = "agents-outsider@gmail.com";
+    let outsider_uid = l.user_store.create_user_no_password().unwrap();
+    l.user_store.add_email_with_type(outsider_uid, outsider, true, EmailType::Primary).unwrap();
+    let foreign = record(outsider, outsider_uid, "https://two.example");
+    let (status, body) = call(foreign, "worker-2@example.com").await;
+    assert_eq!(status, 404, "{body}");
+
+    // Retire: the bit is set on the tenant's served list, and the key is final.
+    let (status, body) = manager_call(&l, "/api/v1/agents/retire", &mgr_kp,
+        json!({"device_cert": mgr_cert, "grantor": owner, "manager": manager, "agent": "worker-1@example.com"})).await;
+    assert_eq!(status, 204, "{body}");
+    let list = status_list_at(&l, &tenant_path).await;
+    list.verify_issuer(&tenant_keys, &tenant_list).unwrap();
+    assert!(list.is_revoked(reg.claims().status.idx));
+    assert!(l.user_store.revoked_status_indices().unwrap().0.is_empty(), "nothing was set on the registry's own list");
+    let (status, body) = call(grant, "worker-1@example.com").await;
+    assert_eq!((status.as_u16(), body["reason"].as_str()), (409, Some("agent_revoked")), "{body}");
 }

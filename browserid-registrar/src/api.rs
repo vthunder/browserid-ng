@@ -70,6 +70,29 @@ pub trait PresentationVerifier: Send + Sync {
         cert: &'a str,
         expected_purpose: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<VerifiedDeviceCert, DeviceCertRefusal>> + Send + 'a>>;
+
+    /// A status list this deployment hosts beside the registrar's own (the
+    /// broker hosts its tenants' lists), by URI. A managed-agent
+    /// registration is signed by whatever key signs the list its bit is on
+    /// (registry-api-v1 §5.7), so the registrar asks the host for that
+    /// list's bit space and key. `None`: not hosted here. The default hosts
+    /// no other list.
+    fn hosted_status_list(&self, _uri: &str) -> Option<Box<dyn HostedStatusList>> {
+        None
+    }
+}
+
+/// One status list hosted beside the registrar's own, as far as §5.7 needs
+/// it. Reading and setting its bits go through
+/// [`PresentationVerifier::check_status_ref`] and
+/// [`crate::RegistrarHost::revoke_hosted_status`].
+pub trait HostedStatusList: Send {
+    /// The domain whose identities this list serves. A registration is
+    /// placed on it only for a grantor at that domain.
+    fn domain(&self) -> String;
+    /// The index for `subject` on this list, allocated on first use and
+    /// stable after, with the key that signs the list.
+    fn slot(&self, subject: &str) -> Result<(u64, browserid_core::KeyPair), String>;
 }
 
 /// What §5.3 registration learns from one fully verified device cert.
@@ -587,7 +610,8 @@ pub async fn list_warrants(
     State(state): State<Arc<RegistrarState>>,
     user: ApiUser,
 ) -> Result<Json<ApiWarrantsResponse>, ApiError> {
-    let warrants = crate::consent::list_warrants_core(&state, user.user_id).map_err(consent_err)?;
+    let mut warrants = crate::consent::list_warrants_core(&state, user.user_id).map_err(consent_err)?;
+    crate::agents::attach_agents(&state, &mut warrants).await?;
     Ok(Json(ApiWarrantsResponse { warrants }))
 }
 
@@ -613,6 +637,12 @@ pub async fn register_warrant(
     let warrant = browserid_core::device::Warrant::parse(&req.warrant).map_err(|e| ApiError::InvalidWarrant {
         reason: "warrant_invalid",
         description: format!("bad warrant: {e}"),
+    })?;
+    // The reserved scopes (core §5: the `manage:agents` marker), before
+    // anything is looked up: no ref is ever allocated for such a record.
+    crate::consent::check_reserved_scopes(&warrant.claims().scopes).map_err(|m| ApiError::InvalidWarrant {
+        reason: "warrant_invalid",
+        description: m.to_string(),
     })?;
     let cc = browserid_core::device::DeviceCert::parse(&req.config_cert).map_err(|e| ApiError::InvalidWarrant {
         reason: "config_cert_invalid",

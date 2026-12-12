@@ -3,7 +3,7 @@
 
 use crate::error::RegistrarError;
 use crate::models::{
-    DeviceCertRecord, NamespaceRecord, WarrantRecord, WarrantRequestRecord, SessionRecord, LoginCertRecord, LoginTokenRecord, ApprovalRecord,
+    AgentRegistrationRecord, DeviceCertRecord, NamespaceRecord, WarrantRecord, WarrantRequestRecord, SessionRecord, LoginCertRecord, LoginTokenRecord, ApprovalRecord,
 };
 
 pub type StoreResult<T> = Result<T, RegistrarError>;
@@ -65,6 +65,42 @@ pub trait RegistrarStore: Send + Sync {
     /// until expiry — this only forgets the registry row). Scoped to the
     /// owning user; errors with `WarrantRequestNotFound` if absent.
     fn delete_warrant(&self, user_id: u64, warrant_id: u64) -> StoreResult<()>;
+
+    /// Every registered warrant whose status index is `idx`, across
+    /// accounts (registry-api-v1 §5.7: a manager names its grant by the
+    /// warrant itself, and the registry finds the record by the warrant's
+    /// status ref). Default: none, so a host without managed agents answers
+    /// `not_found`.
+    fn warrants_by_status_idx(&self, _idx: u64) -> StoreResult<Vec<WarrantRecord>> {
+        Ok(Vec::new())
+    }
+
+    // --- Managed-agent registrations (registry-api-v1 §5.7) ---
+    //
+    // Keyed on (grantor, manager, agent), each already normalized by the
+    // registrar. Defaults error (or list nothing) so hosts without the
+    // table keep compiling.
+
+    /// Store a registration unless one exists for its key; the stored row
+    /// either way (so two racing registers return the same registration).
+    fn insert_agent_registration(&self, _rec: AgentRegistrationRecord) -> StoreResult<AgentRegistrationRecord> {
+        Err(RegistrarError::Internal("managed agents not supported by this host".into()))
+    }
+    fn get_agent_registration(&self, _grantor: &str, _manager: &str, _agent: &str) -> StoreResult<Option<AgentRegistrationRecord>> {
+        Ok(None)
+    }
+    fn get_agent_registration_by_id(&self, _id: u64) -> StoreResult<Option<AgentRegistrationRecord>> {
+        Ok(None)
+    }
+    /// The registrations under one (grantor, manager), oldest first.
+    fn list_agent_registrations(&self, _grantor: &str, _manager: &str) -> StoreResult<Vec<AgentRegistrationRecord>> {
+        Ok(Vec::new())
+    }
+    /// Replace a registration's signed object (re-signed after the list's
+    /// key rotated). Its key and status ref never change.
+    fn set_agent_registration_jws(&self, _id: u64, _registration: &str) -> StoreResult<bool> {
+        Ok(false)
+    }
 
     // --- Status entries (egr7): the revocation bitmap's index space ---
 

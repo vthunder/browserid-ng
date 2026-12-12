@@ -20,6 +20,15 @@ export type ScopeEntry =
     };
 export function scopeName(e: ScopeEntry): string | undefined;
 export function scopeEntryEq(a: ScopeEntry, b: ScopeEntry): boolean;
+/** The marker a manager grant carries (protocol §5). Never passed on. */
+export const MANAGE_AGENTS: "manage:agents";
+/** The narrowing rule (protocol §5) for an agent record's scopes against the
+ *  manager grant's: the reason it fails, or `null`. Stricter than the
+ *  protocol: a parameter the parent carries must be EQUAL on the child. */
+export function narrowingError(child: ScopeEntry[], parent: ScopeEntry[]): string | null;
+/** `sha256:<base64url>` of a signed object's compact-JWS bytes: an agent
+ *  record's `parent`. */
+export function objectHash(encoded: string): string;
 
 // Type definitions for @browserid-ng/agent
 
@@ -28,6 +37,8 @@ export class RequestError extends AgentError { status: number; reason: string; }
 export class WarrantExpiredError extends AgentError {}
 export class WarrantDeniedError extends AgentError {}
 export class NoWarrantError extends AgentError { audience: string; }
+/** The agent record held for the audience has expired: get a fresh one. */
+export class AgentRecordExpiredError extends AgentError { audience: string; }
 
 // ---------------------------------------------------------------------------
 // The current protocol: device certs, access certs, four-part presentations.
@@ -133,11 +144,32 @@ export class DeviceAgent {
   readonly idpDomain: string;
   /** Accepts `warrant~config_cert` or the two parts separately. */
   addGrant(warrantOrPair: string, configCert?: string): string;
+  /**
+   * Hold a managed grant (protocol §7.7): the five objects in bundle order,
+   * tilde-joined, as `AgentManager.bundleFor` returns them:
+   * `agent_record~manager_config_cert~registration~manager_grant~owner_config_cert`.
+   * Refuses a mis-ordered bundle, a record for another identity or holder,
+   * and an expired record. Returns the audience. One grant is held per
+   * audience: an ordinary and a managed grant for the same audience do not
+   * coexist, the most recently added wins.
+   */
+  addManagedGrant(bundle: string): string;
+  /** When the grant held for `audience` expires (epoch seconds): for a
+   *  managed grant the agent record's `exp` (24 hours from signing), for an
+   *  ordinary one the warrant's. `undefined` when none is held. */
+  grantExpiry(audience: string): number | undefined;
+  isManagedGrant(audience: string): boolean;
   warrantedAudiences(): string[];
+  /** Ordinary grants only; managed ones are in `storedManagedGrants`. */
   storedGrants(): StoredGrant[];
+  /** Managed grants as the five-object string, for `addManagedGrant`. */
+  storedManagedGrants(): StoredGrant[];
   /** Mint (or re-mint) an access cert over a fresh key. */
   mint(): Promise<string>;
-  /** `access_cert ~ assertion ~ warrant ~ config_cert` for `audience`. */
+  /** `access_cert ~ assertion ~ warrant ~ config_cert` for `audience`; under
+   *  a managed grant, the seven objects `access_cert ~ assertion ~
+   *  agent_record ~ manager_config_cert ~ registration ~ manager_grant ~
+   *  owner_config_cert`. */
   assertionFor(audience: string): Promise<string>;
   /** The presentation plus the access key that signed it, for binding an
    *  external payload to the same cert. */
@@ -177,4 +209,54 @@ export class PublicKey {
   publicKey: string;
   publicRaw: Uint8Array;
   verify(message: string | Uint8Array, sigB64u: string): boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Managed agents (protocol §5, §7.7; registry-api-v1 §5.7): the manager side.
+// ---------------------------------------------------------------------------
+
+/** A manager: registers agents at owners' registries and signs their agent
+ *  records under the manager grants it holds. */
+export class AgentManager {
+  constructor(opts: {
+    /** The manager's authentication cert and its key (signs registry calls). */
+    authCert: string;
+    authKey: KeyPair | string;
+    /** The manager's config (authorization) cert and its key (signs records). */
+    configCert: string;
+    configKey: KeyPair | string;
+    /** Held manager grants, each `warrant~owner_config_cert`. */
+    grants?: Array<string | { grant: string }>;
+    /** The manager identity, when the certs name several. */
+    identity?: string;
+    http?: typeof fetch;
+  });
+  identity: string;
+  holder: string;
+  authCert: string;
+  configCert: string;
+  /** Hold a manager grant (`warrant~owner_config_cert`, or the two parts).
+   *  Refuses one that cannot be passed on. */
+  addGrant(warrantOrPair: string, ownerConfigCert?: string): { grantor: string; audience: string };
+  grants(): Array<{ grantor: string; audience: string; grant: string }>;
+  /** POST `/api/v1/agents/register` at the owner's registry; returns the
+   *  registration. `grantor` picks the owner when several owners' grants are
+   *  held for the audience. */
+  register(registryBaseUrl: string, audience: string, agentIdentity: string, opts?: { grantor?: string }): Promise<string>;
+  /** POST `/api/v1/agents/retire`. Final. */
+  retire(registryBaseUrl: string, opts: { grantor: string; agent: string }): Promise<void>;
+  /** Sign an agent record with the config key, after checking narrowing
+   *  against the manager grant (parameters must be carried EQUAL). */
+  signRecord(opts: {
+    audience: string;
+    agentIdentity: string;
+    /** The agent's holder, or a matcher covering it. */
+    holder: string;
+    scopes: ScopeEntry[];
+    registration: string;
+    /** Default 86400 (24 hours). */
+    validitySecs?: number;
+  }): string;
+  /** `agent_record~manager_config_cert~registration~manager_grant~owner_config_cert`. */
+  bundleFor(opts: { audience: string; record: string; registration: string }): string;
 }

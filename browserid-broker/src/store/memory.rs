@@ -8,7 +8,7 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use super::{
-    LoginApproval, LoginCert, LoginToken, RecoveryAttempt, RegistrySession, SuspendedIdentity,
+    AgentRegistration, LoginApproval, LoginCert, LoginToken, RecoveryAttempt, RegistrySession, SuspendedIdentity,
     DeviceCertRecord, Email, EmailType, ManagementPolicy, Namespace, PendingVerification, ProofMethod, RosterEntry,
     RosterState, Session, SessionId, SessionLevel, WarrantRecord, WarrantRequestRecord, WarrantRequestStatus,
     SessionStore, StoreResult, Tenant, TenantStatus, User, UserId, UserStore, VerificationType,
@@ -23,6 +23,10 @@ pub struct InMemoryUserStore {
     warrant_requests: RwLock<HashMap<String, WarrantRequestRecord>>,
     warrant_records: RwLock<HashMap<u64, WarrantRecord>>,
     next_warrant_id: AtomicU64,
+    /// id -> managed-agent registration (registry-api-v1 §5.7); unique on
+    /// (grantor, manager, agent)
+    agent_registrations: RwLock<HashMap<u64, AgentRegistration>>,
+    next_agent_registration_id: AtomicU64,
     /// (kind, subject) -> (idx, revoked)
     status_entries: RwLock<HashMap<(String, String), (u64, bool)>>,
     /// idx -> who suspended the bit (registry-api-v1 §4.1 rule 3)
@@ -70,6 +74,8 @@ impl InMemoryUserStore {
             warrant_records: RwLock::new(HashMap::new()),
             next_warrant_id: AtomicU64::new(1),
             status_entries: RwLock::new(HashMap::new()),
+            agent_registrations: RwLock::new(HashMap::new()),
+            next_agent_registration_id: AtomicU64::new(1),
             status_suspended_by: RwLock::new(HashMap::new()),
             suspended_identities: RwLock::new(HashMap::new()),
             next_status_idx: AtomicU64::new(1),
@@ -566,6 +572,62 @@ impl UserStore for InMemoryUserStore {
                 Ok(())
             }
             _ => Err(BrokerError::WarrantRequestNotFound),
+        }
+    }
+
+    fn warrants_by_status_idx(&self, idx: u64) -> StoreResult<Vec<WarrantRecord>> {
+        let records = self.warrant_records.read().unwrap();
+        Ok(records.values().filter(|r| r.status_idx == Some(idx)).cloned().collect())
+    }
+
+    fn insert_agent_registration(&self, mut rec: AgentRegistration) -> StoreResult<AgentRegistration> {
+        let mut rows = self.agent_registrations.write().unwrap();
+        if let Some(existing) = rows
+            .values()
+            .find(|r| r.grantor == rec.grantor && r.manager == rec.manager && r.agent == rec.agent)
+        {
+            return Ok(existing.clone());
+        }
+        rec.id = self.next_agent_registration_id.fetch_add(1, Ordering::SeqCst);
+        rows.insert(rec.id, rec.clone());
+        Ok(rec)
+    }
+
+    fn get_agent_registration(
+        &self,
+        grantor: &str,
+        manager: &str,
+        agent: &str,
+    ) -> StoreResult<Option<AgentRegistration>> {
+        let rows = self.agent_registrations.read().unwrap();
+        Ok(rows
+            .values()
+            .find(|r| r.grantor == grantor && r.manager == manager && r.agent == agent)
+            .cloned())
+    }
+
+    fn get_agent_registration_by_id(&self, id: u64) -> StoreResult<Option<AgentRegistration>> {
+        Ok(self.agent_registrations.read().unwrap().get(&id).cloned())
+    }
+
+    fn list_agent_registrations(&self, grantor: &str, manager: &str) -> StoreResult<Vec<AgentRegistration>> {
+        let rows = self.agent_registrations.read().unwrap();
+        let mut out: Vec<AgentRegistration> = rows
+            .values()
+            .filter(|r| r.grantor == grantor && r.manager == manager)
+            .cloned()
+            .collect();
+        out.sort_by_key(|r| r.id);
+        Ok(out)
+    }
+
+    fn set_agent_registration_jws(&self, id: u64, registration: &str) -> StoreResult<bool> {
+        match self.agent_registrations.write().unwrap().get_mut(&id) {
+            Some(r) => {
+                r.registration = registration.to_string();
+                Ok(true)
+            }
+            None => Ok(false),
         }
     }
 

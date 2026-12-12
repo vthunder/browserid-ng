@@ -16,12 +16,22 @@
 // The CURRENT protocol: device certs, access certs, four-part presentations.
 export { requestProvision, PendingProvision, requestWarrants, PendingWarrants, DeviceAgent, requestProof } from "./src/device.mjs";
 
+// Managed agents (protocol §5, §7.7): the manager side. The agent side is
+// `DeviceAgent.addManagedGrant`.
+//
+//   const manager = new AgentManager({ authCert, authKey, configCert, configKey, grants });
+//   const registration = await manager.register(registry, audience, agentEmail);
+//   const record = manager.signRecord({ audience, agentIdentity: agentEmail, holder, scopes, registration });
+//   agent.addManagedGrant(manager.bundleFor({ audience, record, registration }));
+//   const presentation = await agent.assertionFor(audience);     // seven objects
+export { AgentManager } from "./src/manager.mjs";
+
 // Scope-entry helpers (protocol §5).
-export { scopeName, scopeEntryEq } from "./src/scopes.mjs";
+export { scopeName, scopeEntryEq, narrowingError, MANAGE_AGENTS } from "./src/scopes.mjs";
 
 // Key primitives, so a consumer can verify a signature the agent made — or
 // sign its own payload with the access key `assertionWithAccessKey` returns.
-export { KeyPair, PublicKey } from "./src/crypto.mjs";
+export { KeyPair, PublicKey, objectHash } from "./src/crypto.mjs";
 export {
-  AgentError, RequestError, WarrantExpiredError, WarrantDeniedError, NoWarrantError,
+  AgentError, RequestError, WarrantExpiredError, WarrantDeniedError, NoWarrantError, AgentRecordExpiredError,
 } from "./src/errors.mjs";

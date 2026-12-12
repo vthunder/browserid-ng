@@ -11,7 +11,9 @@
 //! Three pieces, composable with any HTTP framework:
 //!
 //! - [`Verifier`] — checks an `access_cert~assertion~warrant~config_cert`
-//!   presentation against the RP's audience. Production RPs call
+//!   presentation against the RP's audience, or a managed agent's seven
+//!   objects (one `agent_record~config_cert~registration` link before the
+//!   warrant; [`VerifiedIdentity::manager`] is then set). Production RPs call
 //!   [`Verifier::verify_dnssec`] (keys DNSSEC-resolved, status lists fetched
 //!   through the hosted verifier's guarded path). The pinned-key
 //!   [`Verifier::verify`] + [`StatusCache`] path is **deprecated** (audit
@@ -50,7 +52,8 @@ use base64::Engine;
 use chrono::{DateTime, Duration, Utc};
 use rand::RngCore;
 
-use browserid_core::device::{AccessPresentation, Holder};
+use browserid_core::chain::VerifiedChain;
+use browserid_core::device::Holder;
 use browserid_core::rp_auth::{TokenErrorResponse, GRANT_TYPE_ASSERTION};
 use browserid_core::{PublicKey, RpChallenge, ScopeEntry, StatusListToken, StatusRef, TokenRequest, TokenResponse};
 
@@ -124,6 +127,19 @@ pub struct VerifiedIdentity {
     /// The warrant's revocation ref, for RPs that re-check long-lived
     /// sessions out of band (the verify itself already checked it)
     pub warrant_status: Option<StatusRef>,
+    /// The acting identity (spec §6.1 step 9). Always equal to `grantee`;
+    /// with [`manager`](Self::manager) set, a managed agent.
+    pub actor: String,
+    /// Managed agents: the manager that passed the grantor's grant on to
+    /// `actor`. `None` for a four-object presentation. When set, `email` is
+    /// still the owner, and `scopes` / `scope_entries` are the agent
+    /// record's (never wider than the manager's grant).
+    pub manager: Option<String>,
+    /// Every revocation ref the verify checked. An RP that re-checks a
+    /// long-lived session re-checks all of these: for a managed agent,
+    /// `warrant_status` alone misses the agent's own bit (the registration's)
+    /// and the manager's config cert.
+    pub status_refs: Vec<StatusRef>,
 }
 
 /// Presentation verifier for one RP audience, trusting an explicit set of
@@ -320,19 +336,24 @@ impl Verifier {
     /// [`Verifier::verify_dnssec`] (audit 2026-11 D15: the pinned path's
     /// status machinery is deprecated and removed at the next major).
     pub fn verify(&self, presentation: &str) -> Result<VerifiedIdentity, ExchangeError> {
-        let pres = AccessPresentation::parse(presentation)
-            .map_err(|e| ExchangeError::InvalidAssertion(e.to_string()))?;
+        let pres = browserid_verifier::parse_presentation(presentation)
+            .map_err(|e| ExchangeError::InvalidAssertion(e.strip_prefix("parse: ").unwrap_or(&e).to_string()))?;
 
+        let trusted_key = |domain: &str| {
+            self.issuer_keys
+                .get(domain)
+                .cloned()
+                .ok_or_else(|| browserid_core::Error::DiscoveryFailed {
+                    domain: domain.to_string(),
+                    reason: "issuer not trusted by this RP".to_string(),
+                })
+        };
+        // A managed agent's registration is signed by the registry named by
+        // its `status.uri` host (core has checked that `registry` is that
+        // host): on this path, the pinned key for that host, the one
+        // [`Verifier::refresh_status`] verifies its status list under.
         let verified = pres
-            .verify(&self.audience, |domain| {
-                self.issuer_keys
-                    .get(domain)
-                    .cloned()
-                    .ok_or_else(|| browserid_core::Error::DiscoveryFailed {
-                        domain: domain.to_string(),
-                        reason: "issuer not trusted by this RP".to_string(),
-                    })
-            })
+            .verify(&self.audience, trusted_key, |registry, _status_uri| trusted_key(registry))
             .map_err(|e| ExchangeError::InvalidAssertion(e.to_string()))?;
 
         self.finish_verify(verified, |identity, iss| self.issuer_conformant(identity, iss))
@@ -380,26 +401,28 @@ impl Verifier {
             allow_private_hosts: self.allow_private_status_hosts,
         };
 
-        let verified = browserid_verifier::verify::verify_access_core(
+        self.verify_with_discoverer(presentation, &discoverer, &accepted, status).await
+    }
+
+    /// [`Verifier::verify_dnssec`] over any discoverer: the hosted verifier's
+    /// algorithm, with this RP's audience.
+    async fn verify_with_discoverer(
+        &self,
+        presentation: &str,
+        discoverer: &impl browserid_verifier::Discoverer,
+        accepted: &[String],
+        status: browserid_verifier::StatusCtx<'_>,
+    ) -> Result<VerifiedIdentity, ExchangeError> {
+        let verified = browserid_verifier::verify_chain_core(
             presentation,
             &self.audience,
-            &discoverer,
-            &accepted,
+            discoverer,
+            accepted,
             status,
         )
         .await
         .map_err(ExchangeError::InvalidAssertion)?;
-
-        Ok(VerifiedIdentity {
-            email: verified.email,
-            issuer: verified.issuer,
-            grantee: verified.grantee,
-            grantee_issuer: verified.grantee_issuer,
-            holder: verified.holder,
-            scopes: verified.scopes,
-            scope_entries: verified.scope_entries,
-            warrant_status: verified.warrant_status,
-        })
+        Ok(identity_of(verified))
     }
 
     /// Shared post-join checks (status + issuer conformance) and result
@@ -407,24 +430,22 @@ impl Verifier {
     /// policy for [`verify`], DNSSEC for [`verify_dnssec`]).
     fn finish_verify(
         &self,
-        verified: browserid_core::device::VerifiedAccess,
+        chain: VerifiedChain,
         is_conformant: impl Fn(&str, &str) -> bool,
     ) -> Result<VerifiedIdentity, ExchangeError> {
         // Revocation status (core §6.4): the three checks are mandatory and
         // fail-closed. Revoked → reject; unknown/stale → reject unless the
         // cache was explicitly built `fail_open()`; refs present with no
         // cache at all → reject unless `without_status_checks()` opted out.
-        let refs: Vec<&StatusRef> = [
-            verified.access_status.as_ref(),
-            verified.config_status.as_ref(),
-            verified.warrant_status.as_ref(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        // With a link there are five refs, not three (the manager's config
+        // cert and the registration).
+        let refs: Vec<StatusRef> = browserid_verifier::ordered_status_checks(&chain)
+            .into_iter()
+            .filter_map(|(_, r)| r)
+            .collect();
         match &self.status_cache {
             Some(cache) => {
-                for r in refs {
+                for r in &refs {
                     match cache.check(r) {
                         StatusVerdict::Revoked => {
                             return Err(ExchangeError::InvalidAssertion(
@@ -452,13 +473,17 @@ impl Verifier {
         }
 
         // Issuer conformance (spec §6.2/§8): each identity's issuer must be
-        // authoritative for THAT identity — the grantor's config-cert issuer
-        // and the grantee's access-cert issuer independently. Without this,
-        // any trusted key could vouch for any identity.
-        for (identity, iss) in [
+        // authoritative for THAT identity — the grantor's config-cert issuer,
+        // the grantee's access-cert issuer and, with a link, the manager's
+        // config-cert issuer, independently. Without this, any trusted key
+        // could vouch for any identity.
+        let verified = &chain.access;
+        let mut pairs = vec![
             (&verified.email, &verified.issuer),
             (&verified.grantee, &verified.grantee_issuer),
-        ] {
+        ];
+        pairs.extend(chain.links.iter().map(|l| (&l.manager, &l.manager_issuer)));
+        for (identity, iss) in pairs {
             if !is_conformant(identity, iss) {
                 return Err(ExchangeError::InvalidAssertion(format!(
                     "issuer '{iss}' is not authoritative for '{identity}'"
@@ -466,16 +491,7 @@ impl Verifier {
             }
         }
 
-        Ok(VerifiedIdentity {
-            email: verified.email,
-            issuer: verified.issuer,
-            grantee: verified.grantee,
-            grantee_issuer: verified.grantee_issuer,
-            holder: verified.holder,
-            scopes: verified.scopes,
-            scope_entries: verified.scope_entries,
-            warrant_status: verified.warrant_status,
-        })
+        Ok(identity_of(chain))
     }
 
     /// The 401 `WWW-Authenticate` challenge advertising this RP's auth API
@@ -598,6 +614,29 @@ impl TokenStore {
             .write()
             .unwrap()
             .retain(|_, r| r.expires_at >= now);
+    }
+}
+
+/// What the RP learns from a verified presentation, four objects or seven.
+fn identity_of(chain: VerifiedChain) -> VerifiedIdentity {
+    let status_refs = browserid_verifier::ordered_status_checks(&chain)
+        .into_iter()
+        .filter_map(|(_, r)| r)
+        .collect();
+    let manager = chain.manager().map(str::to_string);
+    let v = chain.access;
+    VerifiedIdentity {
+        email: v.email,
+        issuer: v.issuer,
+        actor: v.grantee.clone(),
+        grantee: v.grantee,
+        grantee_issuer: v.grantee_issuer,
+        holder: v.holder,
+        scopes: v.scopes,
+        scope_entries: v.scope_entries,
+        warrant_status: v.warrant_status,
+        manager,
+        status_refs,
     }
 }
 
@@ -1311,5 +1350,323 @@ mod tests {
             cache.check_within(&StatusRef { uri: uri.into(), idx: 7 }, StdDuration::from_secs(1)),
             StatusVerdict::Revoked
         );
+    }
+
+    // -----------------------------------------------------------------
+    // Managed agents: the seven-object presentation (spec §6.1, one link).
+    // -----------------------------------------------------------------
+
+    mod managed {
+        use super::*;
+        use browserid_core::chain::{AgentRecord, AgentRegistration, MANAGE_AGENTS};
+        use browserid_core::device::Binding;
+        use browserid_core::discovery::SupportDocument;
+        use browserid_core::{StatusList, StatusListToken};
+        use browserid_verifier::{Discoverer, FallbackResult, VerifierError};
+
+        const OWNER: &str = "dan@owner.example";
+        const MANAGER: &str = "manager@manager.example";
+        const AGENT: &str = "dan+buyer@agents.example";
+        const REGISTRY: &str = "registry.example";
+        const HOSTS: [&str; 4] = ["owner.example", "manager.example", "agents.example", REGISTRY];
+        // (list host, index) per object, so a test can set exactly one bit.
+        const ACCESS: (&str, u64) = ("agents.example", 7);
+        const MANAGER_CERT: (&str, u64) = ("manager.example", 3);
+        const REGISTRATION: (&str, u64) = (REGISTRY, 77);
+        const WARRANT: (&str, u64) = (REGISTRY, 42);
+        const OWNER_CERT: (&str, u64) = ("owner.example", 2);
+
+        fn list_uri(host: &str) -> String {
+            format!("https://{host}/.well-known/browserid-status")
+        }
+        fn sref((host, idx): (&str, u64)) -> StatusRef {
+            StatusRef { uri: list_uri(host), idx }
+        }
+
+        /// One issuer key per host, in `HOSTS` order.
+        struct World {
+            keys: Vec<KeyPair>,
+        }
+
+        impl World {
+            fn new() -> Self {
+                Self { keys: HOSTS.iter().map(|_| KeyPair::generate()).collect() }
+            }
+            fn key(&self, host: &str) -> &KeyPair {
+                &self.keys[HOSTS.iter().position(|h| *h == host).unwrap()]
+            }
+
+            /// The seven objects: the grant passes on `read` and `write`,
+            /// the agent record narrows to `read`. `registry_key` signs the
+            /// registration; `manager_iss` issues the manager's config cert.
+            fn chain_with(&self, registry_key: &KeyPair, manager_iss: &str) -> String {
+                let (access, owner_config, manager_config) =
+                    (KeyPair::generate(), KeyPair::generate(), KeyPair::generate());
+                let access_cert = AccessCert::create(
+                    "agents.example", AGENT, Holder::new("ag.one").unwrap(), &access.public_key(),
+                    Duration::hours(24), self.key("agents.example"), Some(sref(ACCESS)),
+                )
+                .unwrap();
+                let assertion = Assertion::create(AUDIENCE, Duration::minutes(5), &access).unwrap();
+                let owner_cert = DeviceCert::create(
+                    "owner.example", &owner_config.public_key(), Purpose::Authorization,
+                    Holder::new("br.main").unwrap(), vec![OWNER.into()], Duration::days(90),
+                    self.key("owner.example"), Some(sref(OWNER_CERT)),
+                )
+                .unwrap();
+                let manager_cert = DeviceCert::create(
+                    manager_iss, &manager_config.public_key(), Purpose::Authorization,
+                    Holder::new("mg.main").unwrap(), vec![MANAGER.into()], Duration::days(90),
+                    self.key(manager_iss), Some(sref(MANAGER_CERT)),
+                )
+                .unwrap();
+                let grant = Warrant::create_v2(
+                    OWNER, MANAGER, Binding::Holder { matcher: HolderMatcher::new("mg.*").unwrap() },
+                    AUDIENCE, vec![MANAGE_AGENTS.into(), "read".into(), "write".into()],
+                    Duration::days(90), &owner_config, sref(WARRANT),
+                )
+                .unwrap();
+                let registration = AgentRegistration::create(
+                    REGISTRY, OWNER, MANAGER, AGENT, sref(REGISTRATION), registry_key,
+                )
+                .unwrap();
+                let record = AgentRecord::create(
+                    &grant, &registration, HolderMatcher::new("ag.*").unwrap(), vec!["read".into()],
+                    Duration::hours(24), &manager_config,
+                )
+                .unwrap();
+                [
+                    access_cert.encoded(), assertion.encoded(), record.encoded(), manager_cert.encoded(),
+                    registration.encoded(), grant.encoded(), owner_cert.encoded(),
+                ]
+                .join("~")
+            }
+            fn chain(&self) -> String {
+                self.chain_with(self.key(REGISTRY), "manager.example")
+            }
+
+            /// Each host's signed status list, with `revoked` set on its host's.
+            fn lists(&self, revoked: Option<(&str, u64)>) -> Vec<(String, StatusListToken)> {
+                HOSTS
+                    .iter()
+                    .map(|host| {
+                        let bits = revoked.filter(|(h, _)| h == host).map(|(_, i)| i);
+                        let uri = list_uri(host);
+                        let tok = StatusListToken::create(
+                            host, &uri, &StatusList::from_revoked(bits, 1024), self.key(host),
+                        )
+                        .unwrap();
+                        (uri, tok)
+                    })
+                    .collect()
+            }
+
+            /// The pinned-key verifier: every host a primary, lists in a cache.
+            fn pinned(&self, revoked: Option<(&str, u64)>, skip: Option<&str>) -> Verifier {
+                let cache = std::sync::Arc::new(StatusCache::new());
+                for (uri, tok) in self.lists(revoked) {
+                    cache.insert(&uri, tok);
+                }
+                let mut v = Verifier::new(AUDIENCE).with_scopes(["read", "write"]).with_status_cache(cache);
+                for host in HOSTS.iter().filter(|h| Some(**h) != skip) {
+                    v = v.trust_primary(*host, self.key(host).public_key());
+                }
+                v
+            }
+
+            /// The DNSSEC-path verifier, its foreign-list cache seeded as after
+            /// one authenticated fetch of each list.
+            fn dnssec(&self, revoked: Option<(&str, u64)>) -> Verifier {
+                let v = Verifier::new(AUDIENCE);
+                v.foreign_status_lists.write().unwrap().extend(self.lists(revoked));
+                v
+            }
+            fn disc(&self, bogus: Option<&'static str>) -> Mock {
+                Mock {
+                    primaries: HOSTS.iter().map(|h| (h.to_string(), self.key(h).public_key())).collect(),
+                    bogus,
+                }
+            }
+        }
+
+        /// Scripted discovery: each host a primary with its own key; `bogus`
+        /// fails DNSSEC validation; anything else has no record.
+        struct Mock {
+            primaries: HashMap<String, PublicKey>,
+            bogus: Option<&'static str>,
+        }
+        impl Discoverer for Mock {
+            fn discover(
+                &self,
+                domain: &str,
+            ) -> impl std::future::Future<Output = Result<FallbackResult, VerifierError>> + Send {
+                let r = match self.primaries.get(domain) {
+                    Some(k) if self.bogus != Some(domain) => Ok(FallbackResult {
+                        document: SupportDocument::new().with_discovered_key(k.clone()),
+                        authoritative_domain: domain.to_string(),
+                        is_primary: true,
+                        serving_host: None,
+                    }),
+                    _ => Err(VerifierError::DnssecValidationFailed { domain: domain.to_string() }),
+                };
+                async move { r }
+            }
+        }
+
+        async fn verify_dnssec_mocked(
+            v: &Verifier,
+            presentation: &str,
+            disc: &Mock,
+        ) -> Result<VerifiedIdentity, ExchangeError> {
+            let no_own_list = |_: u64| Err("RP has no own status list".to_string());
+            let status = browserid_verifier::StatusCtx {
+                own_uri: String::new(),
+                is_own_revoked: &no_own_list,
+                cache: &v.foreign_status_lists,
+                allow_private_hosts: false,
+            };
+            v.verify_with_discoverer(presentation, disc, &[], status).await
+        }
+
+        fn assert_managed(id: &VerifiedIdentity) {
+            assert_eq!(id.email, OWNER, "the owner stays the attributed identity");
+            assert_eq!(id.issuer, "owner.example");
+            assert_eq!(id.actor, AGENT);
+            assert_eq!(id.grantee, AGENT);
+            assert_eq!(id.grantee_issuer, "agents.example");
+            assert_eq!(id.manager.as_deref(), Some(MANAGER));
+            assert_eq!(id.holder.as_str(), "ag.one");
+            // The agent record's scopes, not the grant's: no `write`, no marker.
+            assert_eq!(id.scopes, vec!["read".to_string()]);
+            assert_eq!(id.scope_entries, vec![ScopeEntry::from("read")]);
+            assert_eq!(id.warrant_status, Some(sref(WARRANT)));
+            assert_eq!(
+                id.status_refs,
+                vec![sref(ACCESS), sref(OWNER_CERT), sref(WARRANT), sref(MANAGER_CERT), sref(REGISTRATION)]
+            );
+        }
+
+        #[test]
+        fn seven_objects_verify_on_the_pinned_path() {
+            let w = World::new();
+            assert_managed(&w.pinned(None, None).verify(&w.chain()).unwrap());
+        }
+
+        #[tokio::test]
+        async fn seven_objects_verify_on_the_dnssec_path() {
+            let w = World::new();
+            let id = verify_dnssec_mocked(&w.dnssec(None), &w.chain(), &w.disc(None)).await.unwrap();
+            assert_managed(&id);
+        }
+
+        /// The token is the owner's, bounded by the agent record's scopes.
+        #[test]
+        fn exchange_issues_for_the_owner_with_the_records_scopes() {
+            let w = World::new();
+            let tokens = TokenStore::new(Duration::hours(1));
+            let response =
+                exchange(&w.pinned(None, None), &tokens, &TokenRequest::new(w.chain())).unwrap();
+            assert_eq!(response.email.as_deref(), Some(OWNER));
+            assert_eq!(response.holder.as_deref(), Some("ag.one"));
+            assert_eq!(response.scopes, Some(vec!["read".to_string()]));
+        }
+
+        #[tokio::test]
+        async fn each_of_the_five_status_bits_refuses() {
+            let w = World::new();
+            let pres = w.chain();
+            for bit in [ACCESS, MANAGER_CERT, REGISTRATION, WARRANT, OWNER_CERT] {
+                let err = w.pinned(Some(bit), None).verify(&pres).unwrap_err();
+                assert!(err.to_string().contains("credential revoked"), "pinned, {bit:?}: {err}");
+
+                let err = verify_dnssec_mocked(&w.dnssec(Some(bit)), &pres, &w.disc(None)).await.unwrap_err();
+                assert!(err.to_string().ends_with(" revoked"), "dnssec, {bit:?}: {err}");
+            }
+            // Another bit on the registry's list refuses nothing.
+            assert!(w.pinned(Some((REGISTRY, 500)), None).verify(&pres).is_ok());
+            assert!(verify_dnssec_mocked(&w.dnssec(Some((REGISTRY, 500))), &pres, &w.disc(None)).await.is_ok());
+        }
+
+        /// The two refs a link adds are as mandatory as the other three: with
+        /// no status cache at all, a presentation carrying refs is refused.
+        #[test]
+        fn seven_objects_without_a_status_cache_are_refused() {
+            let w = World::new();
+            let mut v = Verifier::new(AUDIENCE);
+            for host in HOSTS {
+                v = v.trust_primary(host, w.key(host).public_key());
+            }
+            assert!(v.verify(&w.chain()).is_err());
+        }
+
+        #[tokio::test]
+        async fn unresolvable_manager_issuer_refuses() {
+            let w = World::new();
+            let pres = w.chain();
+            let err = w.pinned(None, Some("manager.example")).verify(&pres).unwrap_err();
+            assert_eq!(err.oauth_error(), "invalid_grant");
+
+            let err = verify_dnssec_mocked(&w.dnssec(None), &pres, &w.disc(Some("manager.example")))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("manager: discovery failed"), "{err}");
+        }
+
+        /// A manager's issuer must be authoritative for the manager, as the
+        /// other two are for theirs: another primary's cert for the manager
+        /// is well signed and refused.
+        #[tokio::test]
+        async fn manager_issuer_must_be_authoritative_for_the_manager() {
+            let w = World::new();
+            let pres = w.chain_with(w.key(REGISTRY), "agents.example");
+            let err = w.pinned(None, None).verify(&pres).unwrap_err();
+            assert!(
+                err.to_string().contains("issuer 'agents.example' is not authoritative for 'manager@manager.example'"),
+                "{err}"
+            );
+            let err = verify_dnssec_mocked(&w.dnssec(None), &pres, &w.disc(None)).await.unwrap_err();
+            assert!(err.to_string().contains("not authorized for primary domain 'manager.example'"), "{err}");
+        }
+
+        #[tokio::test]
+        async fn unresolvable_registry_host_refuses() {
+            let w = World::new();
+            let pres = w.chain();
+            // Pinned: the registry host has no pinned key.
+            let err = w.pinned(None, Some(REGISTRY)).verify(&pres).unwrap_err();
+            assert!(err.to_string().contains("registry.example"), "{err}");
+
+            let err = verify_dnssec_mocked(&w.dnssec(None), &pres, &w.disc(Some(REGISTRY))).await.unwrap_err();
+            assert!(err.to_string().contains("registration: the registry at https://registry.example/.well-known/browserid-status did not resolve"), "{err}");
+        }
+
+        #[tokio::test]
+        async fn registration_signed_by_another_key_refuses() {
+            let w = World::new();
+            let pres = w.chain_with(w.key("manager.example"), "manager.example");
+            assert!(w.pinned(None, None).verify(&pres).is_err());
+            assert!(verify_dnssec_mocked(&w.dnssec(None), &pres, &w.disc(None)).await.is_err());
+        }
+
+        /// Four objects: `actor` is the grantee, there is no manager, and the
+        /// refs are the three there always were.
+        #[test]
+        fn four_objects_have_no_manager() {
+            let issuer_kp = KeyPair::generate();
+            let verifier = Verifier::new(AUDIENCE)
+                .trust_issuer(ISSUER, issuer_kp.public_key())
+                .without_status_checks();
+            let status = StatusRef { uri: list_uri(ISSUER), idx: 3 };
+            let id = verifier
+                .verify(&presentation(
+                    &issuer_kp, "alice@example.com", "br.main", AUDIENCE, AUDIENCE,
+                    vec!["login".into()], Some(status.clone()),
+                ))
+                .unwrap();
+            assert_eq!(id.email, "alice@example.com");
+            assert_eq!(id.actor, id.grantee);
+            assert_eq!(id.manager, None);
+            assert_eq!(id.status_refs, vec![status]);
+        }
     }
 }

@@ -7,6 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use uuid::Uuid;
 
 use super::{
+    AgentRegistration,
     LoginApproval, LoginCert, LoginToken, RecoveryAttempt, RegistrySession, SuspendedIdentity,
     DeviceCertRecord, Email, EmailType, ManagementPolicy, Namespace, PendingVerification, ProofMethod, RosterEntry,
     RosterState, Session, SessionId, SessionLevel, SessionStore, StoreResult, Tenant, TenantStatus, User, UserId,
@@ -16,7 +17,7 @@ use crate::error::BrokerError;
 use std::collections::HashMap;
 
 /// Current schema version
-const SCHEMA_VERSION: i32 = 48;
+const SCHEMA_VERSION: i32 = 49;
 
 /// SQLite-based store implementing both UserStore and SessionStore
 pub struct SqliteStore {
@@ -238,6 +239,9 @@ impl SqliteStore {
             }
             if current_version < 48 {
                 Self::migrate_v48(conn)?;
+            }
+            if current_version < 49 {
+                Self::migrate_v49(conn)?;
             }
 
             // Update schema version
@@ -1130,6 +1134,44 @@ impl SqliteStore {
         Ok(())
     }
 
+    fn migrate_v49(conn: &Connection) -> Result<(), BrokerError> {
+        // Managed agents (registry-api-v1 §5.7): one registration per
+        // (grantor, manager, agent), each with a bit on a status list. The
+        // key names no grant and no account, so a registration outlives a
+        // re-issued grant. Rows are never deleted and ids never reused: a
+        // set bit is final for the key.
+        conn.execute_batch(
+            r#"
+            CREATE TABLE IF NOT EXISTS agent_registrations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                grantor TEXT NOT NULL,
+                manager TEXT NOT NULL,
+                agent TEXT NOT NULL,
+                status_uri TEXT NOT NULL,
+                status_idx INTEGER NOT NULL,
+                registration TEXT NOT NULL,
+                registered_at TEXT NOT NULL,
+                UNIQUE (grantor, manager, agent)
+            );
+            "#,
+        )
+        .map_err(|e| BrokerError::Internal(e.to_string()))?;
+        // A manager names its grant by the warrant; the registry finds the
+        // record by the warrant's status index, across accounts.
+        let has_status_idx: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('warrants') WHERE name = 'status_idx')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+        if has_status_idx {
+            conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_warrants_status_idx ON warrants(status_idx);")
+                .map_err(|e| BrokerError::Internal(e.to_string()))?;
+        }
+        Ok(())
+    }
+
     fn migrate_v48(conn: &Connection) -> Result<(), BrokerError> {
         // The six-digit code was the table's primary key, so a code that
         // happened to match any other row, live or long abandoned, failed
@@ -1424,6 +1466,25 @@ fn warrant_record_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WarrantR
         binding_id,
         signed_at: parse_ts(row.get(7)?),
         expires_at: parse_ts(row.get(8)?),
+    })
+}
+
+const AGENT_REGISTRATION_COLUMNS: &str =
+    "id, grantor, manager, agent, status_uri, status_idx, registration, registered_at";
+
+fn agent_registration_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentRegistration> {
+    let registered_at: String = row.get(7)?;
+    Ok(AgentRegistration {
+        id: row.get::<_, i64>(0)? as u64,
+        grantor: row.get(1)?,
+        manager: row.get(2)?,
+        agent: row.get(3)?,
+        status_uri: row.get(4)?,
+        status_idx: row.get::<_, i64>(5)? as u64,
+        registration: row.get(6)?,
+        registered_at: DateTime::parse_from_rfc3339(&registered_at)
+            .map(|dt| dt.with_timezone(&Utc))
+            .unwrap_or_else(|_| Utc::now()),
     })
 }
 
@@ -2271,6 +2332,104 @@ impl UserStore for SqliteStore {
             return Err(BrokerError::WarrantRequestNotFound);
         }
         Ok(())
+    }
+
+    fn warrants_by_status_idx(&self, idx: u64) -> StoreResult<Vec<WarrantRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare(&format!("SELECT {WARRANT_COLUMNS} FROM warrants WHERE status_idx = ?1"))
+            .map_err(|e| BrokerError::Internal(e.to_string()))?;
+        let records = stmt
+            .query_map(params![idx as i64], warrant_record_from_row)
+            .map_err(|e| BrokerError::Internal(e.to_string()))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| BrokerError::Internal(e.to_string()))?;
+        Ok(records)
+    }
+
+    fn insert_agent_registration(&self, rec: AgentRegistration) -> StoreResult<AgentRegistration> {
+        let conn = self.conn.lock().unwrap();
+        // One row per key: a second insert leaves the first untouched.
+        conn.execute(
+            "INSERT OR IGNORE INTO agent_registrations (grantor, manager, agent, status_uri, status_idx, registration, registered_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                rec.grantor,
+                rec.manager,
+                rec.agent,
+                rec.status_uri,
+                rec.status_idx as i64,
+                rec.registration,
+                rec.registered_at.to_rfc3339(),
+            ],
+        )
+        .map_err(|e| BrokerError::Internal(e.to_string()))?;
+        conn.query_row(
+            &format!(
+                "SELECT {AGENT_REGISTRATION_COLUMNS} FROM agent_registrations
+                 WHERE grantor = ?1 AND manager = ?2 AND agent = ?3"
+            ),
+            params![rec.grantor, rec.manager, rec.agent],
+            agent_registration_from_row,
+        )
+        .map_err(|e| BrokerError::Internal(e.to_string()))
+    }
+
+    fn get_agent_registration(
+        &self,
+        grantor: &str,
+        manager: &str,
+        agent: &str,
+    ) -> StoreResult<Option<AgentRegistration>> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            &format!(
+                "SELECT {AGENT_REGISTRATION_COLUMNS} FROM agent_registrations
+                 WHERE grantor = ?1 AND manager = ?2 AND agent = ?3"
+            ),
+            params![grantor, manager, agent],
+            agent_registration_from_row,
+        )
+        .optional()
+        .map_err(|e| BrokerError::Internal(e.to_string()))
+    }
+
+    fn get_agent_registration_by_id(&self, id: u64) -> StoreResult<Option<AgentRegistration>> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            &format!("SELECT {AGENT_REGISTRATION_COLUMNS} FROM agent_registrations WHERE id = ?1"),
+            params![id as i64],
+            agent_registration_from_row,
+        )
+        .optional()
+        .map_err(|e| BrokerError::Internal(e.to_string()))
+    }
+
+    fn list_agent_registrations(&self, grantor: &str, manager: &str) -> StoreResult<Vec<AgentRegistration>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT {AGENT_REGISTRATION_COLUMNS} FROM agent_registrations
+                 WHERE grantor = ?1 AND manager = ?2 ORDER BY id"
+            ))
+            .map_err(|e| BrokerError::Internal(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![grantor, manager], agent_registration_from_row)
+            .map_err(|e| BrokerError::Internal(e.to_string()))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| BrokerError::Internal(e.to_string()))?;
+        Ok(rows)
+    }
+
+    fn set_agent_registration_jws(&self, id: u64, registration: &str) -> StoreResult<bool> {
+        let conn = self.conn.lock().unwrap();
+        let rows = conn
+            .execute(
+                "UPDATE agent_registrations SET registration = ?1 WHERE id = ?2",
+                params![registration, id as i64],
+            )
+            .map_err(|e| BrokerError::Internal(e.to_string()))?;
+        Ok(rows > 0)
     }
 
     fn get_or_allocate_status(&self, kind: &str, subject: &str) -> StoreResult<u64> {
@@ -4125,6 +4284,35 @@ impl UserStore for std::sync::Arc<SqliteStore> {
         (**self).delete_warrant(user_id, warrant_id)
     }
 
+    fn warrants_by_status_idx(&self, idx: u64) -> StoreResult<Vec<WarrantRecord>> {
+        (**self).warrants_by_status_idx(idx)
+    }
+
+    fn insert_agent_registration(&self, rec: AgentRegistration) -> StoreResult<AgentRegistration> {
+        (**self).insert_agent_registration(rec)
+    }
+
+    fn get_agent_registration(
+        &self,
+        grantor: &str,
+        manager: &str,
+        agent: &str,
+    ) -> StoreResult<Option<AgentRegistration>> {
+        (**self).get_agent_registration(grantor, manager, agent)
+    }
+
+    fn get_agent_registration_by_id(&self, id: u64) -> StoreResult<Option<AgentRegistration>> {
+        (**self).get_agent_registration_by_id(id)
+    }
+
+    fn list_agent_registrations(&self, grantor: &str, manager: &str) -> StoreResult<Vec<AgentRegistration>> {
+        (**self).list_agent_registrations(grantor, manager)
+    }
+
+    fn set_agent_registration_jws(&self, id: u64, registration: &str) -> StoreResult<bool> {
+        (**self).set_agent_registration_jws(id, registration)
+    }
+
     fn get_or_allocate_status(&self, kind: &str, subject: &str) -> StoreResult<u64> {
         (**self).get_or_allocate_status(kind, subject)
     }
@@ -4499,6 +4687,106 @@ mod tests {
         let path = dir.path().join("test.db");
         let store = SqliteStore::open(path.to_str().unwrap()).unwrap();
         (store, dir) // Return dir to keep it alive
+    }
+
+    /// Managed-agent registrations (registry-api-v1 §5.7, schema v49): one
+    /// row per (grantor, manager, agent), the first insert wins, ids are
+    /// never reused, and the table arrives on an upgrade from v48.
+    #[test]
+    fn agent_registrations_are_one_per_key_and_survive_an_upgrade() {
+        let (store, dir) = create_test_store();
+        let reg = |agent: &str, idx: u64, jws: &str| AgentRegistration {
+            id: 0,
+            grantor: "owner@example.com".into(),
+            manager: "manager@svc.example".into(),
+            agent: agent.into(),
+            status_uri: "https://broker.test/.well-known/browserid-status".into(),
+            status_idx: idx,
+            registration: jws.into(),
+            registered_at: Utc::now(),
+        };
+        let a = store.insert_agent_registration(reg("a@svc.example", 7, "jws-a")).unwrap();
+        let b = store.insert_agent_registration(reg("b@svc.example", 8, "jws-b")).unwrap();
+        assert!(a.id > 0 && b.id > a.id);
+        assert_eq!((a.status_idx, a.registration.as_str()), (7, "jws-a"));
+
+        // The key is unique: a second insert returns the stored row, unchanged.
+        let again = store.insert_agent_registration(reg("a@svc.example", 99, "jws-other")).unwrap();
+        assert_eq!((again.id, again.status_idx, again.registration.as_str()), (a.id, 7, "jws-a"));
+        // The local part is exact: another case is another agent.
+        let upper = store.insert_agent_registration(reg("A@svc.example", 9, "jws-A")).unwrap();
+        assert_ne!(upper.id, a.id);
+
+        let got = store
+            .get_agent_registration("owner@example.com", "manager@svc.example", "b@svc.example")
+            .unwrap()
+            .unwrap();
+        assert_eq!(got.id, b.id);
+        assert!((got.registered_at - b.registered_at).num_seconds().abs() <= 1);
+        assert!(store.get_agent_registration("owner@example.com", "other@svc.example", "b@svc.example").unwrap().is_none());
+        assert_eq!(store.get_agent_registration_by_id(b.id).unwrap().unwrap().agent, "b@svc.example");
+        assert!(store.get_agent_registration_by_id(9_999).unwrap().is_none());
+
+        // Listed per (grantor, manager), oldest first.
+        let mut other = reg("a@svc.example", 10, "jws-o");
+        other.grantor = "someone@example.com".into();
+        store.insert_agent_registration(other).unwrap();
+        let ids: Vec<u64> = store
+            .list_agent_registrations("owner@example.com", "manager@svc.example")
+            .unwrap()
+            .iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(ids, vec![a.id, b.id, upper.id]);
+        assert!(store.list_agent_registrations("owner@example.com", "nobody@svc.example").unwrap().is_empty());
+
+        // A re-signed registration replaces the object and nothing else.
+        assert!(store.set_agent_registration_jws(a.id, "jws-a2").unwrap());
+        assert!(!store.set_agent_registration_jws(9_999, "x").unwrap());
+        let a2 = store.get_agent_registration_by_id(a.id).unwrap().unwrap();
+        assert_eq!((a2.registration.as_str(), a2.status_idx), ("jws-a2", 7));
+
+        // A warrant is found by its status index, whoever holds it.
+        let user = store.create_user_no_password().unwrap();
+        let idx = store.get_or_allocate_status("warrant", "k").unwrap();
+        store
+            .upsert_warrant(WarrantRecord {
+                id: 0,
+                user_id: user,
+                delegator_email: "owner@example.com".into(),
+                agent_email: "manager@svc.example".into(),
+                audience: "https://rp.example".into(),
+                scopes: vec!["manage:agents".into(), "post".into()],
+                warrant: "warrant-jws".into(),
+                status_idx: Some(idx),
+                holder: Some("svc.1".into()),
+                config_cert: None,
+                binding_id: None,
+                signed_at: Utc::now(),
+                expires_at: Utc::now() + chrono::Duration::days(30),
+            })
+            .unwrap();
+        let found = store.warrants_by_status_idx(idx).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].user_id, found[0].warrant.as_str()), (user, "warrant-jws"));
+        assert!(store.warrants_by_status_idx(idx + 1_000).unwrap().is_empty());
+
+        // An upgrade from v48: the table is created, and ids carry on.
+        let path = dir.path().join("test.db");
+        drop(store);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "DROP TABLE agent_registrations; DROP INDEX idx_warrants_status_idx;
+                 DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (48);",
+            )
+            .unwrap();
+        }
+        let store = SqliteStore::open(path.to_str().unwrap()).unwrap();
+        assert!(store.list_agent_registrations("owner@example.com", "manager@svc.example").unwrap().is_empty());
+        let c = store.insert_agent_registration(reg("c@svc.example", 11, "jws-c")).unwrap();
+        assert_eq!(store.get_agent_registration_by_id(c.id).unwrap().unwrap().registration, "jws-c");
+        assert_eq!(store.warrants_by_status_idx(idx).unwrap().len(), 1);
     }
 
     /// The sweep for a domain whose addresses are now proved another way:

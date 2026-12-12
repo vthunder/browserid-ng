@@ -212,6 +212,11 @@ pub(super) async fn proven_identities<U: UserStore, S: SessionStore, E: EmailSen
         if r.status != "okay" {
             return Err(rejected());
         }
+        // A managed agent acts under its owner's grant to a manager: it is
+        // never proof that the owner is here.
+        if r.manager.is_some() {
+            return Err(rejected());
+        }
         let email = r.email.map(|e| e.to_lowercase()).ok_or_else(rejected)?;
         if !active.iter().any(|a| *a == email) {
             return Err(rejected());

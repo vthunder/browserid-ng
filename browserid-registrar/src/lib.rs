@@ -40,6 +40,7 @@ use axum::Router;
 use browserid_core::KeyPair;
 
 pub mod agent_provision;
+pub mod agents;
 pub mod account;
 pub mod api;
 pub mod approvals;
@@ -230,6 +231,9 @@ pub fn router(state: Arc<RegistrarState>) -> Router {
         .route("/api/v1/warrants/register", post(api::register_warrant))
         .route("/api/v1/warrants/revoke", post(api::revoke_warrant))
         .route("/api/v1/warrants/allocate_status", post(api::allocate_status))
+        .route("/api/v1/agents/register", post(agents::register))
+        .route("/api/v1/agents/retire", post(agents::retire))
+        .route("/api/v1/agents/revoke", post(agents::revoke))
         .route("/api/v1/certs", get(api::list_certs))
         .route("/api/v1/certs/revoke", post(api::revoke_cert))
         .route("/api/v1/holders", get(api::list_holders))

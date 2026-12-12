@@ -68,6 +68,13 @@ Content-Type: application/json
   `grantee` is who performed it. If you run a plain human-login endpoint,
   **treat `grantee !== email` as a rejection** unless you intend to support
   agents.
+- **`actor`**, **`manager`** *(response, managed agents only)* — present when
+  the agent acts under a **manager**: a service the human granted, which passed
+  that grant on, narrowed, to an agent the human's registry lists (a
+  seven-object presentation; same call). `email` is still the human, `actor`
+  is the agent (equal to `grantee`), `manager` is the service in between, and
+  `scopes` are what the manager passed on, never more than the human granted
+  it. Both fields are absent otherwise.
 - **`status_refs`** *(response)* — keep these and POST them to
   `https://browserid.me/status/check` on session activity to re-check
   revocation without retaining the (short-lived) presentation.
