@@ -490,7 +490,7 @@ constraints until the verifiers it cares about conform.
 
   One record format serves **two operations** (§6): **presentation**
   (operation P, §6.1), in which the grantee proves possession of its key in
-  the four-object bundle below — the word "presentation" is reserved in this
+  the presentation bundle below — the word "presentation" is reserved in this
   spec for that operation — and **admission** (operation A, §6.4), in which a
   resource *holds* the record and matches an independently authenticated
   subject against it, like a signed row in `/etc/passwd`. Which operations a
@@ -504,7 +504,7 @@ constraints until the verifiers it cares about conform.
   | `grantee` | The identity that **acts**. An exact email — or, on admission-consumed records only, a **grantee matcher** (below). Equals `grantor` for an "as-you" grant; differs for delegated on-behalf grants. |
   | `binding` | **A set of channel entries** — a JSON array, or a single object as shorthand for a one-entry set (the only form pre-amendment records use). Each entry: mandatory `kind`, kind-specific fields (table below); entries are **conjunctive**. A missing or empty `binding`, or an entry with an unimplemented `kind`, ⇒ reject — fail-closed. |
   | `audience` | **Exactly one** audience (exact string match, same normalization as assertion `aud`) — an RP origin, or a non-web destination such as an SBO database ref on a `sign:`-scoped record. |
-  | `scopes` | OPTIONAL array of **scope entries**: a bare string `s` (shorthand for `{"scope": s}`) or an object carrying the scope string plus **parameters** (below). Resource scopes are opaque to this protocol and interpreted only by the RP; the `sign:` namespace (below) is interpreted by wallets. |
+  | `scopes` | OPTIONAL array of **scope entries**: a bare string `s` (shorthand for `{"scope": s}`) or an object carrying the scope string plus **parameters** (below). Resource scopes are opaque to this protocol and interpreted only by the RP; the `sign:` namespace (below) is interpreted by wallets, and the `manage:agents` marker (below) by verifiers and registries. |
   | `status` | **REQUIRED** revocation ref, rooted at the **user's warrant registry** (§6.3, registry-api-v1) — the ref's `uri` names the allocating registry. |
 
   ```json
@@ -747,6 +747,32 @@ constraints until the verifiers it cares about conform.
     "status": { "uri": "https://browserid.me/.well-known/browserid-status", "idx": 171 } }
   ```
 
+  **The `manage:agents` marker.** The `manage:` namespace is reserved to
+  this protocol and `manage:agents` is its only scope; signing surfaces
+  MUST NOT mint another. On a warrant it
+  says: the grantee — the **manager** — may pass the record's other scope
+  entries on, narrowed or equal, to **agents** registered at the grantor's
+  registry, by signing agent records (below). The grantor is the **owner**.
+
+  - **Bare.** The entry takes no parameter; a record whose marker carries
+    one cannot be passed on. Depth is one and implicit: an agent passes
+    nothing on. (A `depth` parameter: not yet.)
+  - **Still an ordinary grant.** The manager may present the record itself,
+    and to a resource the marker grants nothing and restricts nothing
+    (§6.6 invariant 15).
+  - **Shape.** The marker takes effect only on a record with an exact
+    grantee and a binding of exactly one `holder` entry (the manager's);
+    signing surfaces MUST NOT mint it on any other.
+  - **Never with `as:`.** A record MUST NOT carry both the marker and an
+    `as:` scope (SBO Authorization Specification: the grantee writes *as*
+    the grantor). Signing surfaces refuse to mint one, registries refuse to
+    register an agent under one, and verifiers reject one as the root of a
+    link. An agent's action is the agent's own, with the owner as its
+    grantor.
+  - **Card.** The wallet renders the marker through its own label
+    (request-kinds README). The card shows no limits: those are the
+    manager's.
+
   **`status` is REQUIRED.** A leaked holder-bound warrant is inert without
   the grantee's key, but a connection-bound record authorizes with no grantee
   key in the picture, so the registry bit is the kill switch and a record
@@ -785,16 +811,96 @@ constraints until the verifiers it cares about conform.
   grantee↔access cert; §6), so an IdP can never authorize a grant for an identity
   it does not vouch for.
 
-- **Presentation bundle** — the tilde-joined **four objects** presented to an
-  RP, uniform for self and delegated logins:
+- **Registration (`browserid-agent-registration-v1`)** — the owner's
+  registry's statement that one agent is registered under one manager, and
+  where that agent's revocation bit is. The manager obtains it
+  (registry-api-v1 §5.7).
+
+  | Claim | Meaning |
+  |---|---|
+  | `typ` | `browserid-agent-registration-v1`. |
+  | `iss` | The registry: the host of `status.uri`. |
+  | `iat` | When registered. There is no `exp`: a registration ends by its bit. |
+  | `grantor` | The owner. Exact. |
+  | `manager` | The manager: the grantee of the owner's grant. Exact. |
+  | `grantee` | The agent. Exact; MUST differ from `grantor`. |
+  | `status` | `{ uri, idx }`: this agent's bit, on the list that carries the bits of the owner's grants to this manager. |
+
+  Signed by a key that may sign the status list at `status.uri`, carrying
+  its `kid`, and verified as that list is (§6.3). One per
+  (`grantor`, `manager`, `grantee`). It names no grant and no audience: it
+  is valid under every grant from that grantor to that manager whose
+  `status.uri` equals its own, so one bit cuts the agent off at every
+  audience and a re-issued grant needs no new registration. It is not a
+  secret and grants nothing without an agent record.
+
+- **Agent record (`browserid-agent-record-v1`)** — the manager's grant to
+  one agent, derived from one manager grant, its **parent**. It has a
+  warrant's claims and a warrant's shape rules, plus `manager` and
+  `parent`:
+
+  | Claim | Meaning |
+  |---|---|
+  | `typ` | `browserid-agent-record-v1`. |
+  | `iat`, `exp` | Short (reference: 24 hours, the access cert's). The manager reissues; short life stands in for a status list of the manager's own. |
+  | `grantor` | The owner. MUST equal the parent's `grantor`. |
+  | `manager` | MUST equal the parent's `grantee`. |
+  | `grantee` | The agent. Exact; MUST equal the registration's `grantee`. |
+  | `binding` | Exactly one `holder` entry: the agent's holder. |
+  | `audience` | MUST equal the parent's. |
+  | `scopes` | REQUIRED, at least one entry, narrowed from the parent's (below). |
+  | `parent` | `sha256:<base64url>` of the SHA-256 of the parent's compact JWS, the bytes as presented. |
+  | `status` | MUST equal the registration's `status`. |
+
+  ```json
+  { "typ": "browserid-agent-record-v1",
+    "iat": 1765500000, "exp": 1765586400,
+    "grantor": "dan@example.com",
+    "manager": "manager@manager.example",
+    "grantee": "dan+buyer@users.manager.example",
+    "binding": { "kind": "holder", "matcher": "<the agent's holder>" },
+    "audience": "sbo+raw://avail:turing:506/",
+    "scopes": ["path:/deals/*"],
+    "parent": "sha256:Zm9v…",
+    "status": { "uri": "https://browserid.me/.well-known/browserid-status", "idx": 412 } }
+  ```
+
+  Signed by the manager's **config cert** (§4.3), which MUST authorize
+  `manager` as a warrant's signer authorizes its grantor. An agent record
+  is presentation-only: it verifies only as a link in the bundle below,
+  beside its registration, and is never held for admission (§6.4).
+
+  **Narrowing.** For every scope entry of the record:
+
+  | Rule | |
+  |---|---|
+  | Its scope string appears in the parent. | Identity is the string (above). |
+  | It is not `manage:agents`. | An agent passes nothing on. |
+  | Every parameter on the parent's entry is on the record's entry, **equal or stricter** by the family's stricter-wins order. | Equal is JSON equality and needs no family knowledge; a verifier that cannot evaluate the order for an unequal value ⇒ reject. |
+  | The record's entry MAY carry parameters the parent's lacks. | Parameters are attenuations. |
+
+- **Presentation bundle** — the tilde-joined objects presented to an RP,
+  read **by type, in order**:
 
   ```
-  access_cert ~ assertion ~ warrant ~ config_cert
+  presentation = actor  link*  root
+  actor        = access_cert ~ assertion
+  link         = agent_record ~ config_cert ~ registration
+  root         = warrant ~ config_cert
   ```
 
-  The auth cert is **never** presented. A verifier MUST reject
-  a bundle that is not exactly these four objects, in this order — the parse is
-  fail-closed. Only a warrant whose channel set is satisfiable
+  | Links | Objects | Case |
+  |---|---|---|
+  | 0 | `access_cert ~ assertion ~ warrant ~ config_cert` | self and delegated logins, uniformly |
+  | 1 | `access_cert ~ assertion ~ agent_record ~ config_cert ~ registration ~ warrant ~ config_cert` | a managed agent |
+
+  The first two elements are read by position (the assertion carries no
+  `typ`, §4), every later one by its `typ`. A link's config cert is the
+  manager's; the root's is the owner's. **At most one link** (deeper
+  chains: not yet). Every object is sent in full (objects by hash: not
+  yet). The auth cert is **never** presented. A verifier MUST reject any
+  other sequence — the parse is fail-closed. Only a warrant whose channel
+  set is satisfiable
   in operation P — a `holder` entry, no `connection` entry, any `requester`
   entry matched by the assertion's `req_origin` stamp — **and** whose grantee
   is exact (non-matcher) can ever verify in a bundle (§6.1, §6.6 invariants 1
@@ -805,7 +911,7 @@ constraints until the verifiers it cares about conform.
 A warrant is consumed by one of **two operations**, per its binding (§5):
 
 - **Operation P — presentation verification** (§6.1): the verifier is given a
-  four-object bundle and an expected **audience**, and either rejects it or
+  presentation bundle (§5) and an expected **audience**, and either rejects it or
   returns the identity it establishes. The grantee proves possession of its
   key; authority travels with the actor.
 - **Operation A — record validation + subject matching** ("admission", §6.4):
@@ -816,7 +922,8 @@ A warrant is consumed by one of **two operations**, per its binding (§5):
 Presentation verification joins **two independent issuer-rooted paths** — one
 through the access cert (the grantee's actor credential) and one through the
 config cert (the grantor's authorization) — and attributes the result to the
-grantor. (The `browserid.me` broker offers a hosted HTTP verifier for RP
+grantor. A managed agent's bundle (one link, §5) adds a third path between
+them, the manager's. (The `browserid.me` broker offers a hosted HTTP verifier for RP
 convenience — `/verify` for bundles and a two-object record-validation call
 for admission (§6.4); those endpoints are a service, not part of this
 protocol.)
@@ -830,65 +937,118 @@ authorizes the grantee for this audience + scopes, signed by an `authorization`
 config cert an IdP issued for the grantor. The two issuers (access-cert / grantee,
 config-cert / grantor) may differ.
 
-1. Parse the bundle into exactly `access_cert ~ assertion ~ warrant ~
-   config_cert` (§5). Reject any other shape, and any object bearing an
+With one link the join runs through the manager: the root says the owner
+authorizes the manager and lets it pass the grant on; the agent record says
+the manager passes it, narrowed, to the agent; the registration says the
+owner's registry lists that agent. Below, the **root** is the warrant and its
+config cert, and the **innermost record** is the agent record when there is
+a link and the warrant when there is none.
+
+1. Parse the bundle by type as `actor link* root` (§5): access cert,
+   assertion, then zero or one `agent_record ~ config_cert ~ registration`,
+   then `warrant ~ config_cert`, and nothing after. Reject any other
+   sequence, more than one link, and any object bearing an
    unrecognized `typ` or `purpose` — fail-closed. The warrant's `typ` is
    `browserid-warrant-v2`; any other value, including the retired
-   `browserid-warrant-v1`, ⇒ reject (§5). A warrant missing `binding` or
-   `status`, with an empty binding set, or with any binding entry whose
-   `kind` is unimplemented, ⇒ reject (§5).
+   `browserid-warrant-v1`, ⇒ reject (§5). A warrant or agent record missing
+   `binding` or `status`, with an empty binding set, or with any binding
+   entry whose `kind` is unimplemented, ⇒ reject (§5).
    **Presentation requires a channel set satisfiable in op P and an exact
-   grantee:** the set MUST contain a `holder` entry and MUST NOT contain a
-   `connection` entry (unsatisfiable in P, §5's kind × operation table); a
+   grantee:** the innermost record's set MUST contain a `holder` entry and
+   MUST NOT contain a `connection` entry (unsatisfiable in P, §5's kind ×
+   operation table); a
    matcher-grantee record MUST NOT verify in a bundle — mechanically it
    carries no exact join for step 6, and the verifier MUST also reject it
    explicitly here.
-2. **Per-identity issuer authority.** Resolve `access_cert.iss` and
-   `config_cert.iss` **by §3.2** — one resolution
-   if they are equal, otherwise two. The verifier MUST require each issuer to be
-   **authoritative for its own identity**: `access_cert.iss` for the grantee's
-   domain and `config_cert.iss` for the grantor's domain (the domain's own
+   **With a link** (§5): the warrant MUST carry `manage:agents`, bare, and
+   no `as:` scope, and have an exact grantee and a binding of exactly one
+   `holder` entry; the agent record MUST have an exact grantee differing
+   from its `grantor`, exactly one `holder` entry, at least one scope
+   entry, none of them `manage:agents`, and a well-formed `parent`. With no
+   link the marker changes nothing: the warrant verifies as it would
+   without it.
+2. **Per-identity issuer authority.** Resolve `access_cert.iss` and each
+   `config_cert.iss` **by §3.2** — one resolution per distinct issuer. The
+   verifier MUST require each issuer to be
+   **authoritative for its own identity**: `access_cert.iss` for the actor's
+   domain, the root `config_cert.iss` for the grantor's domain, and a link's
+   `config_cert.iss` for the manager's domain (the domain's own
    issuer, or an RP-accepted fallback for a no-primary domain; §8.1). This is what
    makes cross-issuer delegation safe: an issuer can only ever vouch for an identity
-   in a domain it is authoritative for. Keys come only from §3.2.
+   in a domain it is authoritative for. Keys come only from §3.2. A
+   registration's key is an issuer key of the host of its `status.uri`,
+   resolved the same way (§6.3).
    *(The optional host-cert intermediate (§4.4) hooks in here when implemented.)*
-3. Verify the **access cert** and the **config cert**, each under the issuer
+3. Verify the **access cert** and **each config cert**, each under the issuer
    key its `kid` names; no such key in the resolved set ⇒ reject. Reject if
-   either fails the time bounds below.
+   any fails the time bounds below.
 4. Verify the **assertion** under the access cert's fresh `public-key`, with
    that key's algorithm; check
    `aud` == the RP audience and the time bounds below.
-5. Verify the **config cert authorizes the grantor**: `purpose == authorization`
-   and its `identities` match `warrant.grantor`.
-6. Verify the **warrant** under the config cert's `public-key`, with that
-   key's algorithm; check the time
-   bounds below and that the join holds: `warrant.grantee == access_cert.identity`
-   (exact, per §5's identity comparison — a grantee matcher never satisfies
-   this join), **every** binding entry evaluates satisfied per §5's kind ×
-   operation table — the holder matcher (the `holder` entry) covers
-   `access_cert.holder`; a `requester` entry requires the
-   assertion's `req_origin` to be present and equal to its `origin`
-   (invariant 13) — and `warrant.audience` == the RP audience.
+5. Verify **each config cert authorizes its signer**: `purpose ==
+   authorization`; the root's `identities` match `warrant.grantor`; a link's
+   match `agent_record.manager`, by the same rule.
+6. Verify the records, root first; every identity comparison is exact, per
+   §5's identity comparison.
+   a. **The warrant**, under the root config cert's `public-key`, with that
+      key's algorithm; the time bounds below; `warrant.audience` == the RP
+      audience.
+   b. **No link — the join to the actor:** `warrant.grantee ==
+      access_cert.identity` (a grantee matcher never satisfies
+      this join), and **every** binding entry evaluates satisfied per §5's
+      kind × operation table — the holder matcher (the `holder` entry)
+      covers `access_cert.holder`; a `requester` entry requires the
+      assertion's `req_origin` to be present and equal to its `origin`
+      (invariant 13).
+   c. **One link — the join to the manager:** `warrant.grantee ==
+      agent_record.manager`, and the warrant's holder matcher covers the
+      link config cert's `holder`.
+   d. **One link — the agent record**, under the link config cert's
+      `public-key`; the time bounds below; `parent` equals the hash of the
+      warrant as presented (§5); `grantor` and `audience` equal the
+      warrant's; the narrowing rule (§5) holds against the warrant's scope
+      entries.
+   e. **One link — the registration**, under the key step 2 resolved, named
+      by its `kid`; `iss` is the host of its `status.uri`; `iat ≤ now +
+      skew`; `grantor`, `manager`, `grantee` and `status` equal the agent
+      record's; `status.uri` equals the warrant's `status.uri`.
+   f. **One link — the join to the actor:** `agent_record.grantee ==
+      access_cert.identity`, and its holder matcher covers
+      `access_cert.holder`. The assertion MUST NOT carry `req_origin`:
+      neither record has a `requester` entry.
 7. **Enforce constraints** (§4.7). For each presented cert carrying a
-   `constraints` claim (access cert, config cert), check the presentation
-   satisfies it: the RP audience against `aud` (by salted hash), the warrant
-   against `scopes` and `max-ttl`. A constraint key the verifier does not
+   `constraints` claim, check the presentation satisfies it: the RP audience
+   against `aud` (by salted hash), and a record against `scopes` and
+   `max-ttl` — for the access cert the innermost record, for a config cert
+   the record it signed. A constraint key the verifier does not
    implement ⇒ reject — fail-closed.
-8. **Three fail-closed status authorities.** Check the revocation ref on each of
-   the three objects that carries one — the **access cert** (→ its IdP, per-device
-   index), the **config cert** (→ its IdP), and the **warrant** (→ the warrant
-   registry its own `status.uri` names). All three checks are **fail-closed** (§6.3).
-9. Return the attributed identity (grantor), the grantee (actor of record), the
-   grantor and grantee issuers, the `holder`, and the scope **entries**
-   verbatim — parameters included (§5). A verifier MUST NOT flatten entries
+8. **Fail-closed status.** Check the revocation ref on every object that
+   carries one — the **access cert** (→ its IdP, per-device index), **each
+   config cert** (→ its IdP), the **warrant** (→ the warrant registry its
+   own `status.uri` names) and, with a link, the **registration** (→ the
+   same list, by step 6e; the agent record's ref is the registration's, one
+   check). Every check is **fail-closed** (§6.3).
+9. Return:
+
+   | | No link | One link |
+   |---|---|---|
+   | attributed identity (grantor) | `warrant.grantor` | `warrant.grantor`, the owner |
+   | acting identity (actor of record) | `warrant.grantee` | `agent_record.grantee`, the agent |
+   | manager | absent | `agent_record.manager` |
+   | scope entries | the warrant's | the agent record's |
+
+   and with them each identity's issuer and the actor's `holder`. Scope
+   entries are the **innermost record's**, verbatim — parameters included
+   (§5). A verifier MUST NOT flatten entries
    to bare scope strings: a dropped parameter is a loosened grant, and the
    party that enforces it may sit behind the verifier.
 
 **Time bounds (steps 3, 4, 6, and §6.3).** For every signed object the
-verifier checks — both certs, the assertion, the warrant, and each status
-list — reject unless `iat ≤ exp` (where the object carries `exp`),
+verifier checks — each cert, the assertion, the warrant, the agent record,
+and each status list — reject unless `iat ≤ exp` (where the object carries `exp`),
 `iat ≤ now + skew`, and `exp > now` (`now + skew` for `exp` is the same
-allowance in the other direction). `skew` is the verifier's clock-skew
+allowance in the other direction). A registration carries no `exp`; its
+`iat` bound still applies. `skew` is the verifier's clock-skew
 allowance, reference 300 s; a verifier MUST NOT accept an `iat` further in
 the future than that. Without the lower bound a signer can post-date an
 object so that it stays "fresh" (§7.1's 300 s freshness, a status list's
@@ -896,11 +1056,12 @@ object so that it stays "fresh" (§7.1's 300 s freshness, a status list's
 transition window (§5): until 2027-02-01 an assertion without `iat` is
 judged on `exp` alone.
 
-Verifiers SHOULD accept bundles of at least 32 KiB. (Estimate: about 10 KiB
-with RSA device keys, about 18 KiB with ML-DSA device keys.)
+Verifiers SHOULD accept bundles of at least 48 KiB. (Estimate with ML-DSA
+device keys: about 18 KiB with no link, about 31 KiB with one; about 10 KiB
+with RSA device keys and no link.)
 
-A conforming verifier performs **every** step. In particular, accepting anything
-but exactly the four-object bundle (step 1), skipping the per-identity issuer
+A conforming verifier performs **every** step. In particular, accepting a
+bundle that does not parse by step 1, skipping the per-identity issuer
 authority check (step 2), waiving a constraint (step 7), or honoring any object
 without its fail-closed status check (step 8) is non-conforming.
 
@@ -915,7 +1076,9 @@ accompanied, for each issuer, by:
 
 The verifier validates the proof against the IANA root or a pinned attester
 key, checks the reference time against the RRSIG window, checks the key's
-hash is in the record, and proceeds as in §6.1.
+hash is in the record, and proceeds as in §6.1. With a link (§5) the issuers
+are the agent's, the manager's and the owner's, and the registry host that
+signed the registration needs a proof and its typed key the same way.
 
 An offline verifier cannot tell whether a real chain meeting the bar existed
 when an attester proof was made. It accepts the attester proof. A consumer
@@ -936,6 +1099,16 @@ step 8):
   index, so the user revokes one audience grant without touching the others;
   registry-api-v1 — the ref's `uri` names the authority).
 
+A managed agent's bundle (one link, §5) adds two refs, checked the same way:
+
+| Object | Authority | Setting the bit stops |
+|---|---|---|
+| the manager's config cert | its IdP | that device's agent records |
+| the **registration** | the owner's registry, on the **same list** as the root warrant's bit (§6.1 step 6e) | that agent under that manager, at every audience |
+| (the root warrant) | the owner's registry | the manager at that audience, and every agent under it there |
+
+The agent record carries the registration's ref and has no bit of its own.
+
 Because every access cert is **IdP-gated online at mint** (§4.2), the
 authentication path is already fresh at issuance; the status refs give sub-TTL
 revocation of live sessions. **FedCM exception.** The browser-mediated
@@ -954,7 +1127,8 @@ carries:
   credential's position in it. Issuers allocate **one index per device** for
   access certs (stable across re-mints, so one bit kills a device's outstanding
   access certs) and the warrant registry allocates **one per warrant grant**
-  (stable across reissues). The list format follows the
+  (stable across reissues) and **one per registration** (stable for its
+  life, across re-issued grants and reissued agent records). The list format follows the
   **IETF OAuth Token Status List** mechanism in shape — 1 bit per entry,
   LSB-first, zlib-compressed, base64url — carried in this protocol's usual
   claim-level-`typ` JWS (`browserid-status-list-v1`, claims `iss`/`sub` (the
@@ -966,7 +1140,10 @@ carries:
   delegates to (§3; a hosted primary's list lives on its provider). A warrant's `status.uri` is signer-chosen (the
   registry that allocated the index), so the host-key rule is what stops a
   stolen config cert from pointing warrants at an attacker-run list: the
-  attacker would also need that host's issuer key. Registries are otherwise
+  attacker would also need that host's issuer key. A **registration** (§5)
+  is signed under the same rule: it verifies only under an issuer key of
+  its `status.uri`'s host, named by its `kid` — whichever domain the
+  grantor belongs to, a hosted primary's included. Registries are otherwise
   permissionless — a verifier does not maintain a registry allowlist.
 - **How a list is fetched.** The safe-fetch rules of §7.5 apply to every
   status-list fetch: no redirects, connections only to public unicast
@@ -1156,8 +1333,11 @@ matcher); **effective scopes = S ∩ S′**. Rules:
   re-consent; either side revokes without touching the other).
 - **The chain is exactly two layers, fail-closed.** Policy records (who may
   enter) and connection records (which custody channel, attributed to whom)
-  conjoin at admission; records MUST NOT confer the authority to mint further
-  records. (General delegation chains are deliberately out of scope.)
+  conjoin at admission, and neither lets its grantee mint further records.
+  A record confers that authority in one case only, the **depth-one
+  rule**: a warrant carrying `manage:agents` lets its grantee sign agent
+  records for registered agents, consumed in presentation only (§5, §6.1);
+  an agent record never confers it. (Deeper chains: not yet.)
 - **The resource is the custodian and conjunction point.** It holds both row
   sets, binds any bearer/refresh state to the (binding.id, connection record)
   pair, and evaluates the conjunction per call — status and validity-window
@@ -1178,7 +1358,7 @@ A conforming implementation MUST uphold all of these:
 1. Operation P requires a `holder` entry, no `connection` entry (§5's kind ×
    operation table), AND an exact (non-matcher) grantee; a
    `connection`-bound or matcher-grantee record MUST NOT verify in a
-   four-object bundle. (Mechanically guaranteed — no holder matcher ⇒ §6.1
+   presentation bundle. (Mechanically guaranteed — no holder matcher ⇒ §6.1
    step 6 cannot pass — and stated explicitly at §6.1 step 1.)
 2. `browserid-warrant-v1` is retired (2026-11): no signing surface emits
    it and every verifier rejects it (§6.1 step 1), so no record can exist
@@ -1236,6 +1416,25 @@ A conforming implementation MUST uphold all of these:
     by a deployed consumer. (For these records this deliberately supersedes
     the working assumption that verifiers ignore unknown claims — §5
     "Bindings".)
+15. `manage:agents` is a marker, never a permission: a resource MUST read
+    it as granting nothing and restricting nothing, so a record carrying
+    it is still the ordinary grant its other entries make it. It has
+    effect only on the root of a one-link presentation (§6.1), and there
+    only bare and with no `as:` scope beside it. It never appears on an
+    agent record. (Stated, not inferred, like invariant 12.)
+16. An agent record without a valid registration never verifies: the
+    registration's signature, its four joins to the record, its list and
+    its unset bit are all required (§6.1 steps 6e and 8). This is what
+    makes the owner's registry list complete — every agent that can act
+    is on it, with a bit the owner can set. An agent record verifies only
+    as a link in a presentation, never in admission.
+17. A registration is valid under any grant from its `grantor` to its
+    `manager` whose `status.uri` equals its own. It names no grant and no
+    audience; there is one per (`grantor`, `manager`, `grantee`); its bit,
+    once set, is never cleared.
+18. **Depth is one.** A verifier MUST reject a presentation with more than
+    one link. An agent record is signed by the root's grantee, narrows the
+    root's scope entries (§5), and passes nothing on.
 
 ## 7. Issuance & obtaining credentials
 
@@ -1590,6 +1789,49 @@ An IdP SHOULD expose authenticated surfaces (in the user's client broker) to
 certs are rejected fail-closed within one access-cert TTL. Holders and identities
 are never recycled.
 
+### 7.7 Managed agents
+
+An owner approves a **manager** once. After that the manager connects agents
+with no further card at the owner's wallet (§5: the marker, the
+registration, the agent record).
+
+**Granting a manager.** The manager files an ordinary request naming itself
+as grantee (§7.5). The wallet signs one warrant per audience, each carrying
+`manage:agents` beside the scopes that may be passed on, and the card shows
+the marker's wallet-owned label.
+
+**Connecting an agent.**
+
+1. The agent has its own key and identity (§7.1, §7.4). The manager MAY be
+   its IdP; the device-grant approval (§7.4 step 2) is then the manager's
+   own connect screen. (An agent bringing an identity from another
+   provider: not yet.)
+2. Manager → the owner's registry (the host of the grant's `status.uri`):
+   register (registry-api-v1 §5.7), signed with the manager's auth cert,
+   naming the manager grant and the agent identity.
+3. The registry checks that the grant is live, carries `manage:agents`, and
+   names this manager; allocates a status bit; returns the signed
+   **registration**. It MAY refuse.
+4. The manager signs one **agent record** per audience with its config key,
+   each naming its parent grant.
+5. The agent holds, per audience: the agent record, the manager's config
+   cert, the registration, the manager grant, the owner's config cert.
+
+**Acting.** The agent mints an access cert (§7.2), signs an assertion, and
+presents the seven objects (§5). The verifier (§6.1) returns the owner as
+grantor, the agent as the acting identity, and the manager. The manager
+reissues each agent record before it expires; a changed record reaches
+verifiers within one record lifetime.
+
+**Cutting off.**
+
+| Who | Does | Stops |
+|---|---|---|
+| Owner | revokes one agent (registry-api-v1 §5.7) | that agent under that manager, at every audience |
+| Owner | revokes a manager grant (registry-api-v1 §5.4) | the manager, and every agent under it, at that audience. Registrations are kept and are valid again under a later grant. |
+| Manager | retires a registration it made (registry-api-v1 §5.7) | that agent, as the owner's revoke does; it cannot be undone |
+| Manager | stops reissuing | that agent, within one record lifetime |
+
 ## 8. Fallback IdPs
 
 An email whose domain has no primary IdP is vouched for by a **fallback
@@ -1678,7 +1920,7 @@ the RP's own token (RFC 7521 assertion-grant shape). Grant type:
 - **Token endpoint.** `POST <token_endpoint>` (`application/x-www-form-urlencoded`)
   with `grant_type=urn:x-browserid:grant-type:assertion` and `assertion=<bundle>`.
   The RP MUST verify the bundle per §6 before issuing a token, and MUST NOT grant
-  authority beyond the intersection of the warrant's `scopes` and its own. Success
+  authority beyond the intersection of the scopes §6.1 returns and its own. Success
   is an OAuth-shaped `{ access_token, token_type, expires_in, email (=grantor),
   grantee, scopes }`; failure a `400` with `invalid_grant` /
   `unsupported_grant_type`.

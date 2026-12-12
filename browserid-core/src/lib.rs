@@ -12,6 +12,7 @@ pub mod admission;
 pub mod keys;
 pub mod assertion;
 pub mod attestation;
+pub mod chain;
 pub mod device;
 pub mod discovery;
 pub mod dns;
@@ -26,6 +27,10 @@ pub mod time;
 
 pub use keys::{Algorithm, IssuerKeys, KeyPair, PublicKey, RsaKeyPair, Signer};
 pub use assertion::Assertion;
+pub use chain::{
+    AgentRecord, AgentRegistration, ChainLink, ChainPresentation, VerifiedChain, MANAGE_AGENTS,
+    MAX_CHAIN_LINKS, TYP_AGENT_RECORD, TYP_AGENT_REGISTRATION,
+};
 // `device::Warrant` is not re-exported at the crate root: call it
 // `device::Warrant` at use sites, mirroring the wire object's home.
 pub use admission::{RecordBundle, ValidatedRecord};

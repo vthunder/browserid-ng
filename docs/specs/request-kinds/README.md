@@ -24,6 +24,10 @@ Rules every kind shares:
   is quoted, capped at 500 characters, and marked unverified. Scopes render
   through a wallet-owned label table; the raw scope is the fallback,
   monospace, length-capped, control and bidi characters stripped.
+- **`manage:agents`** (§5) is never rendered raw: its label is "May
+  connect agents for you and set their limits. You can see and cut off
+  each agent here." The card shows no limits. A wallet with no label for
+  it MUST NOT sign.
 - **No signing without status refs.** A record the registry has not
   allocated an index for is malformed (§5); the wallet fails closed.
 - **Unknown kind** answers `unsupported_kind`.

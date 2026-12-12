@@ -7,7 +7,7 @@ priority: normal
 tags:
     - browserid-ng
 created_at: 2026-11-13T12:38:33Z
-updated_at: 2026-12-12T00:13:35Z
+updated_at: 2026-12-12T00:23:52Z
 ---
 
 Design draft: docs/plans/2026-11-13-managed-agents-design-draft.md
@@ -20,8 +20,8 @@ Updated 2026-12-10: handle chosen before the wallet trip; stable objects sent by
 
 Build plan: docs/plans/2026-12-12-managed-agents-build-plan.md (decisions for the first build, and stages 0-8). The Dulybound service plan is in ~/src/dulybound-app/docs/plans/.
 
-- [ ] 0 spec text
-- [ ] 1 core: objects, typed parser, chain verification
+- [x] 0 spec text
+- [x] 1 core: objects, typed parser, chain verification (browserid_core::chain; ChainPresentation beside AccessPresentation)
 - [ ] 2 verifier, rp, hosted /verify
 - [ ] 3 registry: register, retire, list, revoke
 - [ ] 4 account page and label

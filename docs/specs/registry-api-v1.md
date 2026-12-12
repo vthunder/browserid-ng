@@ -44,6 +44,7 @@ The flows, at a glance (the wallet's side; RP login itself is core
 | Take an identity from another account | The same, with the user's confirmation; the previous account is notified and its rows go on hold (§4.1). |
 | Remove an identity; leave | `detach` (§5.2.5); `delete` (§5.2.6). |
 | Manage | Warrants (§5.4), certs (§5.5), holders (§5.6). |
+| Cut off a managed agent | `GET warrants` shows a manager's agents (§5.4); `agents/revoke` (§5.7). |
 
 ## 2. Actors and terminology
 
@@ -66,6 +67,7 @@ The flows, at a glance (the wallet's side; RP login itself is core
 | **Validity bar** | The `invalid_cert` checks of §7.1, `cert_malformed` through `cert_revoked`; every cert passes it when recorded. |
 | **Suspended** | The state of an identity that has left an account (§4.1): its records kept but inert for the **hold**, restorable if it returns. |
 | **Transfer / takeover** | An identity leaving one account for another: a *transfer* when the destination's session did it (`attach`); a *takeover* when a fresh config cert created a new account around it (`accounts`). Both need the user's confirmation and land the identity with nothing inherited. |
+| **Manager / agent / registration** | A *manager* is the grantee of a warrant carrying `manage:agents`; it connects *agents*, each recorded here as a *registration* the registry signs, with a status bit of its own (core §5, §5.7). |
 | **Capability code** | The opaque `code` that names a pending request (§5.3); the agent lanes (core §7.5) call it `request_id`. |
 | **Status list / status ref** | The registry's signed revocation bitfield and `{uri, idx}` pointers into it (core §6.3). A warrant record is *indexed* when its ref is on this registry's list. |
 
@@ -312,12 +314,13 @@ and `accounts/lookup` (§5.2.1) and `login` (§4.2) — which carry the
 header proof alone. The header proof is signed by the login key: the
 session's, or on `accounts` and `login` the one the call brings. The
 one exception is `accounts/lookup`, whose caller has certs and no
-account yet: it is signed by a carried cert. Verification runs in this
-order, and the first failure is the response:
+account yet: it is signed by a carried cert. The manager calls of §5.7
+carry no session either, and are signed by the auth cert they carry.
+Verification runs in this order, and the first failure is the response:
 
 1. parse the proof (`401 invalid_proof`);
-2. resolve `kid` to a key: on `accounts/lookup`, a cert carried in the
-   call; on `accounts` and `login` by `login_page`, the `login_key`
+2. resolve `kid` to a key: on `accounts/lookup` and the manager calls
+   of §5.7, a cert carried in the call; on `accounts` and `login` by `login_page`, the `login_key`
    the call carries; on `login` by `stored_key`, an enrolled key of the
    named account (`403 forbidden/login_required`); on any other call,
    the session's key (`401 invalid_session`);
@@ -386,8 +389,8 @@ Request `{}`. Response `204`.
 ## 5. Endpoints
 
 Everything here is §4 session-authenticated, except §5.1 discovery
-(public), `accounts` and `accounts/lookup` (§5.2.1), and `login`
-(§4.2). Each
+(public), `accounts` and `accounts/lookup` (§5.2.1), `login`
+(§4.2), and a manager's `agents/register` and `agents/retire` (§5.7). Each
 endpoint states what it does, its request, its response, and its
 refusals as `<status> <error>/<reason>` (§7). Field lists are
 normative; example values illustrative. Checks run in the order
@@ -745,8 +748,8 @@ Each item: `id`, `grantor`, `grantee`, `audience`, `scopes`,
 `warrant` (JWS), `status` (`{ uri, idx }`), `revoked` (the bit),
 `holder?` (matcher string), `config_cert?` (JWS), `binding_id?`,
 `client_host?`, `client_name?`, `requester_origin?`, `signed_at`,
-`expires_at`. Records of a suspended identity (§4.1) are listed with
-`revoked: true`.
+`expires_at`, `agents?` (§5.7: on a manager's row). Records of a
+suspended identity (§4.1) are listed with `revoked: true`.
 
 **`POST /api/v1/warrants/register`** — Records a warrant the wallet
 signed outside the inbox flow (for example a login warrant). Request:
@@ -833,11 +836,87 @@ holders (`409 conflict/external_holder`).
 Labels per §3. Holders are addressable only when on the account
 (`404 not_found`, no existence leaks).
 
+### 5.7 Managed agents
+
+A warrant carrying `manage:agents` lets its grantee, the **manager**,
+connect agents (core §5, §7.7). The registry keeps one **registration**
+per `(grantor, manager, agent)`, signs it, and gives it a bit on its
+status list.
+
+- **Keyed on those three only.** A registration names no grant: it
+  outlives a revoked, expired or re-issued grant and is valid again under
+  the next one from that grantor to that manager.
+- **A set bit is final.** Revoked or retired, a registration is never
+  cleared, and its key is not registered again.
+- **No limits here.** The registry holds and shows which agents exist,
+  never what the manager lets them do.
+
+**Flow.**
+
+1. Manager → `agents/register`: the grant, the agent identity.
+2. Registry: checks (below), allocates an index, signs, returns the
+   registration.
+3. Owner: `GET warrants` lists the agent under the manager's rows;
+   `agents/revoke` cuts it off.
+4. Manager: `agents/retire` when the agent is removed at the manager.
+
+**The manager's lane.** `agents/register` and `agents/retire` carry no
+session. The body carries the manager's **auth cert** as `device_cert`,
+and the `Proof` header (§4.4, with `bh`) is signed by that cert's key.
+The manager reaches this API through the host of the grant's
+`status.uri` (§5.1).
+
+**`POST /api/v1/agents/register`** — Registers one agent under one
+manager grant. Request: `{ "device_cert": "<JWS>", "warrant": "<JWS>",
+"agent": "<identity>" }`; `warrant` is the manager grant. Response
+`200`: `{ "registration": "<JWS>" }` (core §5). Checks, in order:
+
+| The registry checks | Else |
+|---|---|
+| `device_cert` passes the validity bar and is `purpose: authentication` | `422 invalid_cert/<reason>` |
+| `warrant` is one it holds: its `status` ref is on this registry's list and the indexed record's stored warrant equals it | `404 not_found` |
+| the cert names this manager: its `identities` contain the warrant's `grantee` (exact) and the warrant's holder matcher covers its `holder` | `403 forbidden/not_manager` |
+| the grant is live: unexpired, its bit unset, its grantor an active account identity | `422 invalid_warrant/grant_not_live` |
+| it carries `manage:agents`, bare | `422 invalid_warrant/not_passable` |
+| it carries no `as:` scope | `422 invalid_warrant/as_scope` |
+| `agent` is an exact identity in core §5's form | `400 invalid_request` |
+| `agent` is not the grantor | `422 invalid_warrant/agent_is_grantor` |
+| the registration's bit, if one exists for the key, is unset | `409 conflict/agent_revoked` |
+
+A live registration for the key is returned again, with the same
+`status`. Otherwise the registry allocates an index on the list the
+warrant's `status.uri` names and signs the registration with the key
+that signs that list. A registry MAY refuse any registration
+(`403 forbidden/registration_refused`): it may want limits of its own,
+and this API defines none. A registry SHOULD tell the owner when a
+manager registers a new agent.
+
+**`POST /api/v1/agents/retire`** — The manager retires a registration
+it made. Request: `{ "device_cert": "<JWS>", "grantor", "manager",
+"agent" }`. Response `204`. The cert passes the validity bar as above
+and its `identities` contain `manager` (`403 forbidden/not_manager`);
+an unknown key answers `404 not_found`. Sets the bit; sticky; needs no
+live grant; a second retire is a `204`.
+
+**`GET /api/v1/warrants`** (§5.4) — A row whose scopes carry
+`manage:agents` gains `agents`: the registrations for (its `grantor`,
+its `grantee`), each `{ id, agent, registered_at, revoked, status }`
+(`status` the `{ uri, idx }` of the agent's bit). Every such row for
+the same pair carries the same list. The list is present when empty and
+stays on a revoked row.
+
+**`POST /api/v1/agents/revoke`** — Session. The owner cuts off one
+agent by setting its bit; sticky; a second revoke is a `204`. Request:
+`{ "id" }` (from `agents`). Response `204`. Revoking the manager's
+warrant instead (§5.4) stops the manager and every agent under it at
+that audience, and keeps the registrations.
+
 ## 6. Out of scope
 
 - **Issuance** (fallback-IdP role, own spec).
 - **Agent-facing lanes** (`/warrant/*`, `/agent-provision/*`) — core
-  §7.5; this API is the approver's side.
+  §7.5; this API is the approver's side, and a manager's two calls
+  (§5.7).
 - **Public surfaces** (status lists, `/verify`) — unauthenticated by
   design, core §6.
 - **Credential ceremonies** (passwords, mailbox and bridge
@@ -856,12 +935,12 @@ JSON in the shape of RFC 6749 §5.2:
 |---|---|---|
 | 400 | `invalid_request` | Malformed JSON, missing or unknown fields, grammar violations, bodies over the limit. |
 | 401 | `invalid_session` | Token missing, unknown, expired, or ended; its login key expired or revoked; the `Proof` key is not the session's key. Carries `WWW-Authenticate: Bearer`. |
-| 422 | `invalid_cert` | A carried cert fails the validity bar or a membership rule (`accounts`, `accounts/lookup`, `attach`). |
+| 422 | `invalid_cert` | A carried cert fails the validity bar or a membership rule (`accounts`, `accounts/lookup`, `attach`), or a manager's cert fails the bar (`agents/register`, `agents/retire`). |
 | 401 | `invalid_proof` | A request or possession proof fails, on any call: missing, wrong `typ`, bad signature, `htm`/`htu` mismatch, stale `iat`, replayed `jti`, `bh` mismatch, or proofs in one request with differing `jti`. |
-| 403 | `forbidden` | A login is needed or rejected (§7.1). |
+| 403 | `forbidden` | A login is needed or rejected; a manager's call is refused (§7.1). |
 | 404 | `not_found` | Owner-scoped lookup misses — including "exists but isn't yours" — and requests that are unknown, expired, or answered. |
 | 409 | `conflict` | State refusals. |
-| 422 | `invalid_warrant` | Respond, claim, register: client-signed warrants (or the claim precondition) fail the §5.3/§5.4 bar. |
+| 422 | `invalid_warrant` | Respond, claim, register: client-signed warrants (or the claim precondition) fail the §5.3/§5.4 bar. `agents/register`: the manager grant fails the §5.7 bar. |
 | 429 | `slow_down` | Rate limits; SHOULD carry `Retry-After`. |
 
 `error_description` is diagnostic and MUST NOT be parsed; machine
@@ -897,19 +976,31 @@ in check order:
 | `status_ref_missing` / `status_ref_mismatch` | The warrant's `status` is absent, or differs from the ref this registry allocated for the grant or record key (§5.4). |
 | `audience_unproven` | Claim: the core §7.5 audience proof does not validate. |
 
+With `invalid_warrant` on `agents/register` (`422`, §5.7), in check
+order:
+
+| Reason | Meaning |
+|---|---|
+| `grant_not_live` | The manager grant is expired or revoked, or its grantor is not an active account identity. |
+| `not_passable` | The grant does not carry `manage:agents`, or carries it with a parameter. |
+| `as_scope` | The grant carries an `as:` scope (core §5). |
+| `agent_is_grantor` | The agent identity is the grant's grantor. |
+
 With `forbidden` (`403`):
 
 | Reason | Meaning |
 |---|---|
 | `login_required` | The registry will not open a session headlessly: `login_page` without a token, or `stored_key` with a key that is unknown, expired, or revoked (§4.2); body carries `url`. |
 | `login_rejected` | `login_page` with a bad or spent token, or the page refused (§4.2). |
+| `not_manager` | `agents/register`, `agents/retire`: the carried cert does not name the manager, or the grant's holder matcher does not cover its holder (§5.7). |
+| `registration_refused` | `agents/register`: the registry declines, for reasons of its own (§5.7). |
 
 With `invalid_cert` — the **validity bar** (`422`), in check order:
 
 | Reason | Meaning |
 |---|---|
 | `cert_malformed` | Fails to parse as a device cert. |
-| `wrong_purpose` | Purpose is neither `authentication` nor `authorization`. |
+| `wrong_purpose` | Purpose is neither `authentication` nor `authorization`, or is not the one the call requires (§5.7: `authentication`). |
 | `cert_expired` | Past `exp`. |
 | `issuer_not_accepted` | For any identity the cert is recorded for: the issuer is neither that domain's DNSSEC-published IdP nor in the registry operator's accepted-fallback set (core §8.1; default: the registry's own domain). |
 | `signature_invalid` | Does not verify under the resolved issuer key. |
@@ -928,6 +1019,7 @@ With `conflict` (`409`):
 
 | Reason | Meaning |
 |---|---|
+| `agent_revoked` | `agents/register` for a `(grantor, manager, agent)` whose registration was revoked or retired (§5.7). |
 | `external_holder` | `holders/forget` on another account's admitted holder (§5.6). |
 | `identity_held` | `accounts` or a transferring `attach` for an identity another account holds, without `confirm_takeover` (§5.2.1, §5.2.4). |
 | `last_identity` | Detaching the only identity (§5.2.5). |
@@ -942,14 +1034,19 @@ independently, rejected fail-closed on mismatch. Beyond the rules of
 1. No anonymous operations. Discovery (§5.1) and the public approval
    calls (§5.2.8) aside, every call is proven by a key — the session's
    login key (§4.4), or a cert's own key where a call carries one
-   (§5.2.1) — mutations signed down to their body bytes.
+   (§5.2.1, §5.7) — mutations signed down to their body bytes.
 2. Login is the account's boundary. A key joins an account only under
    a session on it, and only a login opens one; from outside an account
    nothing is observable but that an address is in use. Whoever takes
    an identity inherits nothing.
 3. The registry never signs or alters warrants; approval carries
-   warrants signed by the account's config-cert key.
+   warrants signed by the account's config-cert key. The one object it
+   signs is a registration (§5.7), which grants nothing without a
+   manager-signed agent record under an owner-signed warrant.
 4. DNSSEC is the sole root of trust for identity keys; no Web-PKI path
    to a key.
 5. A status index, once allocated, is never reused for the lifetime of
    its list URI; bits of dropped records stay set.
+6. Every agent that can act under a manager grant has a registration
+   here, listed to the owner and revocable by them (core §6.6
+   invariant 16).

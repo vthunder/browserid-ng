@@ -1357,7 +1357,7 @@ impl Warrant {
     /// The per-version shape rules of spec §5, fail-closed. (An unknown binding
     /// `kind` or connection `protocol` already failed in `jws_decode` — serde
     /// rejects unknown variants.)
-    fn validate_claims(claims: &WarrantClaims) -> Result<()> {
+    pub(crate) fn validate_claims(claims: &WarrantClaims) -> Result<()> {
         match claims.typ.as_str() {
             TYP_WARRANT => {
                 if claims.holder.is_none() {
@@ -1539,6 +1539,10 @@ pub struct VerifiedAccess {
     pub warrant_status: Option<StatusRef>,
 }
 
+/// The four objects. A presentation that may carry an agent chain is read
+/// with [`crate::chain::ChainPresentation`], of which this is the case with no
+/// link.
+#[derive(Debug, Clone)]
 pub struct AccessPresentation {
     pub access_cert: AccessCert,
     pub assertion: Assertion,
