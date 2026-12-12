@@ -174,6 +174,14 @@ async function localConfig(delegatorEmail, grantorEmail) {
   return hit ? { cert: hit.rec.cert, privateKey: hit.rec.privateKey } : null;
 }
 
+/// The reserved manage: namespace (core §5), before any signer — the web
+/// one or the native wallet's bridge: `manage:agents` is the only name, it
+/// is bare, and it never sits beside an `as:` scope.
+function refuseReserved(claims) {
+  const why = window.WalletSigner.warrantRefusal(claims);
+  if (why) throw new Error('refusing to sign: ' + why);
+}
+
 /// Sign one device-model warrant with the config key: `grantor` (the
 /// attributed identity) delegates to `grantee` (the actor) over
 /// (holder-matcher) → audience[+scopes]. `status` ({uri, idx},
@@ -192,6 +200,7 @@ async function signWarrant(config, grantor, grantee, audience, scopes, status, h
   };
   if (scopes && scopes.length) claims.scopes = scopes;
   if (status) claims.status = status;
+  refuseReserved(claims);
   if (config.bridged) return bridge.signWarrant(header, claims);
   // Web wallet: the one signer (common/js/wallet-signer.js), same as the dialog.
   return window.WalletSigner.signJws(config.privateKey, claims);
@@ -215,6 +224,7 @@ async function signWarrantV2(config, grantor, grantee, audience, scopes, status,
   };
   if (scopes && scopes.length) claims.scopes = scopes;
   claims.status = status;
+  refuseReserved(claims);
   if (config.bridged) return bridge.signWarrant(header, claims);
   return window.WalletSigner.signJws(config.privateKey, claims);
 }

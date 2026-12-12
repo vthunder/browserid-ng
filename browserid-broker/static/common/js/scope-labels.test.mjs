@@ -1,0 +1,75 @@
+// The reserved `manage:` namespace (core §5, request-kinds README) in the
+// wallet-owned label table and in the web wallet's one signer.
+//
+// Run:  node --test browserid-broker/static/common/js/scope-labels.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+const L = require('./scope-labels.js');
+
+const LABEL = 'May connect agents for you and set their limits. You can see and cut off each agent here.';
+
+test('manage:agents has the fixed label, never the raw name', () => {
+  assert.equal(L.label('manage:agents'), LABEL);
+  assert.equal(L.label({ scope: 'manage:agents' }), LABEL);
+  // Even a malformed entry draws no limits and no raw name on a card.
+  assert.equal(L.label({ scope: 'manage:agents', cap: { amount: '5', currency: 'USD' } }), LABEL);
+  assert.ok(L.manages(['login', 'manage:agents']));
+  assert.ok(!L.manages(['login', 'manage:other']));
+});
+
+test('reserved(): one name, bare, never beside as:', () => {
+  assert.equal(L.reserved(['login', 'pay:x402']), null);
+  assert.equal(L.reserved(['manage:agents', { scope: 'pay:x402', cap: { amount: '5', currency: 'USD' } }]), null);
+  assert.equal(L.reserved([{ scope: 'manage:agents' }]), null);
+  assert.match(L.reserved(['manage:billing']), /only scope/);
+  assert.match(L.reserved(['manage:']), /only scope/);
+  assert.match(L.reserved([{ scope: 'manage:agents', mode: 'prompt' }]), /no parameter/);
+  assert.match(L.reserved([{ scope: 'manage:agents', cap: { amount: '5', currency: 'USD' } }]), /no parameter/);
+  assert.match(L.reserved(['manage:agents', 'as:dan@example.com']), /as: scope/);
+});
+
+test('valid(): a requester cannot submit another manage: name or a parameterized marker', () => {
+  assert.equal(L.valid('manage:agents'), true);
+  assert.equal(L.valid({ scope: 'manage:agents' }), true);
+  assert.equal(L.valid('manage:billing'), false);
+  assert.equal(L.valid({ scope: 'manage:billing' }), false);
+  assert.equal(L.valid({ scope: 'manage:agents', mode: 'auto' }), false);
+  assert.equal(L.valid('sign:sbo:post'), true);
+});
+
+// wallet-signer.js is a browser script: run it against a stub window.
+function loadSigner(table) {
+  const window = {
+    Keystore: { JWS_ALG: 'EdDSA', sign: async () => 'sig' },
+    BrowserIDScopeLabels: table,
+  };
+  const ctx = vm.createContext({ window, TextEncoder, TextDecoder, btoa, atob, crypto: globalThis.crypto, localStorage: { getItem: () => null }, Promise });
+  vm.runInContext(readFileSync(join(here, 'wallet-signer.js'), 'utf8'), ctx);
+  return window.WalletSigner;
+}
+const warrant = (scopes) => ({ typ: 'browserid-warrant-v2', grantor: 'dan@example.com', grantee: 'manager@example.com', audience: 'https://shop.example', scopes });
+
+test('the web signer signs a bare marker and refuses the rest of manage:', async () => {
+  const S = loadSigner(L);
+  assert.match(await S.signJws({}, warrant(['manage:agents', 'pay:x402'])), /\.sig$/);
+  assert.match(await S.signJws({}, warrant(['login'])), /\.sig$/);
+  await assert.rejects(S.signJws({}, warrant(['manage:billing'])), /refusing to sign/);
+  await assert.rejects(S.signJws({}, warrant([{ scope: 'manage:agents', mode: 'auto' }])), /refusing to sign/);
+  await assert.rejects(S.signJws({}, warrant(['manage:agents', 'as:dan@example.com'])), /refusing to sign/);
+  // Not a warrant: the rule does not apply.
+  assert.match(await S.signJws({}, { aud: 'https://shop.example' }), /\.sig$/);
+});
+
+test('a page with no label table must not sign the marker', async () => {
+  const S = loadSigner(undefined);
+  await assert.rejects(S.signJws({}, warrant(['manage:agents'])), /no label/);
+  assert.match(await S.signJws({}, warrant(['login'])), /\.sig$/);
+});

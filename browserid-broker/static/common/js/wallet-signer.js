@@ -33,7 +33,26 @@
     for (var i = 0; i < a.length; i++) out += ("0" + a[i].toString(16)).slice(-2);
     return out;
   }
+  // The reserved `manage:` namespace (core §5, request-kinds README), checked
+  // on every warrant this signer signs: one name, `manage:agents`, bare, and
+  // never beside an `as:` scope. The rule and the marker's label live in
+  // common/js/scope-labels.js; a page that did not load that table has no
+  // label for the marker and MUST NOT sign it. Returns null, or why not.
+  function warrantRefusal(claims) {
+    if (!claims || typeof claims.typ !== "string" || claims.typ.indexOf("browserid-warrant-") !== 0) return null;
+    var scopes = Array.isArray(claims.scopes) ? claims.scopes : [];
+    var touches = scopes.some(function (e) {
+      var n = typeof e === "string" ? e : (e && e.scope);
+      return typeof n === "string" && n.indexOf("manage:") === 0;
+    });
+    if (!touches) return null;
+    var table = window.BrowserIDScopeLabels;
+    if (!table || typeof table.reserved !== "function") return "this wallet has no label for a manage: scope";
+    return table.reserved(scopes);
+  }
   function signJws(privateKey, claims) {
+    var why = warrantRefusal(claims);
+    if (why) return Promise.reject(new Error("refusing to sign: " + why));
     var payload = b64urlJson(claims);
     return window.Keystore.sign(privateKey, JWS_HDR + "." + payload).then(function (sig) {
       return JWS_HDR + "." + payload + "." + sig;
@@ -155,6 +174,7 @@
       }
     }
     if (!sawRequester || !sawHolder) return refuse("not_granted", "stored record is not a signing grant");
+    if (warrantRefusal(c)) return refuse("not_granted", "stored record carries a reserved scope it may not");
     var want = "sign:sbo:" + action;
     var entry = null;
     for (var j = 0; j < (c.scopes || []).length; j++) {
@@ -316,7 +336,7 @@
 
   window.WalletSigner = {
     b64urlJson: b64urlJson, decodeJws: decodeJws, jwsExpired: jwsExpired, nowS: nowS, rndHex: rndHex,
-    signJws: signJws,
+    signJws: signJws, warrantRefusal: warrantRefusal,
     storedGrants: storedGrants, storeGrant: storeGrant, dropGrant: dropGrant,
     warrantV2Claims: warrantV2Claims,
     checkGrantStatus: checkGrantStatus, matcherCovers: matcherCovers,

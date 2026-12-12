@@ -79,9 +79,26 @@ function loadScopeLabels() {
   }
   return scopeLabels;
 }
+// The reserved `manage:` namespace (core §5, request-kinds README): one
+// name, `manage:agents`, bare, never beside an `as:` scope. The rule and the
+// marker's label live in the shared table; when it did not load, this wallet
+// has no label for the marker and MUST NOT sign it. Returns null, or why not.
+function reservedRefusal(scopes) {
+  const list = Array.isArray(scopes) ? scopes : [];
+  const touches = list.some((e) => {
+    const n = scopeName(e);
+    return typeof n === 'string' && n.startsWith('manage:');
+  });
+  if (!touches) return null;
+  const table = loadScopeLabels();
+  if (typeof table.reserved !== 'function') return 'this wallet has no label for a manage: scope';
+  return table.reserved(list);
+}
 function describeEntry(e) {
   const name = scopeName(e);
   const text = String(loadScopeLabels().label(e) || name).replace(/[\u0000-\u001f\u007f‎‏‪-‮⁦-⁩]/g, '').slice(0, 160);
+  // The marker is never rendered raw: its label stands alone.
+  if (name === 'manage:agents') return text;
   let mode = '';
   if (typeof name === 'string' && name.startsWith('sign:')) {
     mode = scopeMode(e) === 'prompt'
@@ -113,6 +130,7 @@ function normalizeGrants(v) {
     for (const sc of g.scopes) {
       if (!scopeEntryValid(sc)) return null;
     }
+    if (reservedRefusal(g.scopes)) return null;
     out.push({ audience: g.audience, scopes: g.scopes });
   }
   return out;
@@ -218,6 +236,7 @@ function coveringRecord(origin, audience, action) {
     }
   }
   if (!sawRequester || !sawHolder) return refuse('no_grant', 'stored record is not a signing grant');
+  if (reservedRefusal(c.scopes)) return refuse('no_grant', 'stored record carries a reserved scope it may not');
   const want = `sign:sbo:${action}`;
   const entry = (c.scopes || []).find((e) => scopeName(e) === want);
   if (!entry) return refuse('scope_not_granted', `'${want}' is not in this site's grant`);
@@ -364,4 +383,4 @@ async function handle({ kind, origin, args, caller, approveLogin, approve, accep
   return { error: 'unsupported_kind', kind: String(kind) };
 }
 
-module.exports = { handle, normalizeGrants, coveringRecord };
+module.exports = { handle, normalizeGrants, coveringRecord, reservedRefusal };

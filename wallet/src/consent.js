@@ -36,6 +36,10 @@ function installHandlers() {
     if (typeof header !== 'string' || !claims || typeof claims !== 'object') throw new Error('bad sign request');
     // Only warrants / admission records: never a general-purpose signer.
     if (!/^browserid-warrant-v[12]$/.test(claims.typ || '')) throw new Error('consent bridge signs warrants only');
+    // The reserved manage: namespace: this key signs `manage:agents` only
+    // bare, with a label to show for it, and never another manage: name.
+    const why = require('./request').reservedRefusal(claims.scopes);
+    if (why) throw new Error(`refusing to sign: ${why}`);
     // The page proposes the header; its `alg` is always this key's own.
     const h = JSON.parse(Buffer.from(header, 'base64url').toString());
     h.alg = require('./crypto').JWS_ALG;

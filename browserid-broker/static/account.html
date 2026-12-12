@@ -127,11 +127,24 @@
       background: #fdf6f5; border: 1px solid rgba(157,47,38,.25); border-radius: 6px;
       padding: 6px 9px; margin-top: 4px; }
     .permconfirm .pc-t { flex: 1; min-width: 180px; font: 11px/1.5 system-ui, sans-serif; color: #5c3a36; }
-    .permconfirm .pc-go { font: 600 11px system-ui, sans-serif; color: #fff; background: #9d2f26;
+    .permconfirm .pc-go, .permconfirm .ac-go { font: 600 11px system-ui, sans-serif; color: #fff; background: #9d2f26;
       border: none; border-radius: 5px; padding: 4px 10px; cursor: pointer; }
-    .permconfirm .pc-cancel { font: 500 11px system-ui, sans-serif; color: #6b6b74; background: none;
+    .permconfirm .pc-cancel, .permconfirm .ac-cancel { font: 500 11px system-ui, sans-serif; color: #6b6b74; background: none;
       border: none; padding: 4px 2px; cursor: pointer; }
-    .permconfirm .pc-cancel:hover { color: #17171a; }
+    .permconfirm .pc-cancel:hover, .permconfirm .ac-cancel:hover { color: #17171a; }
+    /* A manager and the agents it connected (registry-api-v1 §5.7). */
+    .mgr { padding: 13px 16px; border-top: 1px solid rgba(0,0,0,.06); }
+    .mgr:first-child { border-top: none; }
+    .mgr-head { display: flex; align-items: center; gap: 12px; }
+    .mgr-body { padding: 10px 0 0 46px; }
+    .mgr-body .permtitle + .permcol { margin-bottom: 12px; }
+    .mgr-body .permcol:last-child { margin-bottom: 0; }
+    .mgr-empty, .mgr-note { font: 12px/1.5 system-ui, sans-serif; color: #8a8a93; }
+    .mgr-note { margin-bottom: 10px; color: #9d2f26; }
+    .perm .agentcut { font: 11px system-ui, sans-serif; color: #9d2f26; background: none; border: none;
+      padding: 0; cursor: pointer; }
+    .perm .agentcut:hover { text-decoration: underline; }
+    .b-red { background: #fdecea; color: #9d2f26; }
     .managelink { margin-top: 10px; font: 500 12px system-ui, sans-serif; color: #1f6feb;
       background: none; border: none; padding: 0; cursor: pointer; }
     .managelink:hover { text-decoration: underline; }
@@ -486,7 +499,7 @@ let deviceCache = []; // this browser's DEVICE-store records
 // Client view state (server data above; this is pure UI).
 let ui = { view: 'main', actorId: null, expandedId: null, expandedSite: null,
   inactiveOpen: false, sharedOpen: false, editingName: false, editingPublic: false,
-  techOpen: false, highlight: null, confirmPerm: null, confirmCutoff: false };
+  techOpen: false, highlight: null, confirmPerm: null, confirmCutoff: false, confirmAgent: null };
 
 // -------- local device credentials --------
 async function refreshKeystore() {
@@ -583,7 +596,11 @@ function allPerms() {
       site: requester
         ? requester + ' ↔ ' + (w.audience || '—')
         : (w.audience || '—').replace(/^https?:\/\//, '').replace(/\/+$/, ''),
-      scopes: (w.scopes || []).filter(s => BrowserIDScopeLabels.name(s) !== 'login').map(prettyScope),
+      // The manager marker is not a chip: a row carrying it is a manager's
+      // (below), and its one sentence is said once, on the manager.
+      scopes: (w.scopes || []).filter(s => BrowserIDScopeLabels.name(s) !== 'login'
+        && BrowserIDScopeLabels.name(s) !== BrowserIDScopeLabels.MANAGE_AGENTS).map(prettyScope),
+      manager: BrowserIDScopeLabels.manages(w.scopes), agents: w.agents || [],
       as: w.grantee || w.agent_email, by: w.grantor || w.delegator_email,
       // Connection records (spec §5) are custody-channel grants, not
       // device grants: the sentinel holder keeps them off every actor row
@@ -698,28 +715,35 @@ function monoOf(actor) {
 function permLineHtml(p, actor, opts) {
   opts = opts || {};
   const state = p.revoked ? 'revoked' : (p.expired ? 'expired' : '');
-  const chips = (p.scopes.length ? p.scopes.slice(0, 2) : ['sign in'])
-    .map(s => `<span class="chip">${escapeHtml(s)}</span>`).join('');
+  const chips = (p.scopes.length ? p.scopes.slice(0, 2) : (p.manager ? [] : ['sign in']))
+    .map(s => `<span class="chip">${escapeHtml(s)}</span>`).join('')
+    + (p.manager && !opts.inManager ? '<span class="badge b-gray">manager</span>' : '');
   const more = p.scopes.length > 2 ? `<span class="as">+${p.scopes.length - 2}</span>` : '';
   const asLabel = p.connection
     ? `<span class="as">via ${escapeHtml(p.connection.name || p.connection.host)} (${escapeHtml(p.connection.host)})</span>`
+    : opts.inManager ? '' // said once, on the manager
     : p.as
     ? `<span class="as">as ${actor && actor.addr === p.as ? 'itself' : escapeHtml(p.as)}</span>` : '';
-  const meta = p.revoked ? 'revoked'
+  const meta = p.revoked ? (p.manager ? 'cut off' : 'revoked')
     : p.expired ? `expired ${fmtDate(p.expiresAt)}`
     : `until ${fmtDate(p.expiresAt)}`;
   // Revoke a live status-tracked grant; forget the rest (revoked, expired,
   // or pre-status rows there's no bit to flip for).
   const canRevoke = !p.revoked && !p.expired && p.statusIdx != null;
   const act = canRevoke
-    ? `<button class="act revoke" data-i="${p.id}" data-act="revoke">Revoke</button>`
+    ? `<button class="act revoke" data-i="${p.id}" data-act="revoke">${p.manager ? 'Cut off' : 'Revoke'}</button>`
     : '';
   const who = opts.who ? `<span class="who">${escapeHtml(opts.who)}</span>` : '';
   // Revoke asks inline, in the design language — no browser confirm().
-  const confirming = ui.confirmPerm === p.id ? `<span class="permconfirm">
+  // A manager's row says what goes with it: every agent it connected.
+  const confirming = ui.confirmPerm !== p.id ? '' : p.manager ? `<span class="permconfirm">
+      <span class="pc-t">Cut off ${escapeHtml(p.as || 'this manager')} here? It and every agent it connected
+        stop working at this site within minutes.</span>
+      <button class="pc-go" data-i="${p.id}">Cut off</button>
+      <button class="pc-cancel">Cancel</button></span>` : `<span class="permconfirm">
       <span class="pc-t">Revoke this permission? It stops working within minutes, everywhere the site checks.</span>
       <button class="pc-go" data-i="${p.id}">Revoke</button>
-      <button class="pc-cancel">Cancel</button></span>` : '';
+      <button class="pc-cancel">Cancel</button></span>`;
   return `<div class="perm ${state}">${who}<span class="site">${escapeHtml(p.site)}</span>
     ${chips}${more} ${asLabel}<span class="meta">${meta}</span>${act}${confirming}</div>`;
 }
@@ -742,11 +766,114 @@ function wirePermActions(rootEl, rerender) {
       ui.confirmPerm = null;
       await reloadAccount();
       rerender();
-    } catch (e) { alert('Failed: ' + e.message); }
+    } catch (e) {
+      // In the row, never alert(): browsers suppress it.
+      const t = b.parentElement && b.parentElement.querySelector('.pc-t');
+      if (t) t.textContent = 'That did not work: ' + ((e && e.message) || e) + '. Try again.';
+    }
   };
   for (const b of rootEl.querySelectorAll('.pc-cancel')) b.onclick = (ev) => {
     ev.stopPropagation();
     ui.confirmPerm = null;
+    rerender();
+  };
+}
+
+// -------- managers and their agents (registry-api-v1 §5.7) --------
+// A manager is the grantee of a grant carrying the marker. It may hold one
+// such grant per site, and every one of them carries the same list of the
+// agents it connected — so a manager is ONE row, its agents listed once.
+function buildManagers(perms) {
+  const by = new Map();
+  for (const p of perms) {
+    if (!p.manager) continue;
+    const key = (p.by || '') + '\n' + (p.as || '');
+    if (!by.has(key)) by.set(key, { manager: p.as || '', owner: p.by || '', perms: [], agents: new Map() });
+    const m = by.get(key);
+    m.perms.push(p);
+    for (const a of p.agents) if (!m.agents.has(String(a.id))) m.agents.set(String(a.id), a);
+  }
+  return [...by.values()].map(m => ({
+    ...m,
+    agents: [...m.agents.values()].sort((a, b) => Date.parse(b.registered_at || 0) - Date.parse(a.registered_at || 0)),
+  }));
+}
+
+// One agent under a manager: who it is, when it was connected, and the one
+// thing to do with it. Cutting off asks in the row; a cut-off agent stays
+// listed, marked, with nothing left to do.
+function agentLineHtml(a, m) {
+  const id = String(a.id);
+  const when = a.registered_at ? 'connected ' + fmtDate(a.registered_at) : '';
+  const confirming = !a.revoked && ui.confirmAgent === id ? `<span class="permconfirm">
+      <span class="pc-t">Cut off ${escapeHtml(a.agent)}? It stops working within minutes, everywhere
+        ${escapeHtml(m.manager)} connected it. This can’t be undone.</span>
+      <button class="ac-go" data-agent="${escapeHtml(id)}">Cut off</button>
+      <button class="ac-cancel">Keep it</button></span>` : '';
+  return `<div class="perm magent${a.revoked ? ' revoked' : ''}" data-agent-row="${escapeHtml(id)}">
+    <span class="site">${escapeHtml(a.agent)}</span>
+    <span class="meta">${a.revoked ? (when ? when + ' · ' : '') + 'cut off' : when}</span>
+    ${a.revoked ? '' : `<button class="agentcut" data-agent="${escapeHtml(id)}">Cut off</button>`}${confirming}</div>`;
+}
+
+function managersHtml(perms) {
+  const managers = buildManagers(perms);
+  if (!managers.length) return '';
+  const several = new Set(managers.map(m => m.owner)).size > 1;
+  return `<div style="margin-bottom:20px" id="managers">
+    <div class="sechead"><span class="t">Managers</span><span class="x">services that connect agents for you</span></div>
+    <div class="card">${managers.map(m => {
+      const live = liveOf(m.perms).length > 0;
+      const agentsHtml = m.agents.length
+        ? `<div class="permtitle">ITS AGENTS</div>
+           <div class="permcol mgr-agents">${m.agents.map(a => agentLineHtml(a, m)).join('')}</div>`
+        : `<div class="mgr-empty" style="margin-bottom:12px">No agents connected yet.</div>`;
+      return `<div class="mgr${live ? '' : ' stopped'}" data-manager="${escapeHtml(m.manager)}">
+        <div class="mgr-head">
+          <span class="amono m-service">${escapeHtml((m.manager || '??').slice(0, 2))}</span>
+          <span class="amain">
+            <span class="alabel">${escapeHtml(m.manager)}${live ? '' : ' <span class="badge b-red">cut off</span>'}</span>
+            <span class="asub">${escapeHtml(BrowserIDScopeLabels.label(BrowserIDScopeLabels.MANAGE_AGENTS))}${
+              several ? ' · for ' + escapeHtml(m.owner) : ''}</span>
+          </span>
+        </div>
+        <div class="mgr-body">
+          ${live ? '' : `<div class="mgr-note">This manager is cut off, so none of its agents can act for you.</div>`}
+          ${agentsHtml}
+          <div class="permtitle">WHERE IT MAY ACT</div>
+          <div class="permcol">${m.perms.map(p => permLineHtml(p, null, { inManager: true })).join('')}</div>
+        </div>
+      </div>`;
+    }).join('')}</div>
+  </div>`;
+}
+
+function wireAgentActions(rootEl, rerender) {
+  for (const b of rootEl.querySelectorAll('.agentcut')) b.onclick = (ev) => {
+    ev.stopPropagation();
+    // First click arms the confirm in the row; .ac-go commits.
+    ui.confirmAgent = ui.confirmAgent === b.dataset.agent ? null : b.dataset.agent;
+    rerender();
+  };
+  for (const b of rootEl.querySelectorAll('.ac-go')) b.onclick = async (ev) => {
+    ev.stopPropagation();
+    const a = account.warrants.flatMap(w => w.agents || []).find(x => String(x.id) === b.dataset.agent);
+    if (!a) return;
+    b.disabled = true;
+    try {
+      await reg('POST', '/api/v1/agents/revoke', { id: a.id });
+      ui.confirmAgent = null;
+      await reloadAccount();
+      rerender();
+    } catch (e) {
+      b.disabled = false;
+      const t = b.parentElement && b.parentElement.querySelector('.pc-t');
+      if (t) t.textContent = 'That did not work: ' + ((e && e.message) || e) + '. Try again.';
+    }
+  };
+  for (const b of rootEl.querySelectorAll('.ac-cancel')) b.onclick = (ev) => {
+    ev.stopPropagation();
+    ui.confirmAgent = null;
     rerender();
   };
 }
@@ -879,7 +1006,7 @@ function renderMain() {
       <div class="sechead"><span class="t">${sec.title}</span><span class="x">${sec.explainer}</span></div>
       <div class="card">${sec.rows.map(a => actorRowHtml(a, perms)).join('')}${sharedFoot}</div>
     </div>`;
-  }).join('');
+  }).join('') + managersHtml(perms);
 
   // Inactive drawer: actors whose keys were all cut off. (Auto-demotion for
   // long-unused actors needs last-used data — bean lfpu.)
@@ -1005,11 +1132,13 @@ function renderMain() {
     }
   };
   wirePermActions($('sections'), renderMain);
+  wireAgentActions($('sections'), renderMain);
 }
 
 // -------- sites view --------
 function whoOf(p, actors, bp) {
   if (p.connection) return `Connected via ${p.connection.name || p.connection.host}`;
+  if (p.manager) return `${p.as}, a manager`;
   if (p.signing) return `Signs as you when ${p.signing.host} asks`;
   if (p.holder === '*') return 'You, from any device';
   if (bp && p.holder === bp + '.*') return 'You, from any browser';

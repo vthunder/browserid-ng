@@ -334,6 +334,9 @@
   };
 
   async function signJws(privateKey, claims) {
+    // The reserved manage: namespace: the one rule, in wallet-signer.js.
+    const why = WalletSigner.warrantRefusal(claims);
+    if (why) throw new Error('refusing to sign: ' + why);
     const payload = b64urlJson(claims);
     const sig = await Keystore.sign(privateKey, `${JWS_HDR}.${payload}`);
     return `${JWS_HDR}.${payload}.${sig}`;
@@ -2387,6 +2390,8 @@
       for (const sc of g.scopes) {
         if (!window.BrowserIDScopeLabels.valid(sc)) return null;
       }
+      // The reserved manage: namespace, across the whole list (core §5).
+      if (window.BrowserIDScopeLabels.reserved(g.scopes)) return null;
       grants.push({ audience: g.audience, scopes: g.scopes });
     }
     return { grants, message: typeof v.message === 'string' ? v.message.slice(0, 500) : null };

@@ -143,6 +143,112 @@
         }
       }
     },
+    "/api/v1/agents/register": {
+      "post": {
+        "operationId": "registerAgent",
+        "summary": "A manager connects one agent under a grant it holds",
+        "description": "Managed agents (registry API §5.7). A manager is the grantee of a warrant carrying the bare `manage:agents` scope. It registers one agent under that grant; the registry keeps one registration per (grantor, manager, agent), signs it, and gives it a bit on its status list. A live registration for the same three is returned again unchanged. No session: the body carries the manager's authentication cert as `device_cert`, and the `Proof` header (with a body hash) is signed by that cert's key. Call this on the host of the grant's `status.uri`. The registry holds which agents exist, never their limits, and may refuse any registration.",
+        "tags": ["managed agents"],
+        "parameters": [{ "$ref": "#/components/parameters/Proof" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["device_cert", "warrant", "agent"],
+                "properties": {
+                  "device_cert": { "type": "string", "description": "The manager's authentication cert (JWS); its identities contain the warrant's grantee." },
+                  "warrant": { "type": "string", "description": "The manager grant (JWS), as this registry holds it." },
+                  "agent": { "type": "string", "description": "The agent's exact identity. Not the grantor." }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The signed registration",
+            "content": { "application/json": { "schema": { "type": "object", "required": ["registration"], "properties": { "registration": { "type": "string", "description": "The registration (JWS), signed by the key that signs the status list. The agent presents it in its chain." } } } } }
+          },
+          "400": { "description": "`invalid_request`: malformed body, or `agent` is not an exact identity", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RegistryError" } } } },
+          "401": { "description": "`invalid_proof`: the Proof header is missing or does not verify", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RegistryError" } } } },
+          "403": { "description": "`forbidden`, reason `not_manager` (the cert does not name the grant's manager, or its holder is not covered) or `registration_refused`", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RegistryError" } } } },
+          "404": { "description": "`not_found`: this registry does not hold that warrant", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RegistryError" } } } },
+          "409": { "description": "`conflict`, reason `agent_revoked`: this agent was cut off or retired under this manager; a set bit is final", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RegistryError" } } } },
+          "422": { "description": "`invalid_cert` (the cert fails the validity bar) or `invalid_warrant`, reason `grant_not_live`, `not_passable` (no bare `manage:agents`), `as_scope` or `agent_is_grantor`", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RegistryError" } } } }
+        }
+      }
+    },
+    "/api/v1/agents/retire": {
+      "post": {
+        "operationId": "retireAgent",
+        "summary": "A manager retires a registration it made",
+        "description": "Managed agents (registry API §5.7). Sets the registration's status bit, for an agent removed at the manager. It cannot be undone and needs no live grant; a second retire is also a 204. Same lane as register: no session, the manager's authentication cert in the body, a `Proof` header signed by its key.",
+        "tags": ["managed agents"],
+        "parameters": [{ "$ref": "#/components/parameters/Proof" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["device_cert", "grantor", "manager", "agent"],
+                "properties": {
+                  "device_cert": { "type": "string", "description": "The manager's authentication cert (JWS); its identities contain `manager`." },
+                  "grantor": { "type": "string", "description": "The owner the agent acts for." },
+                  "manager": { "type": "string", "description": "The manager's identity." },
+                  "agent": { "type": "string", "description": "The agent's identity." }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": { "description": "Retired" },
+          "401": { "description": "`invalid_proof`", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RegistryError" } } } },
+          "403": { "description": "`forbidden`, reason `not_manager`", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RegistryError" } } } },
+          "404": { "description": "`not_found`: no registration for those three", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RegistryError" } } } },
+          "422": { "description": "`invalid_cert`: the cert fails the validity bar", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RegistryError" } } } }
+        }
+      }
+    },
+    "/api/v1/agents/revoke": {
+      "post": {
+        "operationId": "revokeAgent",
+        "summary": "The owner cuts off one agent",
+        "description": "Managed agents (registry API §5.7). Sets one agent's status bit, by the `id` from the `agents` list of `GET /api/v1/warrants`. It cannot be undone; a second call is also a 204. Session lane: a registry session token plus a `Proof` header signed by the session's key. Revoking the manager's warrant instead stops the manager and every agent under it at that audience, and keeps the registrations.",
+        "tags": ["managed agents"],
+        "security": [{ "registrySession": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/Proof" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "required": ["id"], "properties": { "id": { "type": "integer", "description": "The registration's id, from `agents`." } } } } }
+        },
+        "responses": {
+          "204": { "description": "Cut off" },
+          "401": { "description": "`invalid_session` or `invalid_proof`", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RegistryError" } } } },
+          "404": { "description": "`not_found`: no such registration on this account", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RegistryError" } } } }
+        }
+      }
+    },
+    "/api/v1/warrants": {
+      "get": {
+        "operationId": "listWarrants",
+        "summary": "The owner's grants, with the agents under each manager",
+        "description": "Registry API §5.4. Lists the warrants recorded for the signed-in account. Session lane: a registry session token plus a `Proof` header signed by the session's key. A row whose scopes carry `manage:agents` also carries `agents` (§5.7): the registrations for that row's grantor and grantee. Every row for the same pair carries the same list; it is present when empty, stays on a revoked row, and is absent on every other row.",
+        "tags": ["managed agents"],
+        "security": [{ "registrySession": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/Proof" }],
+        "responses": {
+          "200": {
+            "description": "The account's warrants",
+            "content": { "application/json": { "schema": { "type": "object", "required": ["warrants"], "properties": { "warrants": { "type": "array", "items": { "$ref": "#/components/schemas/WarrantRow" } } } } } }
+          },
+          "401": { "description": "`invalid_session` or `invalid_proof`", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RegistryError" } } } }
+        }
+      }
+    },
     "/.well-known/browserid": {
       "get": {
         "operationId": "supportDocument",
@@ -205,6 +311,18 @@
     }
   },
   "components": {
+    "securitySchemes": {
+      "registrySession": { "type": "http", "scheme": "bearer", "description": "A registry session token (registry API §4), sent with a `Proof` header signed by the session's key." }
+    },
+    "parameters": {
+      "Proof": {
+        "name": "Proof",
+        "in": "header",
+        "required": true,
+        "schema": { "type": "string" },
+        "description": "A request proof (registry API §4.4): a JWS over the method, the URL and a hash of the body, signed by the session's key or, on a manager's call, by the key of the carried cert."
+      }
+    },
     "responses": {
       "RateLimited": {
         "description": "Rate limit exceeded (300 requests per minute per client IP). Wait Retry-After seconds, then self-throttle on the RateLimit headers.",
@@ -333,6 +451,43 @@
           }
         }
       },
+      "ManagedAgent": {
+        "type": "object",
+        "required": ["id", "agent", "registered_at", "revoked", "status"],
+        "properties": {
+          "id": { "type": "integer", "description": "Pass to POST /api/v1/agents/revoke." },
+          "agent": { "type": "string", "description": "The agent's identity." },
+          "registered_at": { "type": "string", "format": "date-time" },
+          "revoked": { "type": "boolean", "description": "The agent's bit is set: cut off by the owner or retired by the manager. Final." },
+          "status": { "$ref": "#/components/schemas/StatusRef" }
+        }
+      },
+      "WarrantRow": {
+        "type": "object",
+        "description": "One recorded warrant. Fields beyond these are described in the registry API spec (§5.4).",
+        "required": ["id", "grantor", "grantee", "audience", "scopes", "revoked"],
+        "properties": {
+          "id": { "type": "integer" },
+          "grantor": { "type": "string" },
+          "grantee": { "type": "string", "description": "On a manager's row, the manager." },
+          "audience": { "type": "string" },
+          "scopes": { "type": "array", "items": {}, "description": "Scope entries as signed: a name, or an object with a name and parameters." },
+          "status": { "$ref": "#/components/schemas/StatusRef" },
+          "revoked": { "type": "boolean" },
+          "expires_at": { "type": "string", "format": "date-time" },
+          "agents": { "type": "array", "items": { "$ref": "#/components/schemas/ManagedAgent" }, "description": "Only on a row whose scopes carry `manage:agents`: the agents registered under this row's grantor and grantee." }
+        }
+      },
+      "RegistryError": {
+        "type": "object",
+        "description": "Registry API errors (§7), in the shape of RFC 6749 §5.2.",
+        "required": ["error"],
+        "properties": {
+          "error": { "type": "string", "description": "e.g. invalid_request, invalid_proof, invalid_cert, invalid_warrant, forbidden, not_found, conflict" },
+          "error_description": { "type": "string", "description": "Diagnostic; do not parse." },
+          "reason": { "type": "string", "description": "Stable machine reason, e.g. not_manager, not_passable, agent_revoked. Treat an unknown reason as the bare error." }
+        }
+      },
       "ErrorResponse": {
         "type": "object",
         "required": ["error"],
@@ -354,6 +509,7 @@
   "tags": [
     { "name": "verification", "description": "Assertion/record verification and revocation checks for relying parties" },
     { "name": "discovery", "description": "Protocol discovery documents" },
+    { "name": "managed agents", "description": "A manager connects agents under an owner's grant; the owner lists them and cuts them off (registry API §5.7)" },
     { "name": "demo", "description": "Public demo surfaces" }
   ]
 }

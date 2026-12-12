@@ -7,7 +7,7 @@ priority: normal
 tags:
     - browserid-ng
 created_at: 2026-11-13T12:38:33Z
-updated_at: 2026-12-12T00:48:09Z
+updated_at: 2026-12-12T00:59:45Z
 ---
 
 Design draft: docs/plans/2026-11-13-managed-agents-design-draft.md
@@ -24,8 +24,8 @@ Build plan: docs/plans/2026-12-12-managed-agents-build-plan.md (decisions for th
 - [x] 1 core: objects, typed parser, chain verification (browserid_core::chain; ChainPresentation beside AccessPresentation)
 - [x] 2 verifier, rp, hosted /verify
 - [x] 3 registry: register, retire, list, revoke
-- [ ] 4 account page and label
+- [x] 4 account page and label (not seen in a browser; packaged native wallet has no label table, so it refuses manage:agents until one is bundled)
 - [x] 5 holders: agent presents a chain; manager helper
-- [ ] 6 sbo: chain in write authorization
+- [ ] 6 sbo: chain in write authorization (built in ~/src/sbo, uncommitted: Cargo.toml has a temporary [patch] to the local checkout; swap for a pinned rev after browserid-ng is pushed. Changes consensus rules with no activation height: upgrade every daemon first. Registry key rule differs from the web verifier for hosted tenants.)
 - [ ] 7 browserid-pay on the new core
 - [ ] 8 notify the person on registration
