@@ -948,6 +948,7 @@
           sboSign: options.sboSign || false,
           provisionEmail: options.provisionEmail || null,
           parent: options.parent || null,
+          email: options.email || null,
           acceptedFallbacks: options.acceptedFallbacks || null,
           fedcm: fedcmAvailable()
         };

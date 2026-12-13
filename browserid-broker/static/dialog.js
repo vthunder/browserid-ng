@@ -2699,6 +2699,11 @@
       : (state.kind === 'provision' && state.request && typeof state.request.identity === 'string'
           && /^[^@\s]+@[^@\s]+$/.test(state.request.identity)) ? state.request.identity.toLowerCase() : null;
     state.acceptedFallbacks = normalizeAcceptedFallbacks(p.acceptedFallbacks);
+    // The site asked for one address (`request("login", { email })`): drive
+    // that identity straight through instead of showing the chooser. A hint
+    // only picks; the person still signs in as it.
+    state.loginHint = (state.kind === 'login' && typeof p.email === 'string' && /^[^@\s]+@[^@\s]+$/.test(p.email.trim()))
+      ? p.email.trim().toLowerCase() : null;
   }
 
   // Communication with parent window
@@ -3203,7 +3208,8 @@
       state.sboSign = normalizeSboSign(opts.sboSign);
       state.provisionEmail = opts.provisionEmail || null;
       state.parentHint = (typeof opts.parent === 'string' && /^[^@\s]+@[^@\s]+$/.test(opts.parent)) ? opts.parent.toLowerCase() : null;
-      state.loginHint = params.get('login_hint') || null;
+      state.loginHint = params.get('login_hint')
+        || ((typeof opts.email === 'string' && /^[^@\s]+@[^@\s]+$/.test(opts.email.trim())) ? opts.email.trim().toLowerCase() : null);
       state.acceptedFallbacks = normalizeAcceptedFallbacks(opts.acceptedFallbacks);
       maybeShowFedcmOptin(!!opts.fedcm);
       document.querySelectorAll('.rp-name').forEach(el => {
