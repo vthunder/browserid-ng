@@ -144,6 +144,13 @@ test.describe('Paired agent provisioning (74u1)', () => {
     expect(result.grants.length).toBe(1);
     expect(result.grants[0].audience).toBe('https://notes.example.com');
     expect(result.grantsDenied).toBeUndefined();
+    // Signed in the current format: v1 is retired and agents refuse it (a
+    // person's grant to a manager was v1 until 2026-12-14).
+    const warrant = JSON.parse(Buffer.from(result.grants[0].grant.split('~')[0].split('.')[1], 'base64url').toString());
+    expect(warrant.typ).toBe('browserid-warrant-v2');
+    expect(warrant.binding).toEqual([{ kind: 'holder', matcher: expect.any(String) }]);
+    expect(warrant.holder).toBeUndefined();
+    expect(warrant.status).toEqual({ uri: expect.any(String), idx: expect.any(Number) });
   });
 
   test('deny → the agent bootstrap rejects', async ({ page, request }) => {

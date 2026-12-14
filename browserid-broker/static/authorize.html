@@ -1127,10 +1127,13 @@ async function storeIssuedPair(issuer, email, keys, certs) {
 async function signDeviceWarrant(config, grantor, grantee, holder, audience, scopes, statusRef) {
   // grantor = attributed identity (the config cert is authoritative for it);
   // grantee = the actor. Equal for an as-you grant; distinct for delegation.
-  const claims = { typ: 'browserid-warrant-v1', iat: nowS(), exp: nowS() + 90*24*3600,
-    grantor, grantee, holder, audience };
+  // v2 (v1 is retired and agents refuse it): the holder matcher goes in the
+  // binding, and a status ref is required, so no ref means no grant rather
+  // than one nobody can withdraw.
+  if (!statusRef) throw new Error(`no withdrawal slot was allocated for ${audience}; nothing was signed`);
+  const claims = { typ: 'browserid-warrant-v2', iat: nowS(), exp: nowS() + 90*24*3600,
+    grantor, grantee, binding: [{ kind: 'holder', matcher: holder }], audience, status: statusRef };
   if ((scopes || []).length) claims.scopes = scopes;
-  if (statusRef) claims.status = statusRef;
   // The one web-wallet signer (common/js/wallet-signer.js), same as the dialog.
   return window.WalletSigner.signJws(config.privateKey, claims);
 }

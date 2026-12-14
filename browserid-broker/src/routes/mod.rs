@@ -435,7 +435,7 @@ where
 /// hash to paste here.
 const INLINE_SCRIPT_HASHES: &[&str] = &[
     "'sha256-qqEXA0mfVw8EZRpIeZZD5uoRDCiK6nXaddhLbJ0Yj7Y='", // account.html
-    "'sha256-5CCVBhp/LfP2F26F0+iFjZovf18lF5afSyHesL+TecE='", // authorize.html
+    "'sha256-1tcMnag3ZKAv8aouNAmgKvxeAX2KsNMg7v+Rj5YWHlM='", // authorize.html
     "'sha256-G4oi3bLz5ik1UbKw/WQ58w5lgIkDm2cZvadI7fUL0eQ='", // consent.html
     "'sha256-BsrrX7K7ju9+1BRkiBPUrOiGM3NRGzylCP/gwg5h22Y='", // /sign_in (SIGN_IN_HTML)
 ];
