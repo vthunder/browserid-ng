@@ -73,3 +73,11 @@ test('a page with no label table must not sign the marker', async () => {
   await assert.rejects(S.signJws({}, warrant(['manage:agents'])), /no label/);
   assert.match(await S.signJws({}, warrant(['login'])), /\.sig$/);
 });
+
+test('a paymaster grant reads in plain words', () => {
+  assert.equal(L.label({ scope: 'pay:charge', cap: { amount: '200', currency: 'USD', window: 'P1M' } }),
+    'pay for your deals when the work is done, never more than $200.00 every month');
+  assert.equal(L.label('pay:read'), 'see your balance and anything that needs you');
+  assert.equal(L.label('pay:fund'), 'add test credit to your account');
+  assert.equal(L.label({ scope: 'pay:x402', cap: { amount: '5', currency: 'USD' } }), 'spend up to $5.00 in total over x402');
+});
