@@ -79,5 +79,7 @@ test('a paymaster grant reads in plain words', () => {
     'pay for your deals when the work is done, never more than $200.00 every month');
   assert.equal(L.label('pay:read'), 'see your balance and anything that needs you');
   assert.equal(L.label('pay:fund'), 'add test credit to your account');
+  assert.equal(L.label('record:write'), 'make and carry out deals for you');
+  assert.equal(L.label('record:read'), 'see your deals');
   assert.equal(L.label({ scope: 'pay:x402', cap: { amount: '5', currency: 'USD' } }), 'spend up to $5.00 in total over x402');
 });
