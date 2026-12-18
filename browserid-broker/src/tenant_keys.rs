@@ -1,7 +1,7 @@
 //! Custodial tenant signing keys, sealed at rest (bean g5qt).
 //!
-//! Each hosted-primary tenant gets its own Ed25519 keypair; the public half
-//! is published in the tenant's `_browserid` DNSSEC record, the private half
+//! Each hosted-primary tenant gets its own ML-DSA-44 keypair; the hash of the
+//! public half is published in the tenant's `_browserid` DNSSEC record, the private half
 //! lives in the broker's database sealed with XChaCha20-Poly1305 under a
 //! deployment secret (`TENANT_KEYSTORE_KEY`, 64 hex chars = 32 bytes,
 //! declared in sandmill-infra's `id.env.age`). Sealing keeps a database
@@ -48,7 +48,7 @@ impl KeystoreKey {
         Ok((public, sealed))
     }
 
-    /// Seal a 32-byte Ed25519 seed for the given tenant domain.
+    /// Seal a 32-byte ML-DSA-44 seed for the given tenant domain.
     pub fn seal(&self, domain: &str, seed: &[u8; 32]) -> Result<String, String> {
         let cipher = XChaCha20Poly1305::new((&self.0).into());
         let mut nonce_bytes = [0u8; 24];

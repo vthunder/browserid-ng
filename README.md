@@ -169,7 +169,7 @@ Onboard at [browserid.me/domains](https://browserid.me/domains); design in
 
 | Crate / dir | What it is |
 |---|---|
-| **browserid-core** | Protocol primitives — Ed25519 keys, JWT/JWS, **device / access / config certs** (`device.rs`), assertions, warrants, status lists, DNSSEC-first discovery |
+| **browserid-core** | Protocol primitives — typed keys (ML-DSA-44; RSA-3072-PSS for browser keys), JWT/JWS, **device / access / config certs** (`device.rs`), assertions, warrants, status lists, DNSSEC-first discovery |
 | **browserid-broker** | IdP + hosted broker: human auth (passwordless email), **device-cert issuance (both purposes) + the access-cert mint API**, consent + the warrant registry, revocation, and the hosted `/verify` endpoint |
 | **browserid-registrar** | The hosted broker's warrant surface — consent, warrant **registry / status-list authoring** (the warrant itself is signed client-side by the user's config cert, not here) |
 | **browserid-agent** | Agent-side library + CLI — obtain an agent device cert, mint access certs headlessly, request warrants, present the bundle |
@@ -187,7 +187,7 @@ Onboard at [browserid.me/domains](https://browserid.me/domains); design in
 ## The agent model in one picture
 
 ```
-DNS  _browserid.acme.com  (Ed25519, DNSSEC)              ← trust root
+DNS  _browserid.acme.com  (key hashes, DNSSEC)            ← trust root
   └─ acme.com IdP  issues, per device (never seen by the RP):
        • auth cert     purpose=authentication, holder=agents.k3n9, identities=[dan+researcher@acme.com]
        • config cert   purpose=authorization                        (signs warrants)
@@ -231,7 +231,7 @@ printed to the terminal (production wires up a real email sender).
 |----------|---------|-------------|
 | `BROKER_PORT` | `3000` | HTTP port |
 | `BROKER_DOMAIN` | `localhost:3000` | Public domain for certificates |
-| `BROKER_KEY_FILE` | `broker-key.json` | Ed25519 keypair file |
+| `BROKER_KEY_FILE` | `broker-key.json` | The broker's ML-DSA-44 keypair file |
 | `DATABASE_PATH` | `browserid.db` | SQLite database file |
 | `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL` (+ `SMTP_PORT`=465, `SMTP_FROM_NAME`) | unset | Outbound mail. All four required for the SMTP sender; without them a loopback `BROKER_DOMAIN` prints codes to stdout, and any other domain **refuses to start** |
 | `EMAIL_SENDER` | unset | `console` forces the stdout sender (codes in the log) on a non-loopback domain — dev only |
@@ -303,17 +303,18 @@ audience)` and attributes the action to the grantor. See
 
 ### DNS-based key discovery (divergence from original BrowserID)
 
-Keys are discovered from **DNS TXT records with DNSSEC validation**, not
-`.well-known` HTTP. `.well-known` is still consulted — but only for endpoint
-discovery, never as a source of trusted keys (no downgrade).
+Keys are trusted from **DNS TXT records with DNSSEC validation**, not
+`.well-known` HTTP. The record holds hashes of the issuer's keys; the keys
+themselves (ML-DSA-44) come with the `.well-known` support document and
+count only when their hash is in the record (no downgrade).
 
 ```
-_browserid.example.com TXT "v=browserid1; public-key-algorithm=Ed25519; public-key=<base64url>; host=idp.example.com"
+_browserid.example.com TXT "v=browserid2; key=sha256:<base64url hash of the key>; host=idp.example.com"
 ```
 
 | Aspect | Original spec | browserid-ng |
 |--------|---------------|--------------|
-| Key location | `https://<domain>/.well-known/browserid` | `_browserid.<domain>` TXT record |
+| Key location | `https://<domain>/.well-known/browserid` | Key hashes in the `_browserid.<domain>` TXT record; keys in the support document |
 | Trust anchor | HTTPS/TLS certificate | DNSSEC |
 | No-primary email | (n/a) | Broker / RP-selected fallback IdP |
 

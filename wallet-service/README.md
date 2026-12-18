@@ -28,7 +28,7 @@ is a remote connector.
   fail-closed (revoked login ⇒ the connection is burned; unreachable ⇒ refused
   for now). `/account` lists a tenant's connected clients and disconnects
   them all in one click.
-- **Custody**: per-tenant Ed25519 device keys, AES-256-GCM envelope under a
+- **Custody**: per-tenant ML-DSA-44 device keys, AES-256-GCM envelope under a
   KEK held outside the database (`EnvKeyWrapper`; swap for a KMS behind the
   same interface). The wallet holds **authentication-purpose material only**:
   warrants are still signed by the user's config cert in their own browser at

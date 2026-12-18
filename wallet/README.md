@@ -19,7 +19,7 @@ which is now reference material. What changed from the prototype:
   login is gone.
 - **Keychain-gated key custody.** State is encrypted at rest with Electron
   `safeStorage` (macOS: key held in the login keychain), replacing the
-  plaintext 0600 JSON. Ed25519 signing stays in software — Secure Enclave is
+  plaintext 0600 JSON. Signing (RSA-3072-PSS) stays in software — Secure Enclave is
   P-256-only, so enclave custody is a protocol-suite question (bean hd63),
   not a wallet setting.
 - **Registry API client.** Approvals inbox, warrant status-ref allocation,
@@ -42,7 +42,7 @@ which is now reference material. What changed from the prototype:
   allocated status ref) + `/access/mint` + assertion → 4-object presentation.
 - `src/registry.js` — registry API client: token exchange, request proofs,
   inbox watch, warrant allocation/registration.
-- `src/crypto.js` — Ed25519/JWS matching the protocol + the
+- `src/crypto.js` — RSA-3072-PSS keys and JWS matching the protocol + the
   `browserid-registry-proof-v1` request proof.
 - `src/store.js` — safeStorage-encrypted state.
 - `src/server.js` — localhost bridge for the extension

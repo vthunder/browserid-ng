@@ -1,5 +1,10 @@
 # browserid-ng ↔ Mozilla BrowserID — Divergence Analysis
 
+> **Out of date on keys (2026-12):** this review predates protocol v2. Where it
+> says Ed25519, `ed25519:` keys or `v=browserid1` records, the protocol now
+> uses typed keys (ML-DSA-44; RSA-3072-PSS for browser keys) and `v=browserid2`
+> records holding key hashes. See `browserid-ng-protocol.md`.
+>
 > **STATUS: DRAFT / WIP.** Phase 1–2 output of bean `browserid-ng-v9rz`
 > (review Mozilla id-specs → document divergences → decide keep/reconcile →
 > author canonical spec). The Phase 1–2 catalog below is the *review record*;

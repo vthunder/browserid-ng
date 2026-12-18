@@ -7,7 +7,7 @@ an agent signs in as *itself*, acting for a human, within scopes the human
 approved and can revoke.
 
 A faithful Node port of the Rust `browserid-agent` crate: same wire formats, same
-Ed25519/JWS signing (cross-checked byte-for-byte against `browserid-core`). No
+ML-DSA-44/JWS signing (cross-checked byte-for-byte against `browserid-core`). No
 Rust, no shelling out.
 
 ## Install
@@ -16,7 +16,7 @@ Rust, no shelling out.
 npm install @browserid-ng/agent
 ```
 
-Node 18+. Ed25519 via `node:crypto`.
+Node 24.7+. ML-DSA-44 via `node:crypto`.
 
 ## Use
 
