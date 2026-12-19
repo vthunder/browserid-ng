@@ -660,10 +660,10 @@ fn approver_owns_identity(state: &Arc<RegistrarState>, user: &AuthedUser, id: &s
         return true;
     }
     if let Some((local, domain)) = browserid_core::identity::email_parts(id) {
-        if let Some((base_local, tag)) = local.split_once('+') {
+        if let Some((base_local, _)) = local.split_once('+') {
             let base = format!("{base_local}@{domain}");
             return state.host.owns_verified_email(user.user_id, &base).unwrap_or(false)
-                && agent_name_allowed(tag, &base, &state.domain);
+                && agent_name_allowed(&local, &base, &state.domain);
         }
     }
     false

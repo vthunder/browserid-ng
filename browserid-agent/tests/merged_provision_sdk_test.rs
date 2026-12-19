@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, RwLock};
 
-use browserid_agent::{request_provision, GrantRequest};
+use browserid_agent::{request_provision, request_provision_as_itself, GrantRequest};
 use browserid_broker::{
     routes, AppState, EmailSender, InMemorySessionStore, InMemoryUserStore,
 };
@@ -237,4 +237,75 @@ async fn sdk_merged_provision_roundtrip() {
     assert_eq!(verified.grantee, AGENT, "acted by the agent");
     assert_eq!(verified.holder.as_str(), holder);
     assert_eq!(verified.scopes, vec!["action:post".to_string()]);
+}
+
+/// A service with an address of its own: the request names it, and the
+/// warrant has it as its own authority. The owner is nowhere in it.
+#[tokio::test]
+async fn sdk_provisions_a_service_that_acts_as_itself() {
+    let (base, idp_key, sender, store) = start_broker().await;
+    let http = reqwest::Client::new();
+    let session = create_user(&base, &sender, &http).await;
+    let cookie = format!("browserid_session={session}");
+    let grants = [GrantRequest { audience: AUDIENCE.into(), scopes: vec!["action:post".into()] }];
+    let pending = request_provision_as_itself(&base, AGENT, Some("services"), &grants, Some("Poster"), None).await.expect("request");
+
+    let csrf = http
+        .get(format!("{base}/wsapi/session_context"))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()["csrf_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let post = async |path: &str, mut body: Value| -> Value {
+        body["csrf"] = json!(csrf);
+        body["code"] = json!(pending.code);
+        http.post(format!("{base}{path}")).header("cookie", &cookie).json(&body).send().await.unwrap().json().await.unwrap()
+    };
+    // What the approval page decides its screens from.
+    let info = post("/agent-provision/info", json!({})).await;
+    assert_eq!((info["grantee"].as_str(), info["grantor"].as_str()), (Some(AGENT), Some("self")), "{info}");
+
+    let named = json!({ "identity_email": DELEGATOR, "identity_mode": "handle", "handle": "alice+poster" });
+    let prep = post("/agent-provision/prepare", named.clone()).await;
+    assert_eq!(prep["agent_email"], AGENT, "{prep}");
+    let holder = prep["holder"].as_str().unwrap();
+    let config_kp = KeyPair::generate();
+    let config_cert = DeviceCert::create(
+        base.trim_start_matches("http://"),
+        &config_kp.public_key(),
+        Purpose::Authorization,
+        Holder::new("br.main").unwrap(),
+        vec![DELEGATOR.to_string()],
+        Duration::days(90),
+        &idp_key,
+        None,
+    )
+    .unwrap();
+    record_config_cert(&store, DELEGATOR, &config_cert);
+    let complete = |grantor: &str| {
+        let status = StatusRef { uri: prep["status_uri"].as_str().unwrap().into(), idx: prep["grants"][0]["status_idx"].as_u64().unwrap() };
+        let matcher = HolderMatcher::new(holder).unwrap();
+        let warrant = Warrant::create(grantor, AGENT, matcher, AUDIENCE, vec!["action:post".into()], Duration::days(90), &config_kp, Some(status)).unwrap();
+        let mut body = named.clone();
+        body["approve"] = json!(true);
+        body["warrants"] = json!([warrant.encoded()]);
+        body["config_cert"] = json!(config_cert.encoded());
+        body
+    };
+    // On the owner's behalf is refused, as the request asked.
+    let refused = post("/agent-provision/complete", complete(DELEGATOR)).await;
+    assert_ne!(refused["success"], true, "{refused}");
+    let done = post("/agent-provision/complete", complete(AGENT)).await;
+    assert_eq!(done["success"], true, "{done}");
+
+    let mut agent = pending.wait().await.expect("wait").into_agent().expect("into_agent");
+    let bundle = agent.assertion_for(AUDIENCE).await.expect("assertion_for");
+    let verified = AccessPresentation::parse(&bundle).unwrap().verify(AUDIENCE, |_| Ok(idp_key.public_key())).expect("verifies");
+    assert_eq!((verified.email.as_str(), verified.grantee.as_str()), (AGENT, AGENT));
 }

@@ -153,6 +153,38 @@ test.describe('Paired agent provisioning (74u1)', () => {
     expect(warrant.status).toEqual({ uri: expect.any(String), idx: expect.any(Number) });
   });
 
+  test('a service that names its own address and acts as itself (6hgn)', async ({ page, request }) => {
+    test.setTimeout(90000);
+    const { email, pass } = await createAccount(request);
+    await signIn(page, email, pass);
+    const [local, domain] = email.split('@');
+    const service = `${local}+paymaster@${domain}`;
+    const pending = await requestProvision(baseUrl, {
+      grants: [{ audience: 'https://record.example.com', scopes: ['record:write'] }],
+      label: 'Paymaster',
+      grantee: service,
+      grantor: 'self',
+    });
+
+    await page.goto(pending.verificationUriComplete);
+    await expect(page.locator('#provision')).toContainText('Is this your agent?');
+    await page.click('#pv-match');
+    await expect(page.locator('#provision')).toContainText(service);
+    await page.click('#pv-approve');
+    await expect(page.locator('#provision')).toContainText('Meet Paymaster', { timeout: 20000 });
+    await page.click('#pv-toperm');
+    // Nothing to choose: it acts for nobody else.
+    await expect(page.locator('#provision')).toContainText('itself only');
+    await expect(page.locator('#pv-ob')).toHaveCount(0);
+    await page.click('#pv-approve');
+    await expect(page).toHaveURL(/\/account/, { timeout: 20000 });
+
+    const result = await pending.wait();
+    expect(result.credential.identity).toBe(service);
+    const warrant = JSON.parse(Buffer.from(result.grants[0].grant.split('~')[0].split('.')[1], 'base64url').toString());
+    expect([warrant.grantor, warrant.grantee]).toEqual([service, service]);
+  });
+
   test('deny → the agent bootstrap rejects', async ({ page, request }) => {
     test.setTimeout(60000);
     const { email, pass } = await createAccount(request);

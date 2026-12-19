@@ -196,6 +196,35 @@ pub async fn request_provision(
     message: Option<&str>,
     grantor: Option<&str>,
 ) -> Result<PendingProvision> {
+    start_provision(broker, handle, namespace, grants, label, message, grantor, None).await
+}
+
+/// As [`request_provision`], for a service with an address of its own:
+/// `identity` is the full `<owner>+<name>@<domain>`, which only `<owner>` can
+/// approve and nobody can change while approving, and the warrants name it as
+/// its own authority (grantor == grantee).
+pub async fn request_provision_as_itself(
+    broker: &str,
+    identity: &str,
+    namespace: Option<&str>,
+    grants: &[GrantRequest],
+    label: Option<&str>,
+    message: Option<&str>,
+) -> Result<PendingProvision> {
+    start_provision(broker, None, namespace, grants, label, message, Some("self"), Some(identity)).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn start_provision(
+    broker: &str,
+    handle: Option<&str>,
+    namespace: Option<&str>,
+    grants: &[GrantRequest],
+    label: Option<&str>,
+    message: Option<&str>,
+    grantor: Option<&str>,
+    grantee: Option<&str>,
+) -> Result<PendingProvision> {
     let http = no_proxy_client();
     let device_key = KeyPair::generate();
     let mut body = serde_json::json!({
@@ -216,6 +245,9 @@ pub async fn request_provision(
     }
     if let Some(g) = grantor {
         body["grantor"] = serde_json::json!(g);
+    }
+    if let Some(g) = grantee {
+        body["grantee"] = serde_json::json!(g);
     }
     let broker = broker.trim_end_matches('/').to_string();
     let response = http

@@ -829,7 +829,9 @@ async function showProvisionApproval(code) {
   const granteePin = (info.grantee || '').trim().toLowerCase();
   const grantorPin = (((info.grantor || '*').trim()) || '*').toLowerCase();
   const requested = ((info.requested_names || [])[0] || '').toLowerCase();
-  const concreteGrantor = grantorPin !== '*';
+  // `self` names no address: it pins the agent about to be made as its own
+  // authority, and the permission screen then offers nothing else.
+  const concreteGrantor = grantorPin !== '*' && grantorPin !== 'self';
   const concreteGrantee = !!granteePin && granteePin !== '*';
 
   pv = {
