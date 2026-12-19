@@ -10,15 +10,18 @@ use browserid_core::DnssecStatus;
 use tokio::io::AsyncWriteExt;
 
 /// A domain with no record is never "insecure": it is an authenticated
-/// denial (here, only under the offline test switch) or, with no attester
-/// to ask, a hard reject.
+/// denial (always, under the offline test switch; on the network, when the
+/// attester answers) or, when nothing proves the denial, a hard reject.
 #[tokio::test]
 async fn test_lookup_nonexistent_returns_valid_status() {
     let fetcher = DnsFetcher::new().unwrap();
     let result = fetcher.lookup("thisdomain.doesnotexist.invalid").await;
     assert!(result.record.is_none());
-    let expected = if browserid_broker::dns_fetcher::offline_for_tests() { DnssecStatus::Secure } else { DnssecStatus::Bogus };
-    assert_eq!(result.dnssec_status, expected);
+    if browserid_broker::dns_fetcher::offline_for_tests() {
+        assert_eq!(result.dnssec_status, DnssecStatus::Secure);
+    } else {
+        assert!(matches!(result.dnssec_status, DnssecStatus::Secure | DnssecStatus::Bogus), "{:?}", result.dnssec_status);
+    }
 }
 
 /// Test that fetcher can be created with default resolver

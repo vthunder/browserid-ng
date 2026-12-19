@@ -1,5 +1,10 @@
 # @browserid-ng/agent changelog
 
+## 2.1.1
+
+README only: the signing algorithm is ML-DSA-44 and Node 24.7 or later is
+needed, as since 2.0.0. No code change.
+
 ## 2.1.0
 
 Managed agents (protocol §5, §7.7): `AgentManager` registers agents at an

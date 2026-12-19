@@ -36,6 +36,15 @@ struct Live {
     idp: KeyPair,
 }
 
+/// Every `_browserid` lookup answers as an authenticated denial, off the
+/// network (`browserid_dnssec::OFFLINE_DNS_ENV`, read once per process): the
+/// test domains (gmail.com, example.com) must read as having no issuer of
+/// their own, whatever a resolver would say and whether one can be reached.
+fn offline_dns() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| std::env::set_var(browserid_dnssec::OFFLINE_DNS_ENV, "1"));
+}
+
 async fn live_broker() -> Live {
     live_broker_with(|_| {}).await
 }
@@ -44,6 +53,8 @@ async fn live_broker() -> Live {
 async fn live_broker_with(
     adjust: impl FnOnce(&mut AppState<InMemoryUserStore, InMemorySessionStore, MockEmailSender>),
 ) -> Live {
+    offline_dns();
+    assert!(browserid_dnssec::offline_for_tests(), "this test must not reach a resolver");
     let keypair = KeyPair::generate();
     let idp = keypair.clone();
     // 127.0.0.1 (not "localhost") end to end, so the server's own well-known
