@@ -1430,8 +1430,9 @@ A conforming implementation MUST uphold all of these:
     as a link in a presentation, never in admission.
 17. A registration is valid under any grant from its `grantor` to its
     `manager` whose `status.uri` equals its own. It names no grant and no
-    audience; there is one per (`grantor`, `manager`, `grantee`); its bit,
-    once set, is never cleared.
+    audience; one is live per (`grantor`, `manager`, `grantee`); its bit,
+    once set, is never cleared. A registry may sign a new one, with a new
+    bit, for a triple whose registration was revoked.
 18. **Depth is one.** A verifier MUST reject a presentation with more than
     one link. An agent record is signed by the root's grantee, narrows the
     root's scope entries (§5), and passes nothing on.

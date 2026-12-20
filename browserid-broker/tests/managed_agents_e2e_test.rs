@@ -545,12 +545,13 @@ async fn revoking_the_manager_grant_cuts_off_its_agents() {
     assert!(matches!(&e, AgentError::Registry { status: 422, reason } if reason.contains("grant_not_live")), "{e:?}");
 }
 
-/// The manager retires an agent it registered: refused from then on, and
-/// that agent is not registered under this manager again. The manager names
+/// The manager retires an agent it registered: what it held is refused from
+/// then on. Registered again, the agent gets a new registration on a new
+/// index, and the retired one stays refused. The manager names
 /// the agent with its domain in another case throughout: the registry keys
 /// on the normalized form, and the agent holds what the registry signed.
 #[tokio::test]
-async fn a_retired_agent_is_refused_and_cannot_be_registered_again() {
+async fn a_retired_agent_is_refused_and_registered_again_starts_afresh() {
     let w = world().await;
     let l = &w.l;
     let mut a = agent(l, "buyer-3@example.com").await;
@@ -575,11 +576,25 @@ async fn a_retired_agent_is_refused_and_cannot_be_registered_again() {
     }
     assert_eq!(w.agent_row(&a.email).await["revoked"], true);
 
-    // Registering it again: 409 agent_revoked, however the address is typed.
-    for name in [a.email.as_str(), as_typed] {
-        let e = w.manager.register(&l.base, AUD, name).await.unwrap_err();
-        assert!(matches!(&e, AgentError::Registry { status: 409, reason } if reason.contains("agent_revoked")), "{e:?}");
-    }
+    // Registering it again, however the address is typed: one new
+    // registration, on an index of its own. The retired one stays revoked.
+    let again = w.manager.register(&l.base, AUD, as_typed).await.unwrap();
+    assert_eq!(w.manager.register(&l.base, AUD, &a.email).await.unwrap().encoded(), again.encoded());
+    assert_eq!(again.claims().grantee, a.email);
+    assert_ne!(again.claims().status.idx, registration.claims().status.idx);
+    let list = l.status_list().await;
+    assert!(list.is_revoked(registration.claims().status.idx) && !list.is_revoked(again.claims().status.idx));
+    assert_eq!(w.agent_row(&a.email).await["revoked"], false);
+    // What the agent held before still fails; connected again, it acts.
+    assert_eq!(verify(l, &presentation).await.unwrap_err(), "registration revoked");
+    assert_eq!(w.connect(&mut a).await.encoded(), again.encoded());
+    let p = a.agent.assertion_for(AUD).await.unwrap();
+    assert_chain(&verify(l, &p).await.expect("the new registration verifies"), &a.email);
+    // And it can be retired and registered once more.
+    w.manager.retire(&l.base, OWNER, &a.email).await.unwrap();
+    assert_eq!(verify(l, &p).await.unwrap_err(), "registration revoked");
+    let third = w.manager.register(&l.base, AUD, &a.email).await.unwrap();
+    assert!(![registration.claims().status.idx, again.claims().status.idx].contains(&third.claims().status.idx));
     // Another agent under the same grant is unaffected.
     let mut b = agent(l, "buyer-4@example.com").await;
     w.connect(&mut b).await;

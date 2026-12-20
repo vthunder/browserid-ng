@@ -847,7 +847,8 @@ status list.
   outlives a revoked, expired or re-issued grant and is valid again under
   the next one from that grantor to that manager.
 - **A set bit is final.** Revoked or retired, a registration is never
-  cleared, and its key is not registered again.
+  cleared. The agent can be registered again: it then gets a new
+  registration on a new index, and the old one stays revoked.
 - **No limits here.** The registry holds and shows which agents exist,
   never what the manager lets them do.
 
@@ -881,12 +882,14 @@ manager grant. Request: `{ "device_cert": "<JWS>", "warrant": "<JWS>",
 | it carries no `as:` scope | `422 invalid_warrant/as_scope` |
 | `agent` is an exact identity in core §5's form | `400 invalid_request` |
 | `agent` is not the grantor | `422 invalid_warrant/agent_is_grantor` |
-| the registration's bit, if one exists for the key, is unset | `409 conflict/agent_revoked` |
 
 A live registration for the key is returned again, with the same
 `status`. Otherwise the registry allocates an index on the list the
 warrant's `status.uri` names and signs the registration with the key
-that signs that list. A registry MAY refuse any registration
+that signs that list. That holds when the key's registration was revoked
+or retired too: the new registration replaces it as the key's own, on an
+index never used before, and the revoked one's bit stays set. A registry
+MAY limit how often (`409 conflict/agent_revoked` past its limit). A registry MAY refuse any registration
 (`403 forbidden/registration_refused`): it may want limits of its own,
 and this API defines none. A registry SHOULD tell the owner when a
 manager registers a new agent.
@@ -1019,7 +1022,7 @@ With `conflict` (`409`):
 
 | Reason | Meaning |
 |---|---|
-| `agent_revoked` | `agents/register` for a `(grantor, manager, agent)` whose registration was revoked or retired (§5.7). |
+| `agent_revoked` | `agents/register` for a `(grantor, manager, agent)` revoked or retired more often than the registry registers again (§5.7). |
 | `external_holder` | `holders/forget` on another account's admitted holder (§5.6). |
 | `identity_held` | `accounts` or a transferring `attach` for an identity another account holds, without `confirm_takeover` (§5.2.1, §5.2.4). |
 | `last_identity` | Detaching the only identity (§5.2.5). |

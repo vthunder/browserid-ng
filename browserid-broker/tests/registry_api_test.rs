@@ -1638,8 +1638,19 @@ async fn managed_agents_register_list_revoke_and_retire() {
     let rows = warrant_rows(&l, &m).await;
     assert_eq!(row(&rows, g1b_id)["agents"][0]["revoked"], true);
     assert_eq!(row(&rows, g1b_id)["revoked"], false);
+    // Registered again, the agent gets a new registration on a new index:
+    // the revoked one stays revoked, and the owner's list shows it live.
     let (status, body) = register_agent(&l, &m, &g1b, agent).await;
-    assert_eq!((status.as_u16(), body["error"].as_str(), body["reason"].as_str()), (409, Some("conflict"), Some("agent_revoked")), "{body}");
+    assert_eq!(status, 200, "{body}");
+    let again = AgentRegistration::parse(body["registration"].as_str().unwrap()).unwrap();
+    assert_ne!(again.claims().status.idx, c.status.idx);
+    let list = status_list_at(&l, "/.well-known/browserid-status").await;
+    assert!(list.is_revoked(c.status.idx) && !list.is_revoked(again.claims().status.idx));
+    assert_eq!(row(&warrant_rows(&l, &m).await, g1b_id)["agents"][0]["revoked"], false);
+    // The owner cuts it off once more, as the rest of this test expects.
+    let (status, body, _) = session_call(&l, &m.login_kp, &m.token, "POST", "/api/v1/agents/revoke", Some(json!({"id": agent_id}))).await;
+    assert_eq!(status, 204, "{body}");
+    assert!(status_list_at(&l, "/.well-known/browserid-status").await.is_revoked(again.claims().status.idx));
 
     // Retire, the manager's own lever: refused for a cert that does not
     // name the manager, 404 for an unknown key, then sticky.
@@ -1666,8 +1677,6 @@ async fn managed_agents_register_list_revoke_and_retire() {
         assert_eq!(status, 204, "{body}");
     }
     assert!(status_list_at(&l, "/.well-known/browserid-status").await.is_revoked(reg2.claims().status.idx));
-    let (status, body) = register_agent(&l, &m, &g1b, agent2).await;
-    assert_eq!((status.as_u16(), body["reason"].as_str()), (409, Some("agent_revoked")), "{body}");
     let rows = warrant_rows(&l, &m).await;
     let listed: Vec<(String, bool)> = row(&rows, g1b_id)["agents"].as_array().unwrap().iter()
         .map(|a| (a["agent"].as_str().unwrap().to_string(), a["revoked"].as_bool().unwrap())).collect();
@@ -1874,7 +1883,8 @@ async fn managed_agents_on_a_hosted_tenants_list_are_signed_by_the_tenant_key() 
     let (status, body) = call(foreign, "worker-2@example.com").await;
     assert_eq!(status, 404, "{body}");
 
-    // Retire: the bit is set on the tenant's served list, and the key is final.
+    // Retire: the bit is set on the tenant's served list. Registered again,
+    // the agent gets another index on that same list.
     let (status, body) = manager_call(&l, "/api/v1/agents/retire", &mgr_kp,
         json!({"device_cert": mgr_cert, "grantor": owner, "manager": manager, "agent": "worker-1@example.com"})).await;
     assert_eq!(status, 204, "{body}");
@@ -1883,5 +1893,11 @@ async fn managed_agents_on_a_hosted_tenants_list_are_signed_by_the_tenant_key() 
     assert!(list.is_revoked(reg.claims().status.idx));
     assert!(l.user_store.revoked_status_indices().unwrap().0.is_empty(), "nothing was set on the registry's own list");
     let (status, body) = call(grant, "worker-1@example.com").await;
-    assert_eq!((status.as_u16(), body["reason"].as_str()), (409, Some("agent_revoked")), "{body}");
+    assert_eq!(status, 200, "{body}");
+    let again = AgentRegistration::parse(body["registration"].as_str().unwrap()).unwrap();
+    assert_eq!(again.claims().status.uri, reg.claims().status.uri);
+    assert_ne!(again.claims().status.idx, reg.claims().status.idx);
+    let list = status_list_at(&l, &tenant_path).await;
+    assert!(list.is_revoked(reg.claims().status.idx) && !list.is_revoked(again.claims().status.idx));
+    assert!(l.user_store.revoked_status_indices().unwrap().0.is_empty());
 }

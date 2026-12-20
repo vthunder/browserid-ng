@@ -101,6 +101,11 @@ pub trait RegistrarStore: Send + Sync {
     fn set_agent_registration_jws(&self, _id: u64, _registration: &str) -> StoreResult<bool> {
         Ok(false)
     }
+    /// Replace a revoked registration with a new one for the same key: a
+    /// new status ref, object and time. `false` if there is no such row.
+    fn renew_agent_registration(&self, _id: u64, _status_uri: &str, _status_idx: u64, _registration: &str, _registered_at: chrono::DateTime<chrono::Utc>) -> StoreResult<bool> {
+        Ok(false)
+    }
 
     // --- Status entries (egr7): the revocation bitmap's index space ---
 

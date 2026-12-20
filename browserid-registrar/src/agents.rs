@@ -11,8 +11,9 @@
 //!   a session.
 //!
 //! A registration names no grant, so it outlives a re-issued one. A set bit
-//! is final: nothing here ever clears one, and a key whose bit is set is not
-//! registered again.
+//! is final: nothing here ever clears one. An agent whose registration was
+//! revoked or retired can be registered again: it gets a new registration on
+//! a new index, and the old one stays revoked.
 
 use std::sync::Arc;
 
@@ -129,6 +130,26 @@ fn slot(state: &RegistrarState, list: &List, subject: &str) -> Result<(u64, KeyP
         }
         List::Hosted(h) => h.slot(subject).map_err(|e| internal("hosted status list", e)),
     }
+}
+
+/// How many times one agent can be registered again after a revocation.
+const MAX_REGISTRATIONS_AGAIN: u32 = 64;
+
+/// An index for a registration that replaces a revoked one: the first of
+/// the agent's later slots (`<subject>#1`, `#2`, …) whose bit is unset.
+/// `None` when every one is used up.
+async fn fresh_slot(state: &RegistrarState, uri: &str, subject: &str) -> Result<Option<(u64, KeyPair)>, ApiError> {
+    for n in 1..=MAX_REGISTRATIONS_AGAIN {
+        // The list is looked up each time: it is not held across the wait.
+        let (idx, key) = {
+            let list = list_at(state, uri).ok_or(ApiError::NotFound)?;
+            slot(state, &list, &format!("{subject}#{n}"))?
+        };
+        if !bit_set(state, uri, idx).await? {
+            return Ok(Some((idx, key)));
+        }
+    }
+    Ok(None)
 }
 
 /// Is the bit set? Our own list is answered here; any other through the
@@ -357,7 +378,25 @@ pub async fn register(
 
     if let Some(rec) = existing {
         if bit_set(&state, &rec.status_uri, rec.status_idx).await? {
-            return Err(agent_revoked());
+            // Revoked or retired: that registration stays so. The agent gets
+            // a new one, on an index of its own, on the grant's list.
+            let (idx, key) = fresh_slot(&state, &st.uri, &subject).await?.ok_or_else(agent_revoked)?;
+            let iss = uri_host(&st.uri).ok_or_else(|| ApiError::Internal("status uri has no host".into()))?;
+            let reg = sign(&iss, &grantor, &manager, &agent, StatusRef { uri: st.uri.clone(), idx }, None, &key)?;
+            let at = DateTime::from_timestamp(reg.claims().iat, 0).unwrap_or_else(Utc::now);
+            let renewed = state
+                .store
+                .renew_agent_registration(rec.id, &st.uri, idx, reg.encoded(), at)
+                .map_err(|e| internal("registration store", e))?;
+            if !renewed {
+                return Err(ApiError::Internal("the registration to renew is gone".into()));
+            }
+            tracing::info!(
+                grantor = %&crate::session::b64url_sha256_pub(grantor.as_bytes())[..12],
+                manager = %&crate::session::b64url_sha256_pub(manager.as_bytes())[..12],
+                "managed agent registered again after a revoked registration"
+            );
+            return Ok(Json(serde_json::json!({ "registration": reg.encoded() })));
         }
         if rec.status_uri != st.uri {
             // One registration per key, valid only under grants on its own

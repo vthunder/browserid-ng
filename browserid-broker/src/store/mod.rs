@@ -225,6 +225,10 @@ pub trait UserStore: Send + Sync {
     /// rotation). `false` if there is no such row.
     fn set_agent_registration_jws(&self, id: u64, registration: &str) -> StoreResult<bool>;
 
+    /// Replace a revoked registration with a new one for the same key: a
+    /// new status ref, object and time. `false` if there is no such row.
+    fn renew_agent_registration(&self, id: u64, status_uri: &str, status_idx: u64, registration: &str, registered_at: chrono::DateTime<chrono::Utc>) -> StoreResult<bool>;
+
     // --- Registry sessions (registry-api-v1 §4.5; bean 0c49 step 2) ---
 
     fn create_registry_session(&self, rec: RegistrySession) -> StoreResult<()>;

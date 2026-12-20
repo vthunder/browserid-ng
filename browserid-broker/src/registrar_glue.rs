@@ -377,6 +377,10 @@ impl<U: UserStore, S: SessionStore> RegistrarStore for BrokerRegistrarStore<U, S
         self.user_store.set_agent_registration_jws(id, registration).map_err(to_reg_err)
     }
 
+    fn renew_agent_registration(&self, id: u64, status_uri: &str, status_idx: u64, registration: &str, registered_at: chrono::DateTime<chrono::Utc>) -> Result<bool, RegistrarError> {
+        self.user_store.renew_agent_registration(id, status_uri, status_idx, registration, registered_at).map_err(to_reg_err)
+    }
+
     fn create_session(&self, rec: reg::SessionRecord) -> Result<(), RegistrarError> {
         self.user_store
             .create_registry_session(crate::store::RegistrySession {

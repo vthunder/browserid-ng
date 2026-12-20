@@ -2473,6 +2473,17 @@ impl UserStore for SqliteStore {
         Ok(rows > 0)
     }
 
+    fn renew_agent_registration(&self, id: u64, status_uri: &str, status_idx: u64, registration: &str, registered_at: chrono::DateTime<chrono::Utc>) -> StoreResult<bool> {
+        let conn = self.conn.lock().unwrap();
+        let rows = conn
+            .execute(
+                "UPDATE agent_registrations SET status_uri = ?1, status_idx = ?2, registration = ?3, registered_at = ?4 WHERE id = ?5",
+                params![status_uri, status_idx as i64, registration, registered_at.to_rfc3339(), id as i64],
+            )
+            .map_err(|e| BrokerError::Internal(e.to_string()))?;
+        Ok(rows > 0)
+    }
+
     fn get_or_allocate_status(&self, kind: &str, subject: &str) -> StoreResult<u64> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
@@ -4415,6 +4426,10 @@ impl UserStore for std::sync::Arc<SqliteStore> {
         (**self).set_agent_registration_jws(id, registration)
     }
 
+    fn renew_agent_registration(&self, id: u64, status_uri: &str, status_idx: u64, registration: &str, registered_at: chrono::DateTime<chrono::Utc>) -> StoreResult<bool> {
+        (**self).renew_agent_registration(id, status_uri, status_idx, registration, registered_at)
+    }
+
     fn get_or_allocate_status(&self, kind: &str, subject: &str) -> StoreResult<u64> {
         (**self).get_or_allocate_status(kind, subject)
     }
@@ -4860,6 +4875,14 @@ mod tests {
         assert!(!store.set_agent_registration_jws(9_999, "x").unwrap());
         let a2 = store.get_agent_registration_by_id(a.id).unwrap().unwrap();
         assert_eq!((a2.registration.as_str(), a2.status_idx), ("jws-a2", 7));
+
+        // Registered again after a revocation: a new ref and object, same row and key.
+        let at = Utc::now();
+        assert!(store.renew_agent_registration(a.id, "https://list.example/two", 9, "jws-a3", at).unwrap());
+        assert!(!store.renew_agent_registration(9_999, "u", 1, "x", at).unwrap());
+        let a3 = store.get_agent_registration(&a.grantor, &a.manager, &a.agent).unwrap().unwrap();
+        assert_eq!((a3.id, a3.status_uri.as_str(), a3.status_idx, a3.registration.as_str()), (a.id, "https://list.example/two", 9, "jws-a3"));
+        assert_eq!(a3.registered_at.timestamp(), at.timestamp());
 
         // A warrant is found by its status index, whoever holds it.
         let user = store.create_user_no_password().unwrap();

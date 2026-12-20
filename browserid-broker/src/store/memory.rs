@@ -631,6 +631,19 @@ impl UserStore for InMemoryUserStore {
         }
     }
 
+    fn renew_agent_registration(&self, id: u64, status_uri: &str, status_idx: u64, registration: &str, registered_at: chrono::DateTime<chrono::Utc>) -> StoreResult<bool> {
+        match self.agent_registrations.write().unwrap().get_mut(&id) {
+            Some(r) => {
+                r.status_uri = status_uri.to_string();
+                r.status_idx = status_idx;
+                r.registration = registration.to_string();
+                r.registered_at = registered_at;
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
     fn create_registry_session(&self, rec: RegistrySession) -> StoreResult<()> {
         self.registry_sessions.write().unwrap().insert(rec.token_hash.clone(), rec);
         Ok(())
