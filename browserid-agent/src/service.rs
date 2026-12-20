@@ -57,7 +57,8 @@ impl ServiceKeys {
     }
 
     /// What the domain's admin registers: the two public keys, joined by `~`.
-    /// Not a secret.
+    /// Not a secret. A service whose grants name a certain holder appends it
+    /// (`~svc.name`); otherwise the provider gives it `svc.<its name>`.
     pub fn public(&self) -> Result<String> {
         let (device, config) = self.pair()?;
         Ok(format!("{}~{}", device.public_key().to_typed(), config.public_key().to_typed()))

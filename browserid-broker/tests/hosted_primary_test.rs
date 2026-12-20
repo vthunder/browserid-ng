@@ -1579,9 +1579,9 @@ async fn a_service_with_a_second_key_and_a_named_holder() {
 
     let (status, body) = put_service(&server, &session, &csrf, json!({
         "local_part": "manager",
-        // As a service prints them: joined, to paste once.
-        "key": format!("{}~{}", key.public_key().to_typed(), config.public_key().to_typed()),
-        "holder": "svc.dulybound-manager",
+        // As a service prints them: joined, to paste once; this one needs
+        // the holder its grants were made for.
+        "key": format!("{}~{}~svc.dulybound-manager", key.public_key().to_typed(), config.public_key().to_typed()),
     })).await;
     assert_eq!(status, 200, "{body}");
     let (status, body) = service_cert(&server, &identity, &service_audience(), &key).await;
@@ -1603,6 +1603,8 @@ async fn a_service_with_a_second_key_and_a_named_holder() {
         json!({"local_part": "manager", "key": "nonsense"}),
         json!({"local_part": "manager", "key": format!("{}~nonsense", key.public_key().to_typed())}),
         json!({"local_part": "manager", "key": format!("{0}~{0}", key.public_key().to_typed())}),
+        json!({"local_part": "manager", "key": format!("{}~{}~not a holder", key.public_key().to_typed(), config.public_key().to_typed())}),
+        json!({"local_part": "manager", "key": format!("{}~{}~svc.a~svc.b", key.public_key().to_typed(), config.public_key().to_typed())}),
         json!({"local_part": "manager", "key": key.public_key().to_typed(), "config_key": key.public_key().to_typed()}),
         json!({"local_part": "bad+name", "key": key.public_key().to_typed()}),
         json!({"local_part": "manager", "key": key.public_key().to_typed(), "holder": "not a holder"}),

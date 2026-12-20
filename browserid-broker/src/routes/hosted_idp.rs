@@ -1512,7 +1512,7 @@ pub struct RosterServiceRequest {
     pub local_part: String,
     /// What the service printed: its public key, or its two keys joined by
     /// `~` (the one it proves itself with, then the one it signs its own
-    /// grants with).
+    /// grants with), and after them, if it needs a certain one, its holder.
     pub key: String,
     /// The second key, when it is given apart.
     #[serde(default)]
@@ -1549,10 +1549,8 @@ where
             .map(|k| k.to_typed())
             .map_err(|_| BrokerError::ValidationError(format!("{what} is not a public key")))
     };
-    let (first, joined) = match req.key.trim().split_once('~') {
-        Some((a, b)) => (a, Some(b)),
-        None => (req.key.trim(), None),
-    };
+    let mut printed = req.key.trim().splitn(3, '~');
+    let (first, joined, named_holder) = (printed.next().unwrap_or_default(), printed.next(), printed.next());
     let key = typed("the key", first)?;
     let config_key = joined
         .or(req.config_key.as_deref())
@@ -1564,7 +1562,7 @@ where
         return Err(BrokerError::ValidationError("the second key must be a different key".into()));
     }
     let before = state.user_store.get_roster_entry(tenant.id, &local)?.and_then(|e| e.service);
-    let holder = match req.holder.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
+    let holder = match req.holder.as_deref().or(named_holder).map(str::trim).filter(|h| !h.is_empty()) {
         Some(h) => h.to_string(),
         None => before.as_ref().map(|b| b.holder.clone()).unwrap_or_else(|| format!("svc.{local}")),
     };
