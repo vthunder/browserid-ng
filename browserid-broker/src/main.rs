@@ -163,6 +163,8 @@ async fn main() -> Result<()> {
     // origins the ceremony pages deliver certs to, beyond our own origin.
     state.trusted_wallet_origins = browserid_broker::return_origin::from_env();
     tracing::info!(origins = ?state.trusted_wallet_origins, "Trusted wallet origins");
+    state.staging_wallet_origins = browserid_broker::return_origin::staging_from_env(&config.domain);
+    tracing::info!(origins = ?state.staging_wallet_origins, "Staging broker origins (a hosted domain's opt-in)");
     if let Some(h) = std::env::var("IDP_HOST").ok().filter(|s| !s.trim().is_empty()) {
         state.idp_host = h.trim().to_string();
     }

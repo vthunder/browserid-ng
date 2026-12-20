@@ -476,6 +476,9 @@ pub trait UserStore: Send + Sync {
     /// Save the tenant's managed-identity policy (spec §4.7).
     fn set_tenant_management(&self, domain: &str, policy: &ManagementPolicy) -> StoreResult<()>;
 
+    /// Whether the deployment's staging broker may be handed this tenant's certs.
+    fn set_tenant_allow_staging(&self, domain: &str, allow: bool) -> StoreResult<()>;
+
     /// Revoke EVERY credential on the tenant's status list (device, config,
     /// and access certs alike) — the enable-management transition: everyone
     /// re-logs in and comes back with marked certs. Returns bits set.

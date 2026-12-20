@@ -22,6 +22,29 @@ pub const REFUSAL: &str = "return_origin_not_allowed";
 /// `TRUSTED_WALLET_ORIGINS`, comma-separated; empty string = trust none).
 pub const DEFAULT_TRUSTED: &[&str] = &["https://browserid.me"];
 
+/// The staging broker of the deployment at `browserid.me`. A hosted domain
+/// whose admin opts in is also served there (bean c64o).
+pub const BROWSERID_ME_STAGING: &[&str] = &["https://id-staging.dsp.fyi"];
+
+/// The deployment's staging broker origins: `STAGING_WALLET_ORIGINS`
+/// (comma-separated; empty string = none). Unset, `browserid.me` has
+/// [`BROWSERID_ME_STAGING`] and any other deployment has none. These are
+/// trusted for nothing by themselves: only for a hosted domain whose admin
+/// switched the option on.
+pub fn staging_from_env(broker_domain: &str) -> Vec<String> {
+    match std::env::var("STAGING_WALLET_ORIGINS") {
+        Ok(v) => v
+            .split(',')
+            .map(|s| s.trim().trim_end_matches('/').to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
+        Err(_) if broker_domain.eq_ignore_ascii_case("browserid.me") => {
+            BROWSERID_ME_STAGING.iter().map(|s| s.to_string()).collect()
+        }
+        Err(_) => Vec::new(),
+    }
+}
+
 /// Parse a comma-separated origin list from the environment.
 pub fn from_env() -> Vec<String> {
     match std::env::var("TRUSTED_WALLET_ORIGINS") {

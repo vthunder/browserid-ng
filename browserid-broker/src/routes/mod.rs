@@ -319,6 +319,7 @@ where
         .route("/wsapi/tenant/admins/remove", post(hosted_idp::tenant_admin_remove))
         .route("/wsapi/tenant/revoke_all", post(hosted_idp::tenant_revoke_all))
         .route("/wsapi/tenant/delete", post(hosted_idp::tenant_delete))
+        .route("/wsapi/tenant/staging", post(hosted_idp::tenant_staging_set))
         .route(
             "/wsapi/tenant/management",
             get(hosted_idp::tenant_management_get).post(hosted_idp::tenant_management_set),

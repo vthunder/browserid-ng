@@ -46,6 +46,16 @@ where
                 if let Ok(key) = browserid_core::PublicKey::parse(&tenant.public_key) {
                     doc.keys = vec![key];
                 }
+                // A domain whose admin opted in is also served at the
+                // deployment's staging broker (bean c64o).
+                if tenant.allow_staging {
+                    let list = doc.wallet_origins.get_or_insert_with(Vec::new);
+                    for o in &state.staging_wallet_origins {
+                        if !list.iter().any(|x| x.eq_ignore_ascii_case(o)) {
+                            list.push(o.clone());
+                        }
+                    }
+                }
             }
         }
         return Json(doc);

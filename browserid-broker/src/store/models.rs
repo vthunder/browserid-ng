@@ -633,6 +633,9 @@ pub struct Tenant {
     pub activated_at: Option<DateTime<Utc>>,
     /// Managed-identity policy (spec §4.7); None = never configured.
     pub management: Option<ManagementPolicy>,
+    /// The admin's opt-in (default off): the deployment's staging broker may
+    /// be handed this domain's certs, so its addresses sign in there too.
+    pub allow_staging: bool,
 }
 
 /// State of one roster entry. Disabled blocks login and minting; certs

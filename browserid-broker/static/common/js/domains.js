@@ -470,11 +470,21 @@
     mgSavedEnabled: false, mgConfirm: false, mgMsg: "", mgMsgOk: false,
     // settings tab
     revokeConfirm: false, revokeMsg: "", revokeOk: false, delErr: "",
+    // the staging broker this deployment has (none: the option is not shown)
+    stagingOrigins: [], allowStaging: false, stagingMsg: "", stagingOk: false,
   };
 
   function initConsole(domain) {
     con.domain = domain;
-    Promise.all([loadRoster(), loadManagement()]).then(renderConsole);
+    Promise.all([loadRoster(), loadManagement(), loadStaging()]).then(renderConsole);
+  }
+
+  function loadStaging() {
+    return getJSON("/wsapi/tenant/list").then(function (j) {
+      con.stagingOrigins = (j && j.staging_origins) || [];
+      var t = ((j && j.tenants) || []).filter(function (x) { return x.domain === con.domain; })[0];
+      con.allowStaging = !!(t && t.allow_staging);
+    }).catch(function () { con.stagingOrigins = []; });
   }
 
   function loadRoster() {
@@ -872,8 +882,24 @@
 
   // --- Settings tab --------------------------------------------------------
 
-  function settingsTabHtml() {
+  function stagingCardHtml() {
+    if (!con.stagingOrigins.length) return "";
+    var hosts = con.stagingOrigins.map(function (o) { return o.replace(/^https?:\/\//, ""); }).join(", ");
     return '<div class="card" style="margin-bottom:14px">' +
+        '<div class="cardtitle" style="margin-bottom:0">Staging broker</div>' +
+        '<p class="settext">Lets addresses at ' + esc(con.domain) + " sign in at the staging broker (" +
+          esc(hosts) + ") as well. It runs software that is still being tested, and while this is on " +
+          "it can be handed sign-in keys for these addresses. Off unless you turn it on.</p>" +
+        '<div class="fieldrow" style="gap:12px">' +
+          '<label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="allow-staging"' +
+            (con.allowStaging ? " checked" : "") + " /> Allow the staging broker</label>" +
+          '<span class="msg ' + (con.stagingOk ? "ok" : "warn") + '" id="staging-msg">' + esc(con.stagingMsg) + "</span>" +
+        "</div>" +
+      "</div>";
+  }
+
+  function settingsTabHtml() {
+    return stagingCardHtml() + '<div class="card" style="margin-bottom:14px">' +
         '<div class="cardtitle" style="margin-bottom:0">Sign everyone out</div>' +
         '<p class="settext">Revokes every outstanding credential for ' + esc(con.domain) +
           " right now. Every user and agent is signed out and must sign in again. " +
@@ -899,6 +925,23 @@
   }
 
   function wireSettingsTab() {
+    var staging = document.getElementById("allow-staging");
+    if (staging) staging.addEventListener("change", function () {
+      var want = staging.checked;
+      postJSON("/wsapi/tenant/staging", { csrf: csrf, domain: con.domain, allow: want }).then(function (res) {
+        if (!res.ok || !res.body.success) {
+          con.stagingOk = false;
+          con.stagingMsg = (res.body && res.body.reason) || "could not save";
+        } else {
+          con.allowStaging = !!res.body.allow_staging;
+          con.stagingOk = true;
+          con.stagingMsg = con.allowStaging
+            ? "On. The staging broker can sign these addresses in."
+            : "Off. Keys it was already handed run out on their own, or use Sign everyone out.";
+        }
+        renderConsole();
+      });
+    });
     document.getElementById("revoke-all").addEventListener("click", function () {
       if (!con.revokeConfirm) {
         con.revokeConfirm = true;

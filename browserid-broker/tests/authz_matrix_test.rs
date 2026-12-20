@@ -204,6 +204,7 @@ async fn anon_is_refused_on_every_cookie_session_route() {
         ("GET", roster_path.as_str(), None, &[401]),
         ("POST", "/wsapi/tenant/check", Some(json!({"csrf": "", "domain": TENANT})), &[401]),
         ("POST", "/wsapi/tenant/delete", Some(json!({"csrf": "", "domain": TENANT, "confirm": TENANT})), &[401]),
+        ("POST", "/wsapi/tenant/staging", Some(json!({"csrf": "", "domain": TENANT, "allow": true})), &[401]),
         ("POST", "/wsapi/tenant/revoke_all", Some(json!({"csrf": "", "domain": TENANT})), &[401]),
         ("POST", "/agent-provision/prepare", Some(json!({"code": "apr_x", "csrf": ""})), &[401, 403, 422]),
         ("POST", "/agent-provision/complete", Some(json!({"code": "apr_x", "csrf": ""})), &[401, 403, 422]),
@@ -483,6 +484,7 @@ async fn tenant_routes_admit_only_the_tenants_admin() {
         ("/wsapi/tenant/admins", json!({"csrf": bob_csrf, "domain": TENANT, "email": BOB})),
         ("/wsapi/tenant/revoke_all", json!({"csrf": bob_csrf, "domain": TENANT})),
         ("/wsapi/tenant/delete", json!({"csrf": bob_csrf, "domain": TENANT})),
+        ("/wsapi/tenant/staging", json!({"csrf": bob_csrf, "domain": TENANT, "allow": true})),
         ("/wsapi/tenant/management", json!({"csrf": bob_csrf, "domain": TENANT, "managed": true})),
     ];
     let mut failures = Vec::new();

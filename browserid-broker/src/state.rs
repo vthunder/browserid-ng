@@ -145,6 +145,9 @@ pub struct AppState<U: UserStore, S: SessionStore, E: EmailSender> {
     /// beyond the issuer's own origin (fallback-idp-api-v1 §3.1). Loopback
     /// and custom-scheme origins are accepted regardless.
     pub trusted_wallet_origins: Vec<String>,
+    /// The deployment's staging broker origins. Handed a hosted domain's
+    /// certs only when that domain's admin opted in (bean c64o).
+    pub staging_wallet_origins: Vec<String>,
     /// OIDC claim ceremony (browserid-ng-qer8): claim a Google-hosted
     /// mailbox by signing in with Google instead of a mailed code. `None`
     /// (no `OIDC_GOOGLE_CLIENT_ID/SECRET`) keeps the whole bridge inert —
@@ -238,6 +241,7 @@ impl<U: UserStore, S: SessionStore, E: EmailSender> AppState<U, S, E> {
             tenant_keystore: None,
             idp_host: domain_for_idp,
             trusted_wallet_origins: crate::return_origin::DEFAULT_TRUSTED.iter().map(|s| s.to_string()).collect(),
+            staging_wallet_origins: Vec::new(),
             oidc: None,
             bridge_mint_grants: std::sync::RwLock::new(HashMap::new()),
             registrar: std::sync::OnceLock::new(),
@@ -303,6 +307,7 @@ impl<U: UserStore, S: SessionStore, E: EmailSender> AppState<U, S, E> {
             tenant_keystore: None,
             idp_host: domain_for_idp,
             trusted_wallet_origins: crate::return_origin::DEFAULT_TRUSTED.iter().map(|s| s.to_string()).collect(),
+            staging_wallet_origins: Vec::new(),
             oidc: None,
             bridge_mint_grants: std::sync::RwLock::new(HashMap::new()),
             registrar: std::sync::OnceLock::new(),
@@ -441,6 +446,13 @@ impl<U: UserStore, S: SessionStore, E: EmailSender> AppState<U, S, E> {
     /// issuer reached at `domain` (the broker's own or the hosted-IdP host).
     pub fn return_origin_accepted(&self, raw: &str, domain: &str) -> bool {
         crate::return_origin::is_accepted(raw, &Self::own_origin(domain), &self.trusted_wallet_origins)
+    }
+
+    /// Whether `raw` is one of the deployment's staging broker origins: an
+    /// http(s) origin on that list, and nothing else.
+    pub fn is_staging_origin(&self, raw: &str) -> bool {
+        let raw = raw.trim().strip_suffix('/').unwrap_or(raw.trim());
+        self.staging_wallet_origins.iter().any(|o| o.eq_ignore_ascii_case(raw))
     }
 
     /// The advertised `wallet-origins` list: own origin + configured.

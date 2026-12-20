@@ -17,7 +17,7 @@ use crate::error::BrokerError;
 use std::collections::HashMap;
 
 /// Current schema version
-const SCHEMA_VERSION: i32 = 49;
+const SCHEMA_VERSION: i32 = 50;
 
 /// SQLite-based store implementing both UserStore and SessionStore
 pub struct SqliteStore {
@@ -242,6 +242,9 @@ impl SqliteStore {
             }
             if current_version < 49 {
                 Self::migrate_v49(conn)?;
+            }
+            if current_version < 50 {
+                Self::migrate_v50(conn)?;
             }
 
             // Update schema version
@@ -1131,6 +1134,21 @@ impl SqliteStore {
             "#,
         )
         .map_err(|e| BrokerError::Internal(e.to_string()))?;
+        Ok(())
+    }
+
+    fn migrate_v50(conn: &Connection) -> Result<(), BrokerError> {
+        // A hosted domain's opt-in to the deployment's staging broker. The
+        // column may be there already (a database stepped back a version).
+        let count = |sql: &str| -> Result<i64, BrokerError> {
+            conn.query_row(sql, [], |r| r.get(0)).map_err(|e| BrokerError::Internal(e.to_string()))
+        };
+        let table = count("SELECT COUNT(*) FROM pragma_table_info('tenants')")?;
+        let has = count("SELECT COUNT(*) FROM pragma_table_info('tenants') WHERE name = 'allow_staging'")?;
+        if table > 0 && has == 0 {
+            conn.execute_batch("ALTER TABLE tenants ADD COLUMN allow_staging INTEGER NOT NULL DEFAULT 0;")
+                .map_err(|e| BrokerError::Internal(e.to_string()))?;
+        }
         Ok(())
     }
 
@@ -3382,7 +3400,7 @@ impl UserStore for SqliteStore {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
             "SELECT id, domain, public_key, private_key_sealed, status, self_claim,
-                    created_by, created_at, activated_at, owner_user_id, management
+                    created_by, created_at, activated_at, owner_user_id, management, allow_staging
              FROM tenants WHERE domain = ?1",
             params![domain],
             tenant_from_row,
@@ -3397,7 +3415,7 @@ impl UserStore for SqliteStore {
             .prepare(
                 "SELECT DISTINCT t.id, t.domain, t.public_key, t.private_key_sealed, t.status,
                         t.self_claim, t.created_by, t.created_at, t.activated_at, t.owner_user_id,
-                        t.management
+                        t.management, t.allow_staging
                  FROM tenants t
                  LEFT JOIN tenant_admins a ON a.tenant_id = t.id
                  WHERE t.created_by = ?1 OR a.identity = ?1
@@ -3436,6 +3454,20 @@ impl UserStore for SqliteStore {
                 params![status.as_str(), domain],
             )
             .map_err(|e| BrokerError::Internal(e.to_string()))?;
+        }
+        Ok(())
+    }
+
+    fn set_tenant_allow_staging(&self, domain: &str, allow: bool) -> StoreResult<()> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn
+            .execute(
+                "UPDATE tenants SET allow_staging = ?1 WHERE domain = ?2",
+                params![allow as i64, domain],
+            )
+            .map_err(|e| BrokerError::Internal(e.to_string()))?;
+        if n == 0 {
+            return Err(BrokerError::TenantNotFound);
         }
         Ok(())
     }
@@ -3940,6 +3972,7 @@ fn tenant_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Tenant> {
         management: row
             .get::<_, Option<String>>(10)?
             .and_then(|j| serde_json::from_str(&j).ok()),
+        allow_staging: row.get::<_, i64>(11)? != 0,
     })
 }
 
@@ -4553,6 +4586,9 @@ impl UserStore for std::sync::Arc<SqliteStore> {
     fn set_tenant_management(&self, domain: &str, policy: &ManagementPolicy) -> StoreResult<()> {
         (**self).set_tenant_management(domain, policy)
     }
+    fn set_tenant_allow_staging(&self, domain: &str, allow: bool) -> StoreResult<()> {
+        (**self).set_tenant_allow_staging(domain, allow)
+    }
     fn tenant_status_revoke_all(&self, tenant_id: u64) -> StoreResult<u64> {
         (**self).tenant_status_revoke_all(tenant_id)
     }
@@ -5113,6 +5149,21 @@ mod tests {
         assert_eq!(rec.email_type, EmailType::Agent);
 
         assert!(store.unverify_email("missing@x.y").is_err());
+    }
+
+    #[test]
+    fn a_tenants_staging_opt_in_is_kept_and_off_by_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let store = SqliteStore::open(path.to_str().unwrap()).unwrap();
+        store.create_tenant("tenant.example", "mldsa44:k", "sealed", None, "admin@example.org").unwrap();
+        assert!(!store.get_tenant("tenant.example").unwrap().unwrap().allow_staging);
+        store.set_tenant_allow_staging("tenant.example", true).unwrap();
+        assert!(store.get_tenant("tenant.example").unwrap().unwrap().allow_staging);
+        assert!(store.list_tenants_for("admin@example.org").unwrap()[0].allow_staging);
+        store.set_tenant_allow_staging("tenant.example", false).unwrap();
+        assert!(!store.get_tenant("tenant.example").unwrap().unwrap().allow_staging);
+        assert!(store.set_tenant_allow_staging("other.example", true).is_err());
     }
 
     #[test]

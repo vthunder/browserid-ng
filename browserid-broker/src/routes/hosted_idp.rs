@@ -490,15 +490,18 @@ where
             return err(StatusCode::BAD_REQUEST, "invalid agent sub-identity".into());
         }
     }
-    if let Some(ro) = req.return_origin.as_deref().filter(|s| !s.trim().is_empty()) {
-        if !state.return_origin_accepted(ro, &state.idp_host) {
-            return err(StatusCode::FORBIDDEN, crate::return_origin::REFUSAL.into());
-        }
-    }
     let tenant = match active_tenant(state.user_store.as_ref(), &domain) {
         Ok(t) => t,
         Err(e) => return err(StatusCode::FORBIDDEN, e.to_string()),
     };
+    // Where the certs go: a trusted wallet, or, for a domain whose admin
+    // opted in, the deployment's staging broker (bean c64o).
+    if let Some(ro) = req.return_origin.as_deref().filter(|s| !s.trim().is_empty()) {
+        let staging = tenant.allow_staging && state.is_staging_origin(ro);
+        if !staging && !state.return_origin_accepted(ro, &state.idp_host) {
+            return err(StatusCode::FORBIDDEN, crate::return_origin::REFUSAL.into());
+        }
+    }
     match state.user_store.get_roster_entry(tenant.id, base) {
         Ok(Some(entry)) if entry.state == RosterState::Active => {}
         _ => return err(StatusCode::FORBIDDEN, "roster entry is not active".into()),
@@ -1088,11 +1091,51 @@ where
                     "record": tenant_dns_record(&t.public_key, &state.idp_host),
                     "activated_at": t.activated_at.map(|d| d.to_rfc3339()),
                     "users": users,
+                    "allow_staging": t.allow_staging,
                 }));
             }
         }
     }
-    Ok(Json(json!({"success": true, "tenants": out})))
+    // The staging broker a domain can opt into, when this deployment has one
+    // that is not itself.
+    let own = AppState::<U, S, E>::own_origin(&state.domain);
+    let staging: Vec<&String> = state.staging_wallet_origins.iter().filter(|o| !o.eq_ignore_ascii_case(&own)).collect();
+    Ok(Json(json!({"success": true, "tenants": out, "staging_origins": staging})))
+}
+
+// ---------------------------------------------------------------------------
+// POST /wsapi/tenant/staging — the admin's opt-in to the staging broker
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct TenantStagingRequest {
+    pub csrf: String,
+    pub domain: String,
+    pub allow: bool,
+}
+
+/// Lets the deployment's staging broker be handed this domain's certs, so
+/// its addresses sign in there as well (bean c64o). Off unless an admin
+/// turns it on. Turning it off stops new certs; ones already handed over
+/// run out on their own, or go with "sign everyone out".
+pub async fn tenant_staging_set<U, S, E>(
+    State(state): State<Arc<AppState<U, S, E>>>,
+    cookies: Cookies,
+    Json(req): Json<TenantStagingRequest>,
+) -> Result<Json<serde_json::Value>, BrokerError>
+where
+    U: UserStore,
+    S: SessionStore,
+    E: EmailSender,
+{
+    let domain = req.domain.trim().to_lowercase();
+    let admin = session_admin_identity(state.as_ref(), &cookies, &req.csrf, &domain)?;
+    if req.allow && state.staging_wallet_origins.is_empty() {
+        return Err(BrokerError::PolicyRefused("this deployment has no staging broker".into()));
+    }
+    state.user_store.set_tenant_allow_staging(&domain, req.allow)?;
+    tracing::info!(tenant = %domain, by = %crate::crypto::log_id(&admin), allow = req.allow, "staging broker opt-in changed");
+    Ok(Json(json!({"success": true, "allow_staging": req.allow})))
 }
 
 #[derive(Deserialize)]

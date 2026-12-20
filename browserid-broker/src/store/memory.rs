@@ -1192,6 +1192,7 @@ impl UserStore for InMemoryUserStore {
             created_at: Utc::now(),
             activated_at: None,
             management: None,
+            allow_staging: false,
         };
         tenants.insert(domain.to_string(), tenant.clone());
         Ok(tenant)
@@ -1237,6 +1238,13 @@ impl UserStore for InMemoryUserStore {
         let mut tenants = self.tenants.write().unwrap();
         let t = tenants.get_mut(domain).ok_or(BrokerError::TenantNotFound)?;
         t.management = Some(policy.clone());
+        Ok(())
+    }
+
+    fn set_tenant_allow_staging(&self, domain: &str, allow: bool) -> StoreResult<()> {
+        let mut tenants = self.tenants.write().unwrap();
+        let t = tenants.get_mut(domain).ok_or(BrokerError::TenantNotFound)?;
+        t.allow_staging = allow;
         Ok(())
     }
 

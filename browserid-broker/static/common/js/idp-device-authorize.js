@@ -64,7 +64,10 @@
     if (!returnOrigin) return Promise.resolve(false);
     if (!returnIsWeb) return Promise.resolve(true);
     if (returnOrigin === window.location.origin) return Promise.resolve(true);
-    return fetch("/.well-known/browserid", { headers: { accept: "application/json" } })
+    // Asked with the domain: one that opted in to the deployment's staging
+    // broker lists it too.
+    var dom = (email.split("@")[1] || "").toLowerCase();
+    return fetch("/.well-known/browserid" + (dom ? "?domain=" + encodeURIComponent(dom) : ""), { headers: { accept: "application/json" } })
       .then(function (r) { return r.json(); })
       .then(function (doc) {
         var list = (doc && doc["wallet-origins"]) || [];

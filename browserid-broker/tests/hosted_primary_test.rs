@@ -31,6 +31,11 @@ fn make_server() -> (TestServer, Arc<InMemoryUserStore>) {
 }
 
 fn make_server_full() -> (TestServer, Arc<InMemoryUserStore>, MockEmailSender) {
+    make_server_with_staging(&[])
+}
+
+/// A deployment with these staging broker origins.
+fn make_server_with_staging(staging: &[&str]) -> (TestServer, Arc<InMemoryUserStore>, MockEmailSender) {
     let user_store = Arc::new(InMemoryUserStore::new());
     let sender = MockEmailSender::new();
     let mut state = AppState::new_with_arcs(
@@ -41,6 +46,7 @@ fn make_server_full() -> (TestServer, Arc<InMemoryUserStore>, MockEmailSender) {
         Arc::new(MockEmailSender { sent: sender.sent.clone(), notices: sender.notices.clone() }),
     );
     state.idp_host = IDP_HOST.to_string();
+    state.staging_wallet_origins = staging.iter().map(|s| s.to_string()).collect();
     state.tenant_keystore = Some(KeystoreKey::from_env_value(&"ab".repeat(32)).unwrap());
     let server = TestServer::new(routes::create_router(Arc::new(state))).unwrap();
     (server, user_store, sender)
@@ -1253,4 +1259,145 @@ async fn idp_device_cert_enforces_accepted_return_origins() {
         .json();
     let list = doc["wallet-origins"].as_array().expect("wallet-origins").clone();
     assert!(list.iter().any(|o| o.as_str().map_or(false, |s| s.ends_with("://idp.localhost:3000"))), "{list:?}");
+}
+
+/// Bean c64o: a domain's admin can let the deployment's staging broker be
+/// handed the domain's certs. Off by default; only an admin switches it; it
+/// covers the staging origins and nothing else, and only that domain.
+#[tokio::test]
+async fn a_domain_admin_opts_in_to_the_staging_broker() {
+    const STAGING: &str = "https://id-staging.example";
+    let (server, store, sender) = make_server_with_staging(&[STAGING]);
+    let session = common::create_user(&server, &sender, "operator@op.example", "operatorpass1").await;
+    let csrf = common::get_csrf(&server, &session).await;
+    let created: Value = server
+        .post("/wsapi/tenant/create")
+        .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
+        .json(&json!({"csrf": csrf, "domain": TENANT, "admin_email": "operator@op.example"}))
+        .await
+        .json();
+    assert_eq!(created["success"], true, "create: {created}");
+    store.set_tenant_status(TENANT, TenantStatus::Active).unwrap();
+    let tenant = store.get_tenant(TENANT).unwrap().unwrap();
+    assert!(!tenant.allow_staging, "off unless turned on");
+    store
+        .create_roster_entry(tenant.id, "dana", &bcrypt_hash("chosenbyadmin1"), false, "operator@op.example")
+        .unwrap();
+    let email = format!("dana@{TENANT}");
+    let (cookie, _) = idp_login(&server, &email, "chosenbyadmin1").await;
+
+    let issue = |origin: &'static str| {
+        let (cookie, email, server) = (cookie.clone(), email.clone(), &server);
+        async move {
+            let r = server
+                .post("/idp/device_cert")
+                .add_cookie(cookie::Cookie::new("idp_session", cookie))
+                .json(&json!({
+                    "email": email,
+                    "device_pubkey": KeyPair::generate().public_key().to_typed(),
+                    "config_pubkey": KeyPair::generate().public_key().to_typed(),
+                    "return_origin": origin,
+                }))
+                .await;
+            (r.status_code().as_u16(), r.json::<Value>())
+        }
+    };
+    let origins = |server: &TestServer| {
+        let req = server.get(&format!("/.well-known/browserid?domain={TENANT}")).add_header("host", IDP_HOST);
+        async move {
+            let doc: Value = req.await.json();
+            doc["wallet-origins"].as_array().expect("wallet-origins").iter().map(|o| o.as_str().unwrap().to_string()).collect::<Vec<_>>()
+        }
+    };
+    let set = |cookie: Option<String>, csrf: String, allow: bool| {
+        let server = &server;
+        async move {
+            let mut req = server.post("/wsapi/tenant/staging").json(&json!({"csrf": csrf, "domain": TENANT, "allow": allow}));
+            if let Some(c) = cookie {
+                req = req.add_cookie(cookie::Cookie::new("browserid_session", c));
+            }
+            let r = req.await;
+            (r.status_code().as_u16(), r.json::<Value>())
+        }
+    };
+
+    // Off: the staging broker is refused like any other page, and not listed.
+    let (status, body) = issue(STAGING).await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["reason"], "return_origin_not_allowed");
+    assert!(!origins(&server).await.iter().any(|o| o == STAGING));
+
+    // The list tells the page what the option is and that it is off.
+    let listed: Value = server
+        .get("/wsapi/tenant/list")
+        .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
+        .await
+        .json();
+    assert_eq!(listed["staging_origins"], json!([STAGING]), "{listed}");
+    assert_eq!(listed["tenants"][0]["allow_staging"], false, "{listed}");
+
+    // Only an admin of the domain switches it.
+    let (status, _) = set(None, csrf.clone(), true).await;
+    assert_ne!(status, 200);
+    let stranger = common::create_user(&server, &sender, "stranger@op.example", "strangerpass1").await;
+    let stranger_csrf = common::get_csrf(&server, &stranger).await;
+    let (status, body) = set(Some(stranger), stranger_csrf, true).await;
+    assert_ne!(status, 200, "{body}");
+    let (status, body) = set(Some(session.clone()), "wrong".into(), true).await;
+    assert_ne!(status, 200, "{body}");
+    assert!(!store.get_tenant(TENANT).unwrap().unwrap().allow_staging);
+
+    let (status, body) = set(Some(session.clone()), csrf.clone(), true).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["allow_staging"], true);
+
+    // On: the staging broker is answered and listed; nothing else changed.
+    let (status, body) = issue(STAGING).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(origins(&server).await.iter().any(|o| o == STAGING));
+    for o in ["https://evil.example", "https://id-staging.example.evil.example", "http://id-staging.example"] {
+        let (status, body) = issue(o).await;
+        assert_eq!(status, 403, "{o}: {body}");
+    }
+    let (status, _) = issue("https://browserid.me").await;
+    assert_eq!(status, 200);
+    // Asked without the domain, the list is the deployment's own.
+    let plain: Value = server.get("/.well-known/browserid").add_header("host", IDP_HOST).await.json();
+    assert!(!plain["wallet-origins"].as_array().unwrap().iter().any(|o| o == STAGING), "{plain}");
+
+    // Off again: refused again.
+    let (status, body) = set(Some(session.clone()), csrf.clone(), false).await;
+    assert_eq!(status, 200, "{body}");
+    let (status, _) = issue(STAGING).await;
+    assert_eq!(status, 403);
+    assert!(!origins(&server).await.iter().any(|o| o == STAGING));
+}
+
+/// A deployment with no staging broker offers no such option.
+#[tokio::test]
+async fn no_staging_broker_no_option() {
+    let (server, store, sender) = make_server_full();
+    let session = common::create_user(&server, &sender, "operator@op.example", "operatorpass1").await;
+    let csrf = common::get_csrf(&server, &session).await;
+    let created: Value = server
+        .post("/wsapi/tenant/create")
+        .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
+        .json(&json!({"csrf": csrf, "domain": TENANT, "admin_email": "operator@op.example"}))
+        .await
+        .json();
+    assert_eq!(created["success"], true, "create: {created}");
+    store.set_tenant_status(TENANT, TenantStatus::Active).unwrap();
+    let r = server
+        .post("/wsapi/tenant/staging")
+        .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
+        .json(&json!({"csrf": csrf, "domain": TENANT, "allow": true}))
+        .await;
+    assert_ne!(r.status_code(), 200, "{}", r.text());
+    assert!(!store.get_tenant(TENANT).unwrap().unwrap().allow_staging);
+    let listed: Value = server
+        .get("/wsapi/tenant/list")
+        .add_cookie(cookie::Cookie::new("browserid_session", session))
+        .await
+        .json();
+    assert_eq!(listed["staging_origins"], json!([]), "{listed}");
 }
