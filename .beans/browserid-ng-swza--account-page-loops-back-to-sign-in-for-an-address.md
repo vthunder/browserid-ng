@@ -1,11 +1,11 @@
 ---
 # browserid-ng-swza
 title: Account page loops back to sign-in for an address from another issuer (primary)
-status: in-progress
+status: completed
 type: bug
 priority: high
 created_at: 2026-12-20T09:18:49Z
-updated_at: 2026-12-20T09:27:14Z
+updated_at: 2026-12-20T09:37:39Z
 ---
 
 Dan, 2026-12-20: signing in at browserid.me/account as danmills@sandmill.org (a hosted primary) succeeds and lands back on the sign-in screen, every time.
@@ -17,4 +17,13 @@ Fix: a browser whose login key is live on the account is signed in (wmcl). /acco
 - [x] session_admit opens a session when asked and none exists; Rust test
 - [x] registry client: admitSession({open}); /account boot uses it
 - [x] e2e: a browser with a live login key and no cookie opens /account without signing in again
-- [ ] push; staged; checked on id-staging
+- [x] push; staged; checked on id-staging
+
+## Summary of Changes
+
+- session_admit: with {"open": true} and no cookie session, opens an identity session (Lightweight, no address proved) on the login key's account, bound to the key. Without it, behaviour is as before (401). Another account's full session is still refused and left alone.
+- registry-session.js: admitSession({open}). account.html: at boot, with no cookie session, asks under the stored login key before showing the sign-in form.
+- Tests: session_admission_test a_live_login_key_opens_a_session_when_asked; e2e 'a browser whose login key is live opens the account page with no cookie session' (fails on the old broker, passes on the new). Whole workspace and all 153 e2e pass.
+- Staged by release run 50607540661 (05072e6). id-staging serves the new page; session_admit answers 403 to an unsigned open and 401 to a plain call.
+- Not run: the real case, an address from another issuer, in a browser. Local tests have DNS discovery off, and staging has no primary address I can sign in with. The test above reaches the same state (live key, no cookie).
+- Production still has the loop until the broker is promoted (Dan's call).
