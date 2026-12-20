@@ -9,7 +9,7 @@ mod common;
 
 use browserid_broker::store::{SessionId, SessionLevel, SessionStore, UserStore};
 use browserid_core::KeyPair;
-use common::registry::{admit_session, admit_with, api_login, api_post};
+use common::registry::{admit_session, admit_with, api_login, api_post, open_with};
 use common::{create_test_context, create_user, create_user_unadmitted, get_csrf, TestContext};
 use serde_json::{json, Value};
 
@@ -230,6 +230,73 @@ async fn admission_binds_then_revocation_unbinds() {
     // A revoked key cannot re-admit.
     let r = admit_with(&ctx.server, &session2, &reg2).await;
     assert_ne!(r.status_code(), 200);
+}
+
+/// A browser whose login key is live has no cookie session: it signed in
+/// with an address another issuer proves, which opens none on the way (bean
+/// swza). Asked to, session_admit opens one on the key's account, bound to
+/// the key: an identity session that proved nothing itself. Not asked, it
+/// still answers 401; a revoked key opens nothing.
+#[tokio::test]
+async fn a_live_login_key_opens_a_session_when_asked() {
+    let ctx = create_test_context();
+    let email = "keyed@example.com";
+    let first = create_user(&ctx.server, &ctx.email_sender, email, "password123").await;
+    let reg = api_login(&ctx.server, &first, "password123").await;
+    // The cookie session it signed in with is gone; the key stays.
+    let (status, _) = post(&ctx, &first, "/wsapi/logout", json!({})).await;
+    assert_eq!(status, 200);
+
+    // Not asked: there is no session to admit.
+    let r = ctx
+        .server
+        .post("/wsapi/session_admit")
+        .add_header("content-type", "application/json")
+        .bytes(b"{}".to_vec().into())
+        .await;
+    assert_eq!(r.status_code(), 401, "{}", r.text());
+    // Asked without the registry's word: refused, and no cookie.
+    let r = ctx
+        .server
+        .post("/wsapi/session_admit")
+        .add_header("content-type", "application/json")
+        .bytes(br#"{"open":true}"#.to_vec().into())
+        .await;
+    assert_ne!(r.status_code(), 200);
+    assert!(r.maybe_cookie("browserid_session").is_none());
+
+    let r = open_with(&ctx.server, None, &reg).await;
+    assert_eq!(r.status_code(), 200, "{}", r.text());
+    let opened = r.maybe_cookie("browserid_session").expect("a session cookie").value().to_string();
+    let c = ctx_json(&ctx, &opened).await;
+    assert_eq!(c["authenticated"], true, "{c}");
+    assert_eq!(c["admitted"], true, "{c}");
+    assert_eq!(c["proved_emails"], json!([]), "it proved no address itself");
+    let user = ctx.user_store.get_user_by_email(email).unwrap().unwrap();
+    let stored = ctx.session_store.get(&SessionId(opened.clone())).unwrap().unwrap();
+    assert_eq!(stored.user_id, user.id);
+    assert_eq!(stored.level, SessionLevel::Lightweight, "no password was proven to it");
+    let (status, body) = get(&ctx, &opened, "/wsapi/list_emails").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["emails"], json!([email]));
+
+    // With a session of the same account already there, asking changes nothing.
+    let r = open_with(&ctx.server, Some(&opened), &reg).await;
+    assert_eq!(r.status_code(), 200, "{}", r.text());
+    assert!(r.maybe_cookie("browserid_session").is_none(), "the session it has is kept");
+
+    // Another account's full session is refused and left alone, asked or not.
+    let other = create_user(&ctx.server, &ctx.email_sender, "other-open@example.com", "password123").await;
+    let r = open_with(&ctx.server, Some(&other), &reg).await;
+    assert_eq!(r.status_code(), 403, "{}", r.text());
+    assert_eq!(ctx_json(&ctx, &other).await["authenticated"], true);
+
+    // A revoked key opens nothing.
+    let r = api_post(&ctx.server, &reg, "/api/v1/login-keys/revoke", json!({ "kid": reg.key.public_key().kid() })).await;
+    assert_eq!(r.status_code(), 200, "{}", r.text());
+    let r = open_with(&ctx.server, None, &reg).await;
+    assert_ne!(r.status_code(), 200);
+    assert!(r.maybe_cookie("browserid_session").is_none());
 }
 
 /// update_password's re-minted session keeps its admission (the cookie the

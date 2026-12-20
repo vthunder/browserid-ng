@@ -1926,6 +1926,15 @@ async function boot() {
   // blob in the URL; the broker session cookie is already set, so clear it.
   if (location.hash.indexOf('browserid=') !== -1) history.replaceState(null, '', location.pathname + location.search);
   let ctx; try { ctx = await api('/wsapi/session_context'); } catch { ctx = {}; }
+  // No cookie session, but this browser's login key may be live on its
+  // account: then it is signed in, and the broker opens the session on the
+  // key's word (bean swza). That is the state a sign-in with an address of
+  // another issuer returns here in: no cookie session was opened on the way.
+  if (!ctx.authenticated) {
+    try {
+      if (await window.Registry.admitSession({ storedOnly: true, open: true })) ctx = await api('/wsapi/session_context');
+    } catch (e) { console.warn('session by login key:', e.message || e); }
+  }
   $('gate').hidden = true;
   if (!ctx.authenticated) {
     $('signin').hidden = false;

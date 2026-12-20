@@ -98,6 +98,22 @@ pub async fn admit_with(server: &TestServer, cookie: &str, sess: &ApiSession) ->
         .await
 }
 
+/// `POST /wsapi/session_admit` asking for a session to be opened: no
+/// cookie session, or the one given.
+pub async fn open_with(server: &TestServer, cookie: Option<&str>, sess: &ApiSession) -> TestResponse {
+    let path = "/wsapi/session_admit";
+    let bytes = br#"{"open":true}"#.to_vec();
+    let mut req = server
+        .post(path)
+        .add_header("authorization", format!("Bearer {}", sess.token))
+        .add_header("proof", proof_for(sess, "POST", path, Some(&bytes)))
+        .add_header("content-type", "application/json");
+    if let Some(c) = cookie {
+        req = req.add_cookie(cookie::Cookie::new("browserid_session", c.to_string()));
+    }
+    req.bytes(bytes.into()).await
+}
+
 fn proof_for(sess: &ApiSession, method: &str, path: &str, body: Option<&[u8]>) -> String {
     let htu = format!("{}{}", sess.origin, path.split('?').next().unwrap());
     browserid_registrar::session::build_proof_now(method, &htu, body, &sess.key)

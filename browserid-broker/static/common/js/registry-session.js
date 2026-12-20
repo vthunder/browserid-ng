@@ -337,7 +337,8 @@
   // the account. Same-origin: the cookie rides along. Idempotent. Resolves
   // true when admitted, false when there is no cookie session to admit or,
   // with {storedOnly}, when the stored key alone cannot open a registry
-  // session (nothing interactive is attempted). Throws on refusal.
+  // session (nothing interactive is attempted). With {open}, no cookie
+  // session is no obstacle: one is opened. Throws on refusal.
   async function admitSession(opts) {
     opts = opts || {};
     if (opts.storedOnly) {
@@ -350,7 +351,10 @@
       await ensure();
     }
     var path = "/wsapi/session_admit";
-    var bodyStr = "{}";
+    // {open}: where there is no cookie session, the broker opens one on the
+    // login key's account (bean swza; the account page asks, having none
+    // after a sign-in with an address another issuer proves).
+    var bodyStr = opts.open ? '{"open":true}' : "{}";
     var r = await postRaw(path, bodyStr, {
       proof: await proofBy(loginKey, "POST", path, bodyStr),
       authorization: "Bearer " + token,

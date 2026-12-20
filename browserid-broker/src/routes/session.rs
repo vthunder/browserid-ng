@@ -169,7 +169,9 @@ pub struct SessionAdmitResponse {
 /// `Authorization: Bearer` + `Proof` by the login key — the same §4.4 path
 /// `/device/issue` accepts — so the registry, not the cookie, vouches that
 /// this browser is enrolled on the account. Refused when the registry
-/// session's account is not the cookie session's. Idempotent.
+/// session's account is not the cookie session's. Idempotent. With
+/// `{"open": true}` in the body and no cookie session, one is opened on the
+/// key's account, already bound (bean swza).
 pub async fn session_admit<U, S, E>(
     State(state): State<Arc<AppState<U, S, E>>>,
     cookies: Cookies,
@@ -181,8 +183,15 @@ where
     S: SessionStore,
     E: EmailSender,
 {
-    let session = get_session_from_cookies(&cookies, state.session_store.as_ref())
-        .ok_or(BrokerError::NotAuthenticated)?;
+    let mut session = get_session_from_cookies(&cookies, state.session_store.as_ref());
+    // `{"open": true}`: the caller asks for a session where it has none.
+    let open = serde_json::from_slice::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|v| v.get("open").and_then(|o| o.as_bool()))
+        .unwrap_or(false);
+    if session.is_none() && !open {
+        return Err(BrokerError::NotAuthenticated);
+    }
     let registrar = state
         .registrar
         .get()
@@ -197,24 +206,54 @@ where
     )
     .await
     .map_err(|e| BrokerError::PolicyRefused(format!("registry session: {e:?}")))?;
-    if rec.user_id != session.user_id.0 || key.user_id != session.user_id.0 {
-        // An identity session (a proof of one address, no password) for
-        // another account than the one this browser's login key is on:
-        // left by a sign-in whose address has since moved ("Not your
-        // account?"). It is of no use to this browser, so it ends here,
-        // and there is then no session to admit. Any other session of
-        // another account is refused and left alone.
-        if !session.admitted() && session.level == crate::store::SessionLevel::Lightweight {
-            state.session_store.delete(&session.id).ok();
-            return Err(BrokerError::NotAuthenticated);
-        }
+    if rec.user_id != key.user_id {
         return Err(BrokerError::PolicyRefused(
             "the registry session is not on this account".into(),
         ));
     }
+    if let Some(s) = &session {
+        if rec.user_id != s.user_id.0 {
+            // An identity session (a proof of one address, no password) for
+            // another account than the one this browser's login key is on:
+            // left by a sign-in whose address has since moved ("Not your
+            // account?"). It is of no use to this browser, so it ends here,
+            // and there is then no session to admit. Any other session of
+            // another account is refused and left alone.
+            if !s.admitted() && s.level == crate::store::SessionLevel::Lightweight {
+                state.session_store.delete(&s.id).ok();
+                if !open {
+                    return Err(BrokerError::NotAuthenticated);
+                }
+                session = None;
+            } else {
+                return Err(BrokerError::PolicyRefused(
+                    "the registry session is not on this account".into(),
+                ));
+            }
+        }
+    }
     if !key.is_live() {
         return Err(BrokerError::PolicyRefused("the login key is not live".into()));
     }
+    let session = match session {
+        Some(s) => s,
+        // No cookie session, and the caller asked for one (bean swza). A
+        // browser whose login key is live on the account is signed in
+        // (wmcl), whichever issuer proved the address it signed in with: a
+        // sign-in with an address of another issuer opens no cookie session
+        // on the way, and the account page needs one. It is an identity
+        // session that proved nothing itself: no password, no address. What
+        // it may do rests on the key it is bound to.
+        None => {
+            let s = state.session_store.create(
+                crate::store::UserId(key.user_id),
+                crate::store::SessionLevel::Lightweight,
+                Vec::new(),
+            )?;
+            set_session_cookie(&cookies, &s.id.0, cookie_secure(&state.domain));
+            s
+        }
+    };
     if session.login_key_id != Some(key.id) {
         state.session_store.bind_login_key(&session.id, key.id)?;
     }

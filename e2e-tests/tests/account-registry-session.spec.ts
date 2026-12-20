@@ -89,6 +89,39 @@ test('the roster lists this browser by its login key and the page signs out with
 
 
 /**
+ * Bean swza: a sign-in with an address another issuer proves (a primary)
+ * enrols this browser's login key and opens no cookie session on the way,
+ * so the page came back to its own sign-in form, every time. The state is
+ * the same as here, where the cookie is dropped after a sign-in: a live
+ * login key and no cookie session. The page is then signed in on the key's
+ * word, and an explicit sign-out (which revokes the key) still signs out.
+ */
+test('a browser whose login key is live opens the account page with no cookie session', async ({ page, context, request }) => {
+  const { email, pass } = await createAccount(request);
+  await page.goto(`${baseUrl}/account`);
+  await signIn(page, email, pass);
+  await expect(page.locator('#sections')).toContainText('this device', { timeout: 10000 });
+
+  await context.clearCookies();
+  expect((await (await page.request.get(`${baseUrl}/wsapi/session_context`)).json()).authenticated).toBe(false);
+  await page.reload();
+  await expect(page.locator('#app')).toBeVisible({ timeout: 10000 });
+  await expect(page.locator('#signin')).toBeHidden();
+  await expect(page.locator('#sections')).toContainText('Full control of ' + email, { timeout: 10000 });
+  const ctx = await (await page.request.get(`${baseUrl}/wsapi/session_context`)).json();
+  expect(ctx.authenticated).toBe(true);
+  expect(ctx.admitted).toBe(true);
+
+  // Signing out revokes the key: the next visit is signed out, cookie or not.
+  await page.click('#signout');
+  await expect(page.locator('#signin')).toBeVisible({ timeout: 10000 });
+  await page.reload();
+  await expect(page.locator('#signin')).toBeVisible({ timeout: 10000 });
+  await expect(page.locator('#app')).toBeHidden();
+});
+
+
+/**
  * Bean svs7: the policy editor under Account settings reads the account's
  * effective rule and saves within the floors; a device row says how it got
  * in (this browser: with the password).
