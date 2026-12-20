@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::{
     AgentRegistration, LoginApproval, LoginCert, LoginToken, RecoveryAttempt, RegistrySession, SuspendedIdentity,
-    DeviceCertRecord, Email, EmailType, ManagementPolicy, Namespace, PendingVerification, ProofMethod, RosterEntry,
+    DeviceCertRecord, Email, EmailType, ManagementPolicy, Namespace, PendingVerification, ProofMethod, RosterEntry, RosterService,
     RosterState, Session, SessionId, SessionLevel, WarrantRecord, WarrantRequestRecord, WarrantRequestStatus,
     SessionStore, StoreResult, Tenant, TenantStatus, User, UserId, UserStore, VerificationType,
 };
@@ -1479,9 +1479,43 @@ impl UserStore for InMemoryUserStore {
                 created_by: created_by.to_string(),
                 created_at: Utc::now(),
                 last_login_at: None,
+                service: None,
             },
         );
         Ok(())
+    }
+
+    fn put_roster_service(
+        &self,
+        tenant_id: u64,
+        local_part: &str,
+        service: &RosterService,
+        created_by: &str,
+    ) -> StoreResult<Option<RosterService>> {
+        let mut roster = self.tenant_roster.write().unwrap();
+        let key = (tenant_id, local_part.to_string());
+        if let Some(entry) = roster.get_mut(&key) {
+            let Some(before) = entry.service.clone() else {
+                return Err(BrokerError::RosterEntryExists);
+            };
+            entry.service = Some(service.clone());
+            return Ok(Some(before));
+        }
+        roster.insert(
+            key,
+            RosterEntry {
+                tenant_id,
+                local_part: local_part.to_string(),
+                password_hash: String::new(),
+                state: RosterState::Active,
+                must_change_password: false,
+                created_by: created_by.to_string(),
+                created_at: Utc::now(),
+                last_login_at: None,
+                service: Some(service.clone()),
+            },
+        );
+        Ok(None)
     }
 
     fn get_roster_entry(&self, tenant_id: u64, local_part: &str) -> StoreResult<Option<RosterEntry>> {

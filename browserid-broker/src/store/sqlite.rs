@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::{
     AgentRegistration,
     LoginApproval, LoginCert, LoginToken, RecoveryAttempt, RegistrySession, SuspendedIdentity,
-    DeviceCertRecord, Email, EmailType, ManagementPolicy, Namespace, PendingVerification, ProofMethod, RosterEntry,
+    DeviceCertRecord, Email, EmailType, ManagementPolicy, Namespace, PendingVerification, ProofMethod, RosterEntry, RosterService,
     RosterState, Session, SessionId, SessionLevel, SessionStore, StoreResult, Tenant, TenantStatus, User, UserId,
     UserStore, VerificationType, WarrantRecord, WarrantRequestRecord, WarrantRequestStatus,
 };
@@ -17,7 +17,7 @@ use crate::error::BrokerError;
 use std::collections::HashMap;
 
 /// Current schema version
-const SCHEMA_VERSION: i32 = 50;
+const SCHEMA_VERSION: i32 = 51;
 
 /// SQLite-based store implementing both UserStore and SessionStore
 pub struct SqliteStore {
@@ -245,6 +245,9 @@ impl SqliteStore {
             }
             if current_version < 50 {
                 Self::migrate_v50(conn)?;
+            }
+            if current_version < 51 {
+                Self::migrate_v51(conn)?;
             }
 
             // Update schema version
@@ -1134,6 +1137,26 @@ impl SqliteStore {
             "#,
         )
         .map_err(|e| BrokerError::Internal(e.to_string()))?;
+        Ok(())
+    }
+
+    fn migrate_v51(conn: &Connection) -> Result<(), BrokerError> {
+        // Services on a hosted domain's roster (bean 97xh): a registered key
+        // in place of a password. Columns may be there already (a database
+        // stepped back a version), and an old test database has no roster.
+        let count = |sql: &str| -> Result<i64, BrokerError> {
+            conn.query_row(sql, [], |r| r.get(0)).map_err(|e| BrokerError::Internal(e.to_string()))
+        };
+        if count("SELECT COUNT(*) FROM pragma_table_info('tenant_roster')")? == 0 {
+            return Ok(());
+        }
+        for col in ["service_key", "service_config_key", "service_holder"] {
+            let has = count(&format!("SELECT COUNT(*) FROM pragma_table_info('tenant_roster') WHERE name = '{col}'"))?;
+            if has == 0 {
+                conn.execute_batch(&format!("ALTER TABLE tenant_roster ADD COLUMN {col} TEXT;"))
+                    .map_err(|e| BrokerError::Internal(e.to_string()))?;
+            }
+        }
         Ok(())
     }
 
@@ -3812,11 +3835,49 @@ impl UserStore for SqliteStore {
         Ok(())
     }
 
+    fn put_roster_service(
+        &self,
+        tenant_id: u64,
+        local_part: &str,
+        service: &RosterService,
+        created_by: &str,
+    ) -> StoreResult<Option<RosterService>> {
+        let before = self.get_roster_entry(tenant_id, local_part)?;
+        let conn = self.conn.lock().unwrap();
+        match before {
+            Some(entry) => {
+                let Some(was) = entry.service else {
+                    return Err(BrokerError::RosterEntryExists);
+                };
+                conn.execute(
+                    "UPDATE tenant_roster SET service_key = ?1, service_config_key = ?2, service_holder = ?3
+                     WHERE tenant_id = ?4 AND local_part = ?5",
+                    params![service.key, service.config_key, service.holder, tenant_id as i64, local_part],
+                )
+                .map_err(|e| BrokerError::Internal(e.to_string()))?;
+                Ok(Some(was))
+            }
+            None => {
+                conn.execute(
+                    "INSERT INTO tenant_roster
+                     (tenant_id, local_part, password_hash, state, must_change_password, created_by, created_at,
+                      service_key, service_config_key, service_holder)
+                     VALUES (?1, ?2, '', 'active', 0, ?3, ?4, ?5, ?6, ?7)",
+                    params![tenant_id as i64, local_part, created_by, Utc::now().to_rfc3339(),
+                            service.key, service.config_key, service.holder],
+                )
+                .map_err(|e| BrokerError::Internal(e.to_string()))?;
+                Ok(None)
+            }
+        }
+    }
+
     fn get_roster_entry(&self, tenant_id: u64, local_part: &str) -> StoreResult<Option<RosterEntry>> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
             "SELECT tenant_id, local_part, password_hash, state, must_change_password,
-                    created_by, created_at, last_login_at
+                    created_by, created_at, last_login_at,
+                    service_key, service_config_key, service_holder
              FROM tenant_roster WHERE tenant_id = ?1 AND local_part = ?2",
             params![tenant_id as i64, local_part],
             roster_from_row,
@@ -3830,7 +3891,8 @@ impl UserStore for SqliteStore {
         let mut stmt = conn
             .prepare(
                 "SELECT tenant_id, local_part, password_hash, state, must_change_password,
-                        created_by, created_at, last_login_at
+                        created_by, created_at, last_login_at,
+                    service_key, service_config_key, service_holder
                  FROM tenant_roster WHERE tenant_id = ?1 ORDER BY local_part",
             )
             .map_err(|e| BrokerError::Internal(e.to_string()))?;
@@ -3992,6 +4054,13 @@ fn roster_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RosterEntry> {
         created_by: row.get(5)?,
         created_at: parse_ts(row.get(6)?),
         last_login_at: row.get::<_, Option<String>>(7)?.map(parse_ts),
+        service: row.get::<_, Option<String>>(8)?.map(|key| -> rusqlite::Result<RosterService> {
+            Ok(RosterService {
+                key,
+                config_key: row.get(9)?,
+                holder: row.get::<_, Option<String>>(10)?.unwrap_or_default(),
+            })
+        }).transpose()?,
     })
 }
 
@@ -4635,6 +4704,16 @@ impl UserStore for std::sync::Arc<SqliteStore> {
         (**self).create_roster_entry(tenant_id, local_part, password_hash, must_change, created_by)
     }
 
+    fn put_roster_service(
+        &self,
+        tenant_id: u64,
+        local_part: &str,
+        service: &RosterService,
+        created_by: &str,
+    ) -> StoreResult<Option<RosterService>> {
+        (**self).put_roster_service(tenant_id, local_part, service, created_by)
+    }
+
     fn get_roster_entry(&self, tenant_id: u64, local_part: &str) -> StoreResult<Option<RosterEntry>> {
         (**self).get_roster_entry(tenant_id, local_part)
     }
@@ -5149,6 +5228,29 @@ mod tests {
         assert_eq!(rec.email_type, EmailType::Agent);
 
         assert!(store.unverify_email("missing@x.y").is_err());
+    }
+
+    #[test]
+    fn a_service_on_the_roster_is_kept_and_its_keys_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let store = SqliteStore::open(path.to_str().unwrap()).unwrap();
+        let tenant = store.create_tenant("tenant.example", "mldsa44:k", "sealed", None, "admin@example.org").unwrap();
+        let first = RosterService { key: "ed25519:a".into(), config_key: None, holder: "svc.pay".into() };
+        assert_eq!(store.put_roster_service(tenant.id, "pay", &first, "admin@example.org").unwrap(), None);
+        let entry = store.get_roster_entry(tenant.id, "pay").unwrap().unwrap();
+        assert_eq!(entry.service, Some(first.clone()));
+        assert!(entry.password_hash.is_empty() && !entry.must_change_password);
+        let second = RosterService { key: "ed25519:b".into(), config_key: Some("ed25519:c".into()), holder: "svc.pay".into() };
+        assert_eq!(store.put_roster_service(tenant.id, "pay", &second, "admin@example.org").unwrap(), Some(first));
+        assert_eq!(store.list_roster(tenant.id).unwrap()[0].service, Some(second.clone()));
+        // A person stays a person.
+        store.create_roster_entry(tenant.id, "dana", "hash", false, "admin@example.org").unwrap();
+        assert!(matches!(
+            store.put_roster_service(tenant.id, "dana", &second, "admin@example.org"),
+            Err(BrokerError::RosterEntryExists)
+        ));
+        assert_eq!(store.get_roster_entry(tenant.id, "dana").unwrap().unwrap().service, None);
     }
 
     #[test]

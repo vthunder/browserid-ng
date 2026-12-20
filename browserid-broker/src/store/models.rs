@@ -678,6 +678,22 @@ pub struct RosterEntry {
     pub created_by: String,
     pub created_at: DateTime<Utc>,
     pub last_login_at: Option<DateTime<Utc>>,
+    /// Set for a service: an entry with a registered key in place of a
+    /// password (bean 97xh). It cannot sign in at the pages.
+    pub service: Option<RosterService>,
+}
+
+/// What makes a roster entry a service: the key it proves itself with, and
+/// what its certs carry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RosterService {
+    /// The typed public key its authentication cert is over.
+    pub key: String,
+    /// A second key, which gets an authorization (config) cert: for a
+    /// service that signs grants or agent records.
+    pub config_key: Option<String>,
+    /// The holder both certs carry, fixed when the entry is made.
+    pub holder: String,
 }
 
 /// One managed-agent registration (registry-api-v1 §5.7): the registry's

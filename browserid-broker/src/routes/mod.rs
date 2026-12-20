@@ -303,6 +303,7 @@ where
         .route("/idp/whoami", get(hosted_idp::idp_whoami))
         .route("/idp/password", post(hosted_idp::idp_password))
         .route("/idp/device_cert", post(hosted_idp::idp_device_cert))
+        .route("/idp/service_cert", post(hosted_idp::idp_service_cert))
         .route_service(
             "/idp/device-authorize",
             ServeFile::new(format!("{}/idp/device-authorize.html", static_path)),
@@ -315,6 +316,7 @@ where
         .route("/wsapi/tenant/roster", get(hosted_idp::roster_list).post(hosted_idp::roster_create))
         .route("/wsapi/tenant/roster/state", post(hosted_idp::roster_state))
         .route("/wsapi/tenant/roster/password", post(hosted_idp::roster_password))
+        .route("/wsapi/tenant/roster/service", post(hosted_idp::roster_service_put))
         .route("/wsapi/tenant/admins", post(hosted_idp::tenant_admin_add))
         .route("/wsapi/tenant/admins/remove", post(hosted_idp::tenant_admin_remove))
         .route("/wsapi/tenant/revoke_all", post(hosted_idp::tenant_revoke_all))

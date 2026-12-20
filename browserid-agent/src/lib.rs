@@ -25,6 +25,7 @@
 //! and presents seven. The manager side is [`manager::Manager`].
 
 pub mod manager;
+pub mod service;
 
 use base64::Engine;
 use chrono::{Duration, Utc};
@@ -373,6 +374,21 @@ pub fn stored_key(key: &KeyPair) -> String {
     )
 }
 
+/// Reads a key from its stored form ([`stored_key`]).
+pub(crate) fn parse_stored_key(stored: &str) -> Result<KeyPair> {
+    // A bare value is a protocol v1 (Ed25519) seed: refused, never
+    // reinterpreted as an ML-DSA one.
+    let b64 = stored.trim().strip_prefix(STORED_KEY_PREFIX).ok_or_else(|| {
+        AgentError::InvalidCredential(
+            "device_key is not an mldsa44 key (a protocol v1 credential?): provision again".into(),
+        )
+    })?;
+    let seed = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(b64)
+        .map_err(|e| AgentError::InvalidCredential(format!("bad device_key: {e}")))?;
+    KeyPair::from_seed(&seed).map_err(|e| AgentError::InvalidCredential(format!("bad device key: {e}")))
+}
+
 /// The device-cert credential a headless agent holds: its own device key plus
 /// the IdP-signed agent device cert that certifies it, plus the IdP that mints
 /// access certs for it. The device key never leaves the process; only signed
@@ -413,18 +429,7 @@ impl DeviceCredential {
     }
 
     fn device_keypair(&self) -> Result<KeyPair> {
-        // A bare value is a protocol v1 (Ed25519) seed: refused, never
-        // reinterpreted as an ML-DSA one.
-        let b64 = self.device_key.trim().strip_prefix(STORED_KEY_PREFIX).ok_or_else(|| {
-            AgentError::InvalidCredential(
-                "device_key is not an mldsa44 key (a protocol v1 credential?): provision again".into(),
-            )
-        })?;
-        let seed = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(b64)
-            .map_err(|e| AgentError::InvalidCredential(format!("bad device_key: {e}")))?;
-        KeyPair::from_seed(&seed)
-            .map_err(|e| AgentError::InvalidCredential(format!("bad device key: {e}")))
+        parse_stored_key(&self.device_key)
     }
 
     fn device_cert(&self) -> Result<DeviceCert> {

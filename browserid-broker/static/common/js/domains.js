@@ -581,11 +581,14 @@
           '<span class="remail' + (disabled ? " off" : "") + '" title="' + esc(r.email) + '">' + esc(r.email) + "</span>" +
           "<span>" +
             '<span class="pill ' + (disabled ? "gray" : "green") + '">' + (disabled ? "disabled" : "active") + "</span>" +
+            (r.service ? '<span class="rmust">service</span>' : "") +
             (r.must_change_password ? '<span class="rmust">must change pw</span>' : "") +
           "</span>" +
           '<span class="meta">' + esc(r.last_login_at ? fmtDay(r.last_login_at) : "never") + "</span>" +
           '<span class="ractions">' +
-            '<button class="btn-row" data-reset="' + esc(r.local_part) + '">Reset password</button>' +
+            (r.service
+              ? '<button class="btn-row" data-rekey="' + esc(r.local_part) + '">Replace key</button>'
+              : '<button class="btn-row" data-reset="' + esc(r.local_part) + '">Reset password</button>') +
             (disabled
               ? '<button class="btn-row" data-toggle="' + esc(r.local_part) + '" data-to="active">Enable</button>'
               : '<button class="btn-rowdanger" data-toggle="' + esc(r.local_part) + '" data-to="disabled">Disable</button>') +
@@ -619,6 +622,23 @@
           '<input type="checkbox" id="nu-mc"' + (con.nuMc ? " checked" : "") + ' style="margin:0">' +
           "Ask them to change the password at first sign-in</label>" +
         '<div class="err" id="nu-err" style="margin-top:6px;min-height:14px">' + esc(con.nuErr) + "</div>" +
+      "</div>" +
+      '<div class="card" style="margin-bottom:14px">' +
+        '<div class="cardtitle">Add a service</div>' +
+        '<div class="help" style="margin-bottom:10px">A program with an address of its own and no password. ' +
+          "It prints a public key when it first starts: paste it here, and it fetches and renews its own certificates " +
+          "for as long as the entry is active. Give an existing service's name to replace its key.</div>" +
+        '<div class="fieldrow">' +
+          '<input class="inp" id="ns-local" placeholder="paymaster" value="' + esc(con.nsLocal || "") + '" style="flex:1;min-width:120px"' +
+            ' autocapitalize="off" spellcheck="false" />' +
+          '<span class="suffix">@' + esc(con.domain) + "</span>" +
+        "</div>" +
+        '<div class="fieldrow" style="margin-top:8px">' +
+          '<input class="inp" id="ns-key" placeholder="the key it printed" style="flex:1;min-width:200px"' +
+            ' autocapitalize="off" spellcheck="false" />' +
+          '<button class="btn" id="ns-add">Save service</button>' +
+        "</div>" +
+        '<div class="err" id="ns-err" style="margin-top:6px;min-height:14px">' + esc(con.nsErr || "") + "</div>" +
       "</div>" +
       '<div class="card flush">' +
         '<div class="rgrid head"><span>User</span><span>Status</span><span>Last sign-in</span><span></span></div>' +
@@ -656,6 +676,28 @@
           local_part: btn.getAttribute("data-toggle"),
           state: btn.getAttribute("data-to"),
         }).then(function () { loadRoster().then(renderConsole); });
+      });
+    });
+    document.getElementById("ns-add").addEventListener("click", function () {
+      var local = document.getElementById("ns-local").value.trim().toLowerCase();
+      var key = document.getElementById("ns-key").value.trim();
+      con.nsLocal = local;
+      if (!local) { setErr("ns-err", "Enter a name."); return; }
+      if (!key) { setErr("ns-err", "Paste the key the service printed."); return; }
+      var body = { csrf: csrf, domain: con.domain, local_part: local, key: key };
+      postJSON("/wsapi/tenant/roster/service", body).then(function (res) {
+        if (!res.ok || !res.body.success) {
+          setErr("ns-err", (res.body && res.body.reason) || "could not save");
+          return;
+        }
+        con.nsLocal = ""; con.nsErr = "";
+        loadRoster().then(renderConsole);
+      });
+    });
+    Array.prototype.forEach.call(app.querySelectorAll("[data-rekey]"), function (btn) {
+      btn.addEventListener("click", function () {
+        document.getElementById("ns-local").value = btn.getAttribute("data-rekey");
+        document.getElementById("ns-key").focus();
       });
     });
     // Reset password: inline expanding row with a pre-generated password —

@@ -1401,3 +1401,274 @@ async fn no_staging_broker_no_option() {
         .json();
     assert_eq!(listed["staging_origins"], json!([]), "{listed}");
 }
+
+// ---------------------------------------------------------------------------
+// Services by registered key (bean 97xh)
+// ---------------------------------------------------------------------------
+
+/// The audience a service signs its request for.
+fn service_audience() -> String {
+    // The provider's public origin: https for any host that is not localhost itself.
+    format!("https://{IDP_HOST}/idp/service_cert")
+}
+
+async fn service_cert(server: &TestServer, identity: &str, audience: &str, key: &KeyPair) -> (u16, Value) {
+    let assertion = browserid_core::Assertion::create(audience, chrono::Duration::minutes(2), key).unwrap();
+    let r = server
+        .post("/idp/service_cert")
+        .json(&json!({ "identity": identity, "assertion": assertion.encoded() }))
+        .await;
+    (r.status_code().as_u16(), r.json())
+}
+
+async fn mint(server: &TestServer, device_cert: &DeviceCert, identity: &str, key: &KeyPair, nonce: &str) -> (u16, Value) {
+    let access = KeyPair::generate();
+    let areq = AccessRequest::create(TENANT, identity, device_cert.holder().clone(), &access.public_key(), nonce, key).unwrap();
+    let r = server
+        .post("/idp/access_cert")
+        .json(&json!({ "device_cert": device_cert.encoded(), "access_request": areq.encoded() }))
+        .await;
+    (r.status_code().as_u16(), r.json())
+}
+
+/// An admin's session on an active tenant, with its CSRF token.
+async fn admin_of_tenant(server: &TestServer, store: &InMemoryUserStore, sender: &MockEmailSender) -> (String, String) {
+    let session = common::create_user(server, sender, "operator@op.example", "operatorpass1").await;
+    let csrf = common::get_csrf(server, &session).await;
+    let created: Value = server
+        .post("/wsapi/tenant/create")
+        .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
+        .json(&json!({"csrf": csrf, "domain": TENANT, "admin_email": "operator@op.example"}))
+        .await
+        .json();
+    assert_eq!(created["success"], true, "create: {created}");
+    store.set_tenant_status(TENANT, TenantStatus::Active).unwrap();
+    (session, csrf)
+}
+
+async fn put_service(server: &TestServer, session: &str, csrf: &str, body: Value) -> (u16, Value) {
+    let mut body = body;
+    body["csrf"] = json!(csrf);
+    body["domain"] = json!(TENANT);
+    let r = server
+        .post("/wsapi/tenant/roster/service")
+        .add_cookie(cookie::Cookie::new("browserid_session", session.to_string()))
+        .json(&body)
+        .await;
+    (r.status_code().as_u16(), r.json())
+}
+
+/// The whole of it: an admin registers a key; the service proves the key and
+/// is answered a cert signed by the domain's key; it mints with it; nobody
+/// without the key, or for another audience, is answered; disabling the entry
+/// stops both the certs and the mint.
+#[tokio::test]
+async fn a_service_gets_its_certs_by_its_registered_key() {
+    let (server, store, sender) = make_server_full();
+    let (session, csrf) = admin_of_tenant(&server, &store, &sender).await;
+    let tenant = store.get_tenant(TENANT).unwrap().unwrap();
+    let tenant_key = browserid_core::PublicKey::parse(&tenant.public_key).unwrap();
+    let key = KeyPair::generate();
+    let identity = format!("paymaster@{TENANT}");
+
+    // Not registered: refused, in the same words as every other refusal.
+    let (status, body) = service_cert(&server, &identity, &service_audience(), &key).await;
+    assert_eq!((status, body["reason"].as_str()), (403, Some("not_registered")), "{body}");
+
+    let (status, body) = put_service(&server, &session, &csrf, json!({"local_part": "paymaster", "key": key.public_key().to_typed()})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["email"], identity.as_str());
+    assert_eq!(body["holder"], "svc.paymaster");
+    assert_eq!(body["replaced"], false);
+
+    let (status, body) = service_cert(&server, &identity, &service_audience(), &key).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["identity"], identity.as_str());
+    assert_eq!(body["config_cert"], Value::Null, "one key, one cert");
+    assert_eq!(body["access_cert"], format!("https://{IDP_HOST}/idp/access_cert"));
+    let cert = DeviceCert::parse(body["device_cert"].as_str().unwrap()).unwrap();
+    cert.verify(&tenant_key).unwrap();
+    assert_eq!(cert.iss(), TENANT);
+    assert_eq!(cert.purpose(), Purpose::Authentication);
+    assert_eq!(cert.claims().identities, vec![identity.clone()]);
+    assert_eq!(cert.holder().as_str(), "svc.paymaster");
+    assert_eq!(cert.public_key().to_typed(), key.public_key().to_typed());
+    assert!(cert.claims().status.is_some(), "it can be revoked");
+    assert!(!cert.authorizes_identity(&format!("paymaster+x@{TENANT}")));
+    assert!(!cert.authorizes_identity(&format!("adjudicator@{TENANT}")));
+
+    // It mints, as anyone with a cert does; for itself only.
+    let (status, minted) = mint(&server, &cert, &identity, &key, "n-svc-1").await;
+    assert_eq!(status, 200, "{minted}");
+    let access = AccessCert::parse(minted["access_cert"].as_str().unwrap()).unwrap();
+    access.verify(&tenant_key).unwrap();
+    let (status, _) = mint(&server, &cert, &format!("adjudicator@{TENANT}"), &key, "n-svc-2").await;
+    assert_ne!(status, 200);
+
+    // Asked again, it is answered again: that is how it renews.
+    let (status, _) = service_cert(&server, &identity, &service_audience(), &key).await;
+    assert_eq!(status, 200);
+
+    // Another key, another audience, a stale or garbled request: refused.
+    let (status, body) = service_cert(&server, &identity, &service_audience(), &KeyPair::generate()).await;
+    assert_eq!((status, body["reason"].as_str()), (403, Some("not_registered")));
+    for audience in ["https://evil.example", &format!("https://{IDP_HOST}"), &format!("http://{BROKER}/idp/service_cert")] {
+        let (status, _) = service_cert(&server, &identity, audience, &key).await;
+        assert_eq!(status, 403, "{audience}");
+    }
+    let stale = browserid_core::Assertion::create(&service_audience(), chrono::Duration::minutes(-10), &key).unwrap();
+    for assertion in [stale.encoded(), "nonsense"] {
+        let r = server.post("/idp/service_cert").json(&json!({ "identity": identity, "assertion": assertion })).await;
+        assert_eq!(r.status_code(), 403, "{assertion:.20}");
+    }
+    // A name that is not a service, and a domain that is not hosted here.
+    store.create_roster_entry(tenant.id, "dana", &bcrypt_hash("chosenbyadmin1"), false, "operator@op.example").unwrap();
+    for other in [format!("dana@{TENANT}"), format!("nobody@{TENANT}"), "paymaster@elsewhere.example".to_string()] {
+        let (status, body) = service_cert(&server, &other, &service_audience(), &key).await;
+        assert_eq!((status, body["reason"].as_str()), (403, Some("not_registered")), "{other}");
+    }
+
+    // It has no password: it cannot sign in at the pages, and cannot be given one.
+    let r = server.post("/idp/login").json(&json!({"email": identity, "password": ""})).await;
+    assert_eq!(r.status_code(), 401);
+    let r = server
+        .post("/wsapi/tenant/roster/password")
+        .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
+        .json(&json!({"csrf": csrf, "domain": TENANT, "local_part": "paymaster", "password": "apassword123"}))
+        .await;
+    assert_ne!(r.status_code(), 200, "{}", r.text());
+    let r = server.post("/idp/login").json(&json!({"email": identity, "password": "apassword123"})).await;
+    assert_eq!(r.status_code(), 401);
+
+    // The roster shows it as a service.
+    let roster: Value = server
+        .get(&format!("/wsapi/tenant/roster?domain={TENANT}&csrf={csrf}"))
+        .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
+        .await
+        .json();
+    let row = roster["roster"].as_array().unwrap().iter().find(|r| r["local_part"] == "paymaster").unwrap().clone();
+    assert_eq!(row["service"]["key"], key.public_key().to_typed());
+    assert_eq!(row["service"]["holder"], "svc.paymaster");
+    assert!(row["last_login_at"].is_string(), "when it last fetched its certs");
+    let person = roster["roster"].as_array().unwrap().iter().find(|r| r["local_part"] == "dana").unwrap().clone();
+    assert_eq!(person["service"], Value::Null);
+
+    // Disabled: no certs, and the cert it holds mints nothing more.
+    let r = server
+        .post("/wsapi/tenant/roster/state")
+        .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
+        .json(&json!({"csrf": csrf, "domain": TENANT, "local_part": "paymaster", "state": "disabled"}))
+        .await;
+    assert_eq!(r.status_code(), 200);
+    let (status, _) = service_cert(&server, &identity, &service_audience(), &key).await;
+    assert_eq!(status, 403);
+    let (status, _) = mint(&server, &cert, &identity, &key, "n-svc-3").await;
+    assert_ne!(status, 200);
+}
+
+/// A second key gets the authorization cert (a manager signs with one), the
+/// holder can be named, and a person's name cannot be taken.
+#[tokio::test]
+async fn a_service_with_a_second_key_and_a_named_holder() {
+    let (server, store, sender) = make_server_full();
+    let (session, csrf) = admin_of_tenant(&server, &store, &sender).await;
+    let tenant = store.get_tenant(TENANT).unwrap().unwrap();
+    let tenant_key = browserid_core::PublicKey::parse(&tenant.public_key).unwrap();
+    let (key, config) = (KeyPair::generate(), KeyPair::generate());
+    let identity = format!("manager@{TENANT}");
+
+    let (status, body) = put_service(&server, &session, &csrf, json!({
+        "local_part": "manager",
+        // As a service prints them: joined, to paste once.
+        "key": format!("{}~{}", key.public_key().to_typed(), config.public_key().to_typed()),
+        "holder": "svc.dulybound-manager",
+    })).await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = service_cert(&server, &identity, &service_audience(), &key).await;
+    assert_eq!(status, 200, "{body}");
+    let device = DeviceCert::parse(body["device_cert"].as_str().unwrap()).unwrap();
+    let cfg = DeviceCert::parse(body["config_cert"].as_str().unwrap()).unwrap();
+    device.verify(&tenant_key).unwrap();
+    cfg.verify(&tenant_key).unwrap();
+    assert_eq!(cfg.purpose(), Purpose::Authorization);
+    assert_eq!(cfg.public_key().to_typed(), config.public_key().to_typed());
+    assert_eq!(cfg.claims().identities, vec![identity.clone()]);
+    assert_eq!((device.holder().as_str(), cfg.holder().as_str()), ("svc.dulybound-manager", "svc.dulybound-manager"));
+    // The second key does not ask for the certs: only the first proves the service.
+    let (status, _) = service_cert(&server, &identity, &service_audience(), &config).await;
+    assert_eq!(status, 403);
+
+    // Bad input is refused and changes nothing.
+    for bad in [
+        json!({"local_part": "manager", "key": "nonsense"}),
+        json!({"local_part": "manager", "key": format!("{}~nonsense", key.public_key().to_typed())}),
+        json!({"local_part": "manager", "key": format!("{0}~{0}", key.public_key().to_typed())}),
+        json!({"local_part": "manager", "key": key.public_key().to_typed(), "config_key": key.public_key().to_typed()}),
+        json!({"local_part": "bad+name", "key": key.public_key().to_typed()}),
+        json!({"local_part": "manager", "key": key.public_key().to_typed(), "holder": "not a holder"}),
+    ] {
+        let (status, body) = put_service(&server, &session, &csrf, bad.clone()).await;
+        assert_ne!(status, 200, "{bad}: {body}");
+    }
+    // A person's name is not made a service.
+    store.create_roster_entry(tenant.id, "dana", &bcrypt_hash("chosenbyadmin1"), false, "operator@op.example").unwrap();
+    let (status, body) = put_service(&server, &session, &csrf, json!({"local_part": "dana", "key": key.public_key().to_typed()})).await;
+    assert_ne!(status, 200, "{body}");
+    assert!(store.get_roster_entry(tenant.id, "dana").unwrap().unwrap().service.is_none());
+    // Only an admin registers one.
+    let stranger = common::create_user(&server, &sender, "stranger@op.example", "strangerpass1").await;
+    let stranger_csrf = common::get_csrf(&server, &stranger).await;
+    let (status, _) = put_service(&server, &stranger, &stranger_csrf, json!({"local_part": "mallory", "key": key.public_key().to_typed()})).await;
+    assert_ne!(status, 200);
+    assert!(store.get_roster_entry(tenant.id, "mallory").unwrap().is_none());
+}
+
+/// Replacing a key revokes what the old one was issued, and keeps the
+/// holder. "Sign everyone out" revokes a service's certs too; it comes back
+/// by asking again, with a cert the list does not hold against it.
+#[tokio::test]
+async fn replacing_a_services_key_and_signing_everyone_out() {
+    let (server, store, sender) = make_server_full();
+    let (session, csrf) = admin_of_tenant(&server, &store, &sender).await;
+    let tenant = store.get_tenant(TENANT).unwrap().unwrap();
+    let (old, new) = (KeyPair::generate(), KeyPair::generate());
+    let identity = format!("paymaster@{TENANT}");
+    let revoked = |cert: &DeviceCert| store.tenant_status_is_revoked(tenant.id, cert.claims().status.as_ref().unwrap().idx).unwrap();
+
+    put_service(&server, &session, &csrf, json!({"local_part": "paymaster", "key": old.public_key().to_typed(), "holder": "svc.pm"})).await;
+    let (_, body) = service_cert(&server, &identity, &service_audience(), &old).await;
+    let first = DeviceCert::parse(body["device_cert"].as_str().unwrap()).unwrap();
+    assert!(!revoked(&first));
+
+    let (status, body) = put_service(&server, &session, &csrf, json!({"local_part": "paymaster", "key": new.public_key().to_typed()})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["replaced"], true);
+    assert_eq!(body["holder"], "svc.pm", "the holder it had is kept");
+    assert!(revoked(&first), "the old key's cert is revoked");
+    let (status, _) = mint(&server, &first, &identity, &old, "n-rep-1").await;
+    assert_ne!(status, 200);
+    let (status, _) = service_cert(&server, &identity, &service_audience(), &old).await;
+    assert_eq!(status, 403);
+    let (status, body) = service_cert(&server, &identity, &service_audience(), &new).await;
+    assert_eq!(status, 200, "{body}");
+    let second = DeviceCert::parse(body["device_cert"].as_str().unwrap()).unwrap();
+    assert_eq!(second.holder().as_str(), "svc.pm");
+    assert!(!revoked(&second));
+
+    // Sign everyone out.
+    let r = server
+        .post("/wsapi/tenant/revoke_all")
+        .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
+        .json(&json!({"csrf": csrf, "domain": TENANT}))
+        .await;
+    assert_eq!(r.status_code(), 200, "{}", r.text());
+    assert!(revoked(&second));
+    let (status, _) = mint(&server, &second, &identity, &new, "n-rep-2").await;
+    assert_ne!(status, 200);
+    let (status, body) = service_cert(&server, &identity, &service_audience(), &new).await;
+    assert_eq!(status, 200, "{body}");
+    let third = DeviceCert::parse(body["device_cert"].as_str().unwrap()).unwrap();
+    assert!(!revoked(&third));
+    let (status, minted) = mint(&server, &third, &identity, &new, "n-rep-3").await;
+    assert_eq!(status, 200, "{minted}");
+}

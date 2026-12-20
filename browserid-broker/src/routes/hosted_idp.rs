@@ -41,7 +41,7 @@ use browserid_core::{PublicKey, StatusRef};
 use crate::email::EmailSender;
 use crate::error::BrokerError;
 use crate::state::AppState;
-use crate::store::{RosterState, SessionStore, Tenant, TenantStatus, UserStore};
+use crate::store::{RosterService, RosterState, SessionStore, Tenant, TenantStatus, UserStore};
 
 /// Device/config cert validity for tenant issuance — matches the fallback's.
 const DEVICE_CERT_VALIDITY_DAYS: i64 = 90;
@@ -302,14 +302,14 @@ fn check_roster_password<U: UserStore, S: SessionStore, E: EmailSender>(
     });
     // One bcrypt verification on every path.
     let hash = match &found {
-        Some((_, entry)) if entry.state == RosterState::Active && !entry.password_hash.is_empty() => {
+        Some((_, entry)) if entry.state == RosterState::Active && !entry.password_hash.is_empty() && entry.service.is_none() => {
             entry.password_hash.as_str()
         }
         _ => super::auth::dummy_password_hash(),
     };
     let ok = crate::crypto::verify_password(password, hash).unwrap_or(false);
     match (parsed, found) {
-        (Some((local, domain)), Some((tenant, entry))) if ok && entry.state == RosterState::Active => {
+        (Some((local, domain)), Some((tenant, entry))) if ok && entry.state == RosterState::Active && entry.service.is_none() => {
             Ok((local, domain, tenant, entry))
         }
         _ => Err(fail()),
@@ -610,6 +610,164 @@ where
             "device_cert": device_cert.encoded(),
             "config_cert": config_cert.encoded(),
             "identity": email,
+        })),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// POST /idp/service_cert  (headless; a service's certs, by its registered key)
+// ---------------------------------------------------------------------------
+
+/// The audience a service's request is signed for: this endpoint, at this
+/// provider. Nothing else a device key signs names it.
+pub fn service_cert_audience(idp_host: &str) -> String {
+    format!("{}/idp/service_cert", browserid_registrar::consent::public_origin(idp_host))
+}
+
+/// The status subject of a service's cert over `key`. A person signed out
+/// by "sign everyone out" comes back with a new device key, and so a clear
+/// bit; a service keeps its key, so its certs move to the next generation
+/// of the subject once one is revoked.
+fn service_status_ref<U: UserStore, S: SessionStore, E: EmailSender>(
+    state: &AppState<U, S, E>,
+    tenant: &Tenant,
+    key: &str,
+) -> Result<StatusRef, BrokerError> {
+    for generation in 0..64u32 {
+        let idx = state.user_store.tenant_status_allocate(tenant.id, &format!("{key}#{generation}"))?;
+        if !state.user_store.tenant_status_is_revoked(tenant.id, idx)? {
+            return Ok(StatusRef { uri: tenant_status_uri(&state.idp_host, &tenant.domain), idx });
+        }
+    }
+    Err(BrokerError::PolicyRefused("this key has been revoked too often; register a new one".into()))
+}
+
+/// Revoke every cert issued to a service over `key`.
+fn revoke_service_key<U: UserStore, S: SessionStore, E: EmailSender>(
+    state: &AppState<U, S, E>,
+    tenant: &Tenant,
+    key: &str,
+) -> Result<(), BrokerError> {
+    for generation in 0..64u32 {
+        if !state.user_store.tenant_status_revoke(tenant.id, &format!("{key}#{generation}"))? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct ServiceCertRequest {
+    /// The service's address, `name@<hosted domain>`.
+    pub identity: String,
+    /// An assertion for [`service_cert_audience`], signed by the key the
+    /// domain's admin registered for it.
+    pub assertion: String,
+}
+
+/// A service's certs (bean 97xh): no page, no session. The domain's admin
+/// registered its public key; whoever proves that key is the service, and
+/// is answered its authentication cert and, when a second key is registered,
+/// the authorization cert over that. Asked again at any time, which is how
+/// a service renews. The mint decides afresh on every access cert, as for
+/// anyone: a disabled entry stops there at once.
+pub async fn idp_service_cert<U, S, E>(
+    State(state): State<Arc<AppState<U, S, E>>>,
+    Json(req): Json<ServiceCertRequest>,
+) -> (StatusCode, Json<serde_json::Value>)
+where
+    U: UserStore,
+    S: SessionStore,
+    E: EmailSender,
+{
+    let err = |code: StatusCode, reason: &str| (code, Json(json!({"success": false, "reason": reason})));
+    // One answer for every way of not being a registered, active service:
+    // the endpoint does not say which names exist.
+    let unknown = || err(StatusCode::FORBIDDEN, "not_registered");
+    let Some((local, domain)) = split_email(&req.identity) else {
+        return err(StatusCode::BAD_REQUEST, "invalid identity");
+    };
+    let Ok(tenant) = active_tenant(state.user_store.as_ref(), &domain) else {
+        return unknown();
+    };
+    let entry = match state.user_store.get_roster_entry(tenant.id, &local) {
+        Ok(Some(e)) if e.state == RosterState::Active => e,
+        _ => return unknown(),
+    };
+    let Some(service) = entry.service else {
+        return unknown();
+    };
+    let Ok(key) = PublicKey::parse(&service.key) else {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "registered key unreadable");
+    };
+    let proven = browserid_core::Assertion::parse(&req.assertion).ok().is_some_and(|a| {
+        a.verify(&key).is_ok()
+            && a.check_window_at(Utc::now().timestamp()).is_ok()
+            && a.audience() == service_cert_audience(&state.idp_host)
+    });
+    if !proven {
+        return unknown();
+    }
+    let keypair = match tenant_keypair(state.as_ref(), &tenant) {
+        Ok(k) => k,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    };
+    let holder = match browserid_core::device::Holder::new(service.holder.clone()) {
+        Ok(h) => h,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &format!("holder: {e}")),
+    };
+    let policy = tenant.management.as_ref().filter(|m| m.enabled);
+    let ttl = policy
+        .and_then(|m| m.device_cert_ttl)
+        .map(Duration::seconds)
+        .unwrap_or_else(|| Duration::days(DEVICE_CERT_VALIDITY_DAYS));
+    let managed = policy.map(|_| true);
+    let email = format!("{local}@{domain}");
+    let issue = |typed: &str, purpose: Purpose| -> Result<String, BrokerError> {
+        let public_key = PublicKey::parse(typed).map_err(|e| BrokerError::Internal(format!("registered key: {e}")))?;
+        let status = service_status_ref(state.as_ref(), &tenant, typed)?;
+        let now = Utc::now();
+        DeviceCert::from_claims(
+            browserid_core::device::DeviceCertClaims {
+                typ: browserid_core::device::TYP_DEVICE_CERT.to_string(),
+                iss: tenant.domain.clone(),
+                iat: now.timestamp(),
+                exp: (now + ttl).timestamp(),
+                purpose,
+                holder: holder.clone(),
+                identities: vec![email.clone()],
+                public_key,
+                status: Some(status),
+                managed,
+                constraints: None,
+                prov: None,
+            },
+            &keypair,
+        )
+        .map(|c| c.encoded().to_string())
+        .map_err(|e| BrokerError::Internal(format!("cert: {e}")))
+    };
+    let device_cert = match issue(&service.key, Purpose::Authentication) {
+        Ok(c) => c,
+        Err(BrokerError::PolicyRefused(why)) => return err(StatusCode::FORBIDDEN, &why),
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    };
+    let config_cert = match service.config_key.as_deref().map(|k| issue(k, Purpose::Authorization)).transpose() {
+        Ok(c) => c,
+        Err(BrokerError::PolicyRefused(why)) => return err(StatusCode::FORBIDDEN, &why),
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    };
+    let _ = state.user_store.touch_roster_login(tenant.id, &local);
+    tracing::info!(identity = %crate::crypto::log_id(&email), tenant = %tenant.domain, "hosted primary: issued a service its certs");
+    (
+        StatusCode::OK,
+        Json(json!({
+            "success": true,
+            "identity": email,
+            "device_cert": device_cert,
+            "config_cert": config_cert,
+            "holder": service.holder,
+            "access_cert": format!("{}/idp/access_cert", browserid_registrar::consent::public_origin(&state.idp_host)),
         })),
     )
 }
@@ -1335,11 +1493,109 @@ where
                 "created_by": r.created_by,
                 "created_at": r.created_at.to_rfc3339(),
                 "last_login_at": r.last_login_at.map(|d| d.to_rfc3339()),
+                "service": r.service.as_ref().map(|s| json!({
+                    "key": s.key,
+                    "config_key": s.config_key,
+                    "holder": s.holder,
+                })),
             })
         })
         .collect();
     let admins = state.user_store.list_tenant_admins(&domain)?;
     Ok(Json(json!({"success": true, "roster": roster, "admins": admins})))
+}
+
+#[derive(Deserialize)]
+pub struct RosterServiceRequest {
+    pub csrf: String,
+    pub domain: String,
+    pub local_part: String,
+    /// What the service printed: its public key, or its two keys joined by
+    /// `~` (the one it proves itself with, then the one it signs its own
+    /// grants with).
+    pub key: String,
+    /// The second key, when it is given apart.
+    #[serde(default)]
+    pub config_key: Option<String>,
+    /// The holder its certs carry. Default `svc.<name>`; kept when the keys
+    /// of an existing service are replaced and none is given.
+    #[serde(default)]
+    pub holder: Option<String>,
+}
+
+/// POST /wsapi/tenant/roster/service — add a service, or replace the keys of
+/// one (bean 97xh). A replaced key's certs are revoked.
+pub async fn roster_service_put<U, S, E>(
+    State(state): State<Arc<AppState<U, S, E>>>,
+    cookies: Cookies,
+    Json(req): Json<RosterServiceRequest>,
+) -> Result<Json<serde_json::Value>, BrokerError>
+where
+    U: UserStore,
+    S: SessionStore,
+    E: EmailSender,
+{
+    let domain = req.domain.trim().to_lowercase();
+    let admin = session_admin_identity(state.as_ref(), &cookies, &req.csrf, &domain)?;
+    let tenant = active_tenant(state.user_store.as_ref(), &domain)?;
+    let local = req.local_part.trim().to_lowercase();
+    if !valid_local_part(&local) {
+        return Err(BrokerError::ValidationError(
+            "invalid name (letters, digits, . - _ only)".into(),
+        ));
+    }
+    let typed = |what: &str, raw: &str| -> Result<String, BrokerError> {
+        PublicKey::parse(raw.trim())
+            .map(|k| k.to_typed())
+            .map_err(|_| BrokerError::ValidationError(format!("{what} is not a public key")))
+    };
+    let (first, joined) = match req.key.trim().split_once('~') {
+        Some((a, b)) => (a, Some(b)),
+        None => (req.key.trim(), None),
+    };
+    let key = typed("the key", first)?;
+    let config_key = joined
+        .or(req.config_key.as_deref())
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .map(|k| typed("the second key", k))
+        .transpose()?;
+    if config_key.as_deref() == Some(key.as_str()) {
+        return Err(BrokerError::ValidationError("the second key must be a different key".into()));
+    }
+    let before = state.user_store.get_roster_entry(tenant.id, &local)?.and_then(|e| e.service);
+    let holder = match req.holder.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
+        Some(h) => h.to_string(),
+        None => before.as_ref().map(|b| b.holder.clone()).unwrap_or_else(|| format!("svc.{local}")),
+    };
+    // A holder is opaque to the protocol; an admin's is kept to plain names,
+    // so none reads as a matcher (`*`) or carries anything odd into a cert.
+    let plain = holder.len() <= 64
+        && holder.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        && holder.chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
+    if !plain {
+        return Err(BrokerError::ValidationError(
+            "invalid holder (letters, digits, . - _ only)".into(),
+        ));
+    }
+    let service = RosterService { key, config_key, holder };
+    let was = state.user_store.put_roster_service(tenant.id, &local, &service, &admin)?;
+    // Whatever a key that is no longer registered was issued stops working.
+    if let Some(was) = &was {
+        let kept = |k: &str| k == service.key || service.config_key.as_deref() == Some(k);
+        for old in std::iter::once(was.key.as_str()).chain(was.config_key.as_deref()) {
+            if !kept(old) {
+                revoke_service_key(state.as_ref(), &tenant, old)?;
+            }
+        }
+    }
+    tracing::info!(tenant = %domain, service = %crate::crypto::log_id(&local), replaced = was.is_some(), "hosted primary: service registered");
+    Ok(Json(json!({
+        "success": true,
+        "email": format!("{local}@{domain}"),
+        "holder": service.holder,
+        "replaced": was.is_some(),
+    })))
 }
 
 #[derive(Deserialize)]
@@ -1411,6 +1667,10 @@ where
     let hash = crate::crypto::hash_password(&req.password)
         .map_err(|e| BrokerError::Internal(e.to_string()))?;
     let local = req.local_part.trim().to_lowercase();
+    // A service proves itself with its key: it has no password to set.
+    if state.user_store.get_roster_entry(tenant.id, &local)?.is_some_and(|e| e.service.is_some()) {
+        return Err(BrokerError::ValidationError("a service has a key, not a password".into()));
+    }
     if !state
         .user_store
         .set_roster_password(tenant.id, &local, &hash, true)?

@@ -524,6 +524,17 @@ pub trait UserStore: Send + Sync {
         created_by: &str,
     ) -> StoreResult<()>;
 
+    /// Make `local_part` a service with these keys, or replace the keys of
+    /// one that is. Answers what it was before, if it was a service.
+    /// `RosterEntryExists` if the name is a person's.
+    fn put_roster_service(
+        &self,
+        tenant_id: u64,
+        local_part: &str,
+        service: &RosterService,
+        created_by: &str,
+    ) -> StoreResult<Option<RosterService>>;
+
     /// Look up one roster entry.
     fn get_roster_entry(&self, tenant_id: u64, local_part: &str) -> StoreResult<Option<RosterEntry>>;
 
