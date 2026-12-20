@@ -165,6 +165,13 @@
           '<div style="display:flex;align-items:center;gap:12px;margin-top:10px">' +
             '<button class="btn" data-check="' + esc(t.domain) + '">Check DNS</button>' +
             '<span class="msg warn" data-status="' + esc(t.domain) + '"></span>' +
+            (list.removing === t.domain
+              ? '<span style="margin-left:auto;display:flex;align-items:center;gap:8px">' +
+                  '<span class="meta">Remove ' + esc(t.domain) + "?</span>" +
+                  '<button class="btn-rowdanger" data-remove-go="' + esc(t.domain) + '">Remove</button>' +
+                  '<button class="btn-row" data-remove-cancel="1">Cancel</button>' +
+                "</span>"
+              : '<button class="btn-row" data-remove="' + esc(t.domain) + '" style="margin-left:auto">Remove</button>') +
           "</div>" +
         "</div>";
     }
@@ -208,6 +215,29 @@
     });
     Array.prototype.forEach.call(app.querySelectorAll("[data-check]"), function (btn) {
       btn.addEventListener("click", function () { checkPendingDns(btn.getAttribute("data-check")); });
+    });
+    // A domain that was never verified has nothing to lose: asked twice, in
+    // place, and gone.
+    Array.prototype.forEach.call(app.querySelectorAll("[data-remove]"), function (btn) {
+      btn.addEventListener("click", function () { list.removing = btn.getAttribute("data-remove"); renderList(); });
+    });
+    Array.prototype.forEach.call(app.querySelectorAll("[data-remove-cancel]"), function (btn) {
+      btn.addEventListener("click", function () { list.removing = null; renderList(); });
+    });
+    Array.prototype.forEach.call(app.querySelectorAll("[data-remove-go]"), function (btn) {
+      btn.addEventListener("click", function () {
+        var domain = btn.getAttribute("data-remove-go");
+        postJSON("/wsapi/tenant/delete", { csrf: csrf, domain: domain, confirm: domain }).then(function (res) {
+          list.removing = null;
+          if (!res.ok || !res.body.success) {
+            renderList();
+            var el = app.querySelector('[data-status="' + domain + '"]');
+            if (el) el.textContent = (res.body && res.body.reason) || "Could not remove it.";
+            return;
+          }
+          loadTenants().then(renderList);
+        });
+      });
     });
     if (w) wireWizard();
   }

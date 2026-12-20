@@ -1674,3 +1674,44 @@ async fn replacing_a_services_key_and_signing_everyone_out() {
     let (status, minted) = mint(&server, &third, &identity, &new, "n-rep-3").await;
     assert_eq!(status, 200, "{minted}");
 }
+
+/// A domain added by mistake and never verified is removed by whoever added
+/// it, and nobody else; the name is then free (bean ext2).
+#[tokio::test]
+async fn a_domain_that_was_never_verified_can_be_removed() {
+    let (server, store, sender) = make_server_full();
+    let session = common::create_user(&server, &sender, "operator@op.example", "operatorpass1").await;
+    let csrf = common::get_csrf(&server, &session).await;
+    let created: Value = server
+        .post("/wsapi/tenant/create")
+        .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
+        .json(&json!({"csrf": csrf, "domain": "typo.example", "admin_email": "operator@op.example"}))
+        .await
+        .json();
+    assert_eq!(created["success"], true, "{created}");
+    assert_eq!(store.get_tenant("typo.example").unwrap().unwrap().status, TenantStatus::PendingDns);
+
+    let stranger = common::create_user(&server, &sender, "stranger@op.example", "strangerpass1").await;
+    let stranger_csrf = common::get_csrf(&server, &stranger).await;
+    let r = server
+        .post("/wsapi/tenant/delete")
+        .add_cookie(cookie::Cookie::new("browserid_session", stranger))
+        .json(&json!({"csrf": stranger_csrf, "domain": "typo.example", "confirm": "typo.example"}))
+        .await;
+    assert_ne!(r.status_code(), 200);
+    assert!(store.get_tenant("typo.example").unwrap().is_some());
+
+    let r = server
+        .post("/wsapi/tenant/delete")
+        .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
+        .json(&json!({"csrf": csrf, "domain": "typo.example", "confirm": "typo.example"}))
+        .await;
+    assert_eq!(r.status_code(), 200, "{}", r.text());
+    assert!(store.get_tenant("typo.example").unwrap().is_none());
+    let list: Value = server
+        .get("/wsapi/tenant/list")
+        .add_cookie(cookie::Cookie::new("browserid_session", session))
+        .await
+        .json();
+    assert_eq!(list["tenants"].as_array().unwrap().len(), 0);
+}
