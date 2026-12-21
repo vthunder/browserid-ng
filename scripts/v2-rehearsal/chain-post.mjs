@@ -35,7 +35,7 @@ try {
   await page.click("#pv-match");
   await page.waitForSelector("#pv-name"); await page.click("#pv-approve");
   await page.click("#pv-toperm", { timeout: 30000 });
-  await page.waitForFunction(() => document.querySelector("#provision")?.textContent.includes("wants permission"));
+  await page.waitForFunction(() => document.querySelector("#provision")?.textContent.includes("is your agent."));
   console.log("permission screen:", (await page.locator("#provision").innerText()).replace(/\s+/g, " ").slice(0, 300));
   await page.click("#pv-approve");
   const { credential, grants, grantsDenied } = await pending.wait();

@@ -14,7 +14,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 const L = require('./scope-labels.js');
 
-const LABEL = 'May connect agents for you and set their limits. You can see and cut off each agent here.';
+const LABEL = 'connect agents for you and set their limits';
 
 test('manage:agents has the fixed label, never the raw name', () => {
   assert.equal(L.label('manage:agents'), LABEL);
@@ -23,6 +23,28 @@ test('manage:agents has the fixed label, never the raw name', () => {
   assert.equal(L.label({ scope: 'manage:agents', cap: { amount: '5', currency: 'USD' } }), LABEL);
   assert.ok(L.manages(['login', 'manage:agents']));
   assert.ok(!L.manages(['login', 'manage:other']));
+});
+
+test('abilities(): each once across sites, in order', () => {
+  const grants = [
+    { audience: 'https://record.example', scopes: ['manage:agents', 'record:write', 'record:read'] },
+    { audience: 'https://relay.example/', scopes: ['manage:agents', 'message'] },
+  ];
+  assert.deepEqual(L.abilities(grants), [
+    'Connect agents for you and set their limits',
+    'Make and carry out deals for you',
+    'See your deals',
+    'Send and receive messages for you',
+  ]);
+  assert.deepEqual(L.sites(grants), ['record.example', 'relay.example']);
+  assert.equal(L.listed(L.sites(grants)), 'record.example and relay.example');
+  assert.equal(L.listed(['a', 'b', 'c']), 'a, b and c');
+  // No scope is the whole site, and says so.
+  assert.deepEqual(L.abilities([{ audience: 'https://shop.example', scopes: [] }]), ['Do anything you can do at shop.example']);
+  // Not an https site: shown whole, never as a bare host.
+  assert.equal(L.site('http://shop.example'), 'http://shop.example');
+  assert.equal(L.site('urn:thing'), 'urn:thing');
+  assert.equal(L.site('https://shop.example/path'), 'https://shop.example/path');
 });
 
 test('reserved(): one name, bare, never beside as:', () => {

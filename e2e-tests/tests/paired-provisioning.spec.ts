@@ -58,7 +58,7 @@ test.describe('Paired agent provisioning (74u1)', () => {
     await expect(page.locator('#provision')).toContainText(pairing.fingerprint);
     await page.click('#pv-match');
     await expect(page.locator('#provision')).toContainText('Give your agent a name and an address');
-    await page.click('#pv-approve'); // "Create its identity"
+    await page.click('#pv-approve'); // "Create agent"
     await expect(page.locator('#provision')).toContainText('Meet', { timeout: 20000 });
     await expect(page.locator('#provision')).toContainText('no permissions yet');
 
@@ -124,14 +124,14 @@ test.describe('Paired agent provisioning (74u1)', () => {
     await page.click('#pv-match');
     await expect(page.locator('#provision')).toContainText('Give your agent a name and an address');
     await expect(page.locator('#pv-name')).toHaveValue('Bluesky poster');
-    await page.click('#pv-approve'); // "Create its identity"
+    await page.click('#pv-approve'); // "Create agent"
     await expect(page.locator('#provision')).toContainText('Meet Bluesky poster', { timeout: 20000 });
     await page.click('#pv-toperm'); // "View permission request"
-    await expect(page.locator('#provision')).toContainText('Bluesky poster wants permission');
+    await expect(page.locator('#provision')).toContainText('Let Bluesky poster use');
     await expect(page.locator('#provision')).toContainText('I post your daily summary thread each morning.');
     await expect(page.locator('#provision')).toContainText('notes.example.com');
     await expect(page.locator('#provision')).toContainText('on behalf of');
-    await page.click('#pv-approve'); // "Allow for 90 days"
+    await page.click('#pv-approve'); // "Allow"
     // Approval lands on the /account roster with the new agent highlighted.
     await expect(page).toHaveURL(/\/account/, { timeout: 20000 });
     await expect(page.locator('#banner')).toContainText('Bluesky poster can now', { timeout: 20000 });

@@ -5,7 +5,7 @@ test.describe('Dialog Loading', () => {
     await page.goto('/dialog/dialog.html?origin=http://example.com');
 
     // Check page title
-    await expect(page).toHaveTitle('Sign In');
+    await expect(page).toHaveTitle('BrowserID');
   });
 
   test('dialog shows email input after initialization', async ({ dialogPage }) => {

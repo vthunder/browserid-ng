@@ -44,6 +44,14 @@
     .pv-aud { font: 12.5px/1.5 ui-monospace, Menlo, monospace; color: #17171a; word-break: break-all; margin-bottom: 8px; }
     .pv-chips { display: flex; flex-wrap: wrap; gap: 5px; }
     .pv-chip { font: 10px/1.3 ui-monospace, Menlo, monospace; color: #6b6b74; border: 1px solid rgba(0,0,0,.14); border-radius: 20px; padding: 4px 8px; word-break: break-all; }
+    .pv-able { list-style: none; margin: 0 0 14px; padding: 0; font: 14px/1.45 system-ui, sans-serif; color: #17171a; }
+    .pv-able li { padding: 8px 0; border-top: 1px solid rgba(0,0,0,.08); }
+    .pv-able li:last-child { border-bottom: 1px solid rgba(0,0,0,.08); }
+    .pv-details { margin-top: 16px; border-top: 1px solid rgba(0,0,0,.08); padding-top: 10px; font: 12px/1.5 system-ui, sans-serif; color: #8a8a93; }
+    .pv-details summary { cursor: pointer; }
+    .pv-details dl { margin: 10px 0 0; }
+    .pv-details dt { margin-top: 8px; }
+    .pv-details dd { margin: 0; font: 11.5px/1.5 ui-monospace, Menlo, monospace; color: #4a4a52; overflow-wrap: anywhere; }
     .pv-chip.warn { color: #b7791f; border-color: rgba(183,121,31,.4); }
     .pv-table { border: 1px solid rgba(0,0,0,.1); border-radius: 9px; overflow: hidden; margin-bottom: 6px; }
     .pv-row { padding: 11px 13px; background: #faf9f7; display: flex; gap: 10px; }
@@ -266,8 +274,6 @@ function authorizedSince(agentEmail) {
 
 // ---- card fragments ------------------------------------------------------
 
-const PV_FORBY_HINT = '“For” — whose account the actions count against. “By” — who does them. ' +
-  'The approval itself is signed by the account shown top-right.';
 
 function pvHead(corner) {
   return `<div class="pv-head"><div class="pv-mark"></div><span class="pv-brand">browserid</span>` +
@@ -286,13 +292,25 @@ function audienceWarn(aud) {
 }
 
 function grantBlocks(grants) {
-  return (grants || []).map(g => {
-    const warn = audienceWarn(g.audience);
-    const chips = (g.scopes || []).map(s => `<span class="pv-chip">${escapeHtml(BrowserIDScopeLabels.label(s))}</span>`).join('')
-      || '<span class="pv-chip">site-level access</span>';
-    return `<div class="pv-panel"><div class="pv-aud">${escapeHtml(g.audience)}</div>
-      <div class="pv-chips">${chips}${warn ? `<span class="pv-chip warn">${escapeHtml(warn)}</span>` : ''}</div></div>`;
-  }).join('');
+  const L = BrowserIDScopeLabels;
+  const warns = (grants || []).map(g => audienceWarn(g.audience) ? `${L.site(g.audience)}: ${audienceWarn(g.audience)}` : '').filter(Boolean);
+  return `<ul class="pv-able">${L.abilities(grants).map(t => `<li>${escapeHtml(t)}</li>`).join('')}</ul>` +
+    (warns.length ? `<div class="pv-chips" style="margin-bottom:12px">${warns.map(w => `<span class="pv-chip warn">${escapeHtml(w)}</span>`).join('')}</div>` : '');
+}
+
+// Where, how long, and how to stop it: one line on every card that allows something.
+function terms(grants) {
+  const L = BrowserIDScopeLabels;
+  return `<p class="pv-note" style="margin-bottom:14px">At ${escapeHtml(L.listed(L.sites(grants)))}. For 90 days.
+    You can stop it any time at ${escapeHtml(location.host)}.</p>`;
+}
+
+// Everything technical, folded away: [label, value] rows.
+function details(r, rows) {
+  const ends = new Date(Date.now() + 90 * 24 * 3600 * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  const all = rows.concat([['Where', (r.grants || []).map(g => g.audience).join('\n')], ['Ends', ends]]).filter(x => x[1]);
+  return `<details class="pv-details"><summary>Details</summary><dl>${all.map(x =>
+    `<dt>${escapeHtml(x[0])}</dt><dd style="white-space:pre-line">${escapeHtml(x[1])}</dd>`).join('')}</dl></details>`;
 }
 
 function unverifiedFoot(text) {
@@ -301,19 +319,8 @@ function unverifiedFoot(text) {
 }
 
 function expiryLine(r) {
-  return `<p class="pv-footnote" style="text-align:center;margin:6px 0 0">warrant lasts 90 days ·
-    request expires ${escapeHtml(new Date(r.expires_at).toLocaleTimeString())}</p>`;
-}
-
-// "What gets signed →" — the exact roles, stated before the button.
-function whatGetsSigned(r, grantor) {
-  return `<details class="pv-signed"><summary>What gets signed →</summary>
-    <div class="pv-table" style="margin-top:8px">
-      <div class="pv-row"><span class="pv-rowlabel">For</span><div style="min-width:0;flex:1">
-        <div class="pv-rowmain">${escapeHtml(grantor)}</div></div></div>
-      <div class="pv-row"><span class="pv-rowlabel">By</span><div style="min-width:0;flex:1">
-        <div class="pv-rowmain">${escapeHtml(r.agent_email)}</div></div></div>
-    </div><p class="pv-hint" style="margin-top:6px">${PV_FORBY_HINT}</p></details>`;
+  return `<p class="pv-footnote" style="text-align:center;margin:6px 0 0">This request ends at
+    ${escapeHtml(new Date(r.expires_at).toLocaleTimeString())}.</p>`;
 }
 
 function approveLabel(r, text) {
@@ -361,28 +368,23 @@ function cardP(r) {
       .concat(rootIds.map(e => `<option value="${escapeHtml(e)}"${e === defaultChoice ? ' selected' : ''}>${escapeHtml(e)}</option>`));
     obCell = `<select class="pv-obsel ob-choice" data-code="${escapeHtml(r.code)}">${opts.join('')}</select>`;
   }
-  const msgHtml = message
-    ? `<div style="font:italic 12.5px/1.6 system-ui,sans-serif;color:#4a4a52">\u201C${escapeHtml(message)}\u201D</div>`
-    : `<div style="font:12.5px/1.6 system-ui,sans-serif;color:#8a8a93">None given — it didn\u2019t say what it intends to do with this.</div>`;
+  const L = BrowserIDScopeLabels;
   return {
     grantor: pinned ? pin : defaultChoice,
     html: pvHead(r.delegator_email) +
-      `<div class="pv-title" style="margin-bottom:14px">${escapeHtml(name)} wants permission.</div>
-      <div class="pv-panel" style="background:#faf9f7;margin-bottom:14px">
-        <div class="pv-label" style="margin-bottom:5px">Agent</div>
-        <div style="font:600 13px/1.4 system-ui,sans-serif;color:#17171a">${escapeHtml(name)}</div>
-        <div class="mono" style="font-size:11.5px;line-height:1.5;color:#8a8a93;overflow-wrap:anywhere">${escapeHtml(r.agent_email)}</div>
-        ${created ? `<div class="pv-footnote" style="margin-top:4px">${escapeHtml(created)}</div>` : ''}</div>
-      <div class="pv-panel" style="background:#faf9f7;margin-bottom:14px">
-        <div class="pv-label" style="margin-bottom:5px">Agent message (unverified)</div>${msgHtml}</div>` +
+      `<div class="pv-title" style="margin-bottom:8px">Let ${escapeHtml(name)} use ${escapeHtml(L.listed(L.sites(r.grants)))}?</div>
+      <p class="pv-note" style="margin-bottom:14px">${escapeHtml(name)} is your agent.${message
+        ? ` It says: <i>\u201C${escapeHtml(message)}\u201D</i>` : ''}</p>` +
       grantBlocks(r.grants) +
-      `<div class="pv-panel" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:14px">
-        <span class="pv-footnote">on behalf of</span> ${obCell}</div>
-      <div class="pv-actions" style="margin-top:0">
-        <button class="pv-btn approve" data-code="${escapeHtml(r.code)}" disabled>${approveLabel(r, 'Allow for 90 days')}</button>
-        <button class="pv-ghost deny" data-code="${escapeHtml(r.code)}">Deny</button></div>` +
+      (pinned ? '' : `<div class="pv-panel" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:14px">
+        <span class="pv-footnote">It acts as</span> ${obCell}</div>`) +
+      terms(r.grants) +
+      `<div class="pv-actions" style="margin-top:0">
+        <button class="pv-btn approve" data-code="${escapeHtml(r.code)}" disabled>${approveLabel(r, 'Allow')}</button>
+        <button class="pv-ghost deny" data-code="${escapeHtml(r.code)}">Don\u2019t allow</button></div>` +
       expiryLine(r) +
-      `<p class="status" id="status-${escapeHtml(r.code)}"></p>`,
+      `<p class="status" id="status-${escapeHtml(r.code)}"></p>` +
+      details(r, [['Agent', r.agent_email], ['Created', created ? created.replace(/^created /, '') : ''], ['Acts as', pinnedSelf ? r.agent_email : pinned ? pin : '']]),
   };
 }
 
@@ -403,7 +405,7 @@ function cardP4(r) {
       <p class="pv-hint" style="margin-bottom:14px">A legitimate agent introduces itself first.
         Denying tells it to request an identity before asking for permissions.</p>
       <div class="pv-actions" style="margin-top:0">
-        <button class="pv-btn2 deny" data-code="${escapeHtml(r.code)}">Deny</button></div>
+        <button class="pv-btn2 deny" data-code="${escapeHtml(r.code)}">Don\u2019t allow</button></div>
       <p class="status" id="status-${escapeHtml(r.code)}"></p>`,
   };
 }
@@ -425,9 +427,9 @@ function cardB2(r) {
       `<div class="pv-callout danger" style="margin-top:6px;font-size:12.5px">If that isn't what you want,
         it can't be fixed here — the identity was fixed when the agent was authorized.</div>
       <div class="pv-actions">
-        <button class="pv-btn approve" data-code="${escapeHtml(r.code)}" disabled>Approve — as me</button>
+        <button class="pv-btn approve" data-code="${escapeHtml(r.code)}" disabled>Allow, as me</button>
         <button class="pv-btn2 reauth" data-code="${escapeHtml(r.code)}">Re-authorize with its own address</button>
-        <button class="pv-ghost deny" data-code="${escapeHtml(r.code)}">Deny</button></div>` +
+        <button class="pv-ghost deny" data-code="${escapeHtml(r.code)}">Don\u2019t allow</button></div>` +
       expiryLine(r) +
       `<p class="status" id="status-${escapeHtml(r.code)}"></p>`,
   };
@@ -439,32 +441,21 @@ function cardB3(r) {
   const domain = r.agent_email.split('@')[1] || '';
   const label = (r.label || '').trim();
   const showLabel = label && label.toLowerCase() !== r.agent_email.toLowerCase();
+  // Who gets the power is the title: only the holder of that address can use
+  // what is allowed here. The name it gives itself is its own word, so it is
+  // a second line and never the title.
   return {
     grantor: r.delegator_email,
     html: pvHead(r.delegator_email) +
-      `<div class="pv-title">A service you don't run wants to act in your name.</div>
-      <p class="pv-note"><span class="mono">${escapeHtml(r.agent_email)}</span> holds its own credentials
-        from its own provider. You aren't giving it an address — you're lending it your name at
-        ${(r.grants || []).length === 1 ? 'one site' : 'the sites below'}.</p>
-      <div class="pv-table">
-        <div class="pv-row"><span class="pv-rowlabel">For</span><div style="min-width:0;flex:1">
-          <div class="pv-rowmain">${escapeHtml(r.delegator_email)}</div>
-          <div class="pv-rowsub">you — nothing else is possible here</div></div></div>
-        <div class="pv-row"><span class="pv-rowlabel">By</span><div style="min-width:0;flex:1">
-          <div class="pv-rowmain">${escapeHtml(r.agent_email)}</div>
-          <div class="pv-rowsub">not yours · certified by ${escapeHtml(domain)}</div></div></div>
-      </div>
-      <p class="pv-hint" style="margin-top:6px">${PV_FORBY_HINT}</p>` +
-      grantBlocks(r.grants) +
-      `<div class="pv-callout" style="margin-top:6px">Only at
-        ${(r.grants || []).length === 1 ? 'this location' : 'these locations'}, only the listed
-        permissions, for 90 days.</div>
-      <div class="pv-actions">
-        <button class="pv-btn approve" data-code="${escapeHtml(r.code)}" disabled>Approve</button>
-        <button class="pv-ghost deny" data-code="${escapeHtml(r.code)}">Deny</button></div>` +
+      `<div class="pv-title" style="margin-bottom:8px">Let <span class="mono" style="font-size:.85em;overflow-wrap:anywhere">${escapeHtml(r.agent_email)}</span> act for you?</div>` +
+      (showLabel ? `<p class="pv-note" style="margin-bottom:14px">It calls itself \u201C${escapeHtml(label)}\u201D.</p>` : '') +
+      grantBlocks(r.grants) + terms(r.grants) +
+      `<div class="pv-actions" style="margin-top:0">
+        <button class="pv-btn approve" data-code="${escapeHtml(r.code)}" disabled>Allow</button>
+        <button class="pv-ghost deny" data-code="${escapeHtml(r.code)}">Don\u2019t allow</button></div>` +
       expiryLine(r) +
       `<p class="status" id="status-${escapeHtml(r.code)}"></p>` +
-      (showLabel ? unverifiedFoot(`Calls itself “${escapeHtml(label)}”. Not checked by browserid.`) : ''),
+      details(r, [['Acts as', r.delegator_email], ['Allowed to', r.agent_email], ['Its address comes from', domain]]),
   };
 }
 
@@ -511,7 +502,7 @@ function cardConnection(r) {
       ${pinned ? '' : `<p class="pv-footnote" style="margin:-6px 0 12px">The permissions above are what the app asked for — the site may grant you less.</p>`}
       <div class="pv-actions" style="margin-top:0">
         <button class="pv-btn approve" data-code="${escapeHtml(r.code)}" disabled>Connect for 90 days</button>
-        <button class="pv-ghost deny" data-code="${escapeHtml(r.code)}">Deny</button></div>` +
+        <button class="pv-ghost deny" data-code="${escapeHtml(r.code)}">Don\u2019t allow</button></div>` +
       expiryLine(r) +
       `<p class="status" id="status-${escapeHtml(r.code)}"></p>` +
       (name ? unverifiedFoot(`Calls itself “${escapeHtml(name)}” — as reported by the site (<span class="mono">${escapeHtml(g.audience)}</span>). Not checked by browserid.`) : ''),
@@ -553,7 +544,7 @@ function cardAuthoring(r) {
           : asIdentityCell(r, grantor)}</div>
       <div class="pv-actions" style="margin-top:0">
         <button class="pv-btn approve" data-code="${escapeHtml(r.code)}" disabled>${approveLabel(r, 'Sign')}</button>
-        <button class="pv-ghost deny" data-code="${escapeHtml(r.code)}">Deny</button></div>` +
+        <button class="pv-ghost deny" data-code="${escapeHtml(r.code)}">Don\u2019t allow</button></div>` +
       expiryLine(r) +
       `<p class="status" id="status-${escapeHtml(r.code)}"></p>`,
   };

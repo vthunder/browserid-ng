@@ -240,7 +240,7 @@ test.describe('request(kind, args)', () => {
     await card.locator('#pv-approve').click();
     await expect(card.locator('#provision')).toContainText('Meet', { timeout: 20000 });
     await card.locator('#pv-toperm').click();
-    await expect(card.locator('#provision')).toContainText('wants permission');
+    await expect(card.locator('#provision')).toContainText('is your agent.');
     await card.locator('#pv-approve').click();
     await page.waitForFunction(() => !(window as any).__p.pending, undefined, { timeout: 30000 });
     const p = await page.evaluate(() => (window as any).__p);
