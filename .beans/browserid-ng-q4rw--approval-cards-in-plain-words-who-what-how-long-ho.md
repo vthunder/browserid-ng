@@ -22,3 +22,7 @@ Dan, 2026-12-21 (from the Dulybound onboarding work, dulybound-app-ea29; drawn o
 - The connection, authoring and acts-as-you cards in consent.html keep their shape (they share the new ability list and button words).
 - The sign-in screens.
 - Seen only in a harness that renders the card functions with sample requests, not in a signed-in broker.
+
+## Promoted
+
+2026-12-21, at Dan's word: broker only (ba6d468 to e762b05). The wallet also had a staged change, not promoted. Checked on browserid.me: the dialog is titled BrowserID, /authorize and /consent carry the new cards and the policy pins their scripts.
