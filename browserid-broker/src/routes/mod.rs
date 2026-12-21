@@ -438,8 +438,8 @@ where
 /// hash to paste here.
 const INLINE_SCRIPT_HASHES: &[&str] = &[
     "'sha256-WLI+JTi+BFiYSgbGBRjljO0Q08NoMlGE3mHX3VvDiMc='", // account.html
-    "'sha256-QOkxv/z4eKasEtQurfabIqZ6c4iftiUKnzoEmozlBxc='", // authorize.html
-    "'sha256-1Mzl0lRyDqyeMZsGmCnRLQY3CZR5RxSbhw7BDnwMvT0='", // consent.html
+    "'sha256-UWrmEpH/4ZCxmv5ZLxdW3g/oVY1pjTmhUf+sNCSXE+M='", // authorize.html
+    "'sha256-5NKIvP3ZSdPLaxH4D2LXQUNqS5Gux2zNSfmDBWNaWeo='", // consent.html
     "'sha256-BsrrX7K7ju9+1BRkiBPUrOiGM3NRGzylCP/gwg5h22Y='", // /sign_in (SIGN_IN_HTML)
 ];
 

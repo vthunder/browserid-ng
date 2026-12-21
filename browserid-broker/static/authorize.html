@@ -656,7 +656,7 @@ function pvRenderPerm(card) {
   const L = BrowserIDScopeLabels;
   // A choice of whom it acts as stays on the card; a settled one is a detail.
   const choice = !pv.asMe && pin === '*';
-  const actsAs = pv.asMe ? 'you' : pin === 'self' ? email : pin !== '*' ? pin : '';
+  const actsAs = pv.asMe ? 'you' : pin === 'self' ? 'itself only' : pin !== '*' ? pin : '';
   card.innerHTML = pvHead() +
     `<div class="pv-title" style="margin-bottom:8px">Let ${escapeHtml(name)} use ${escapeHtml(L.listed(L.sites(pv.grants)))}?</div>
     <p class="pv-note" style="margin-bottom:14px">${escapeHtml(name)} is your agent.${pv.messageText

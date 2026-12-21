@@ -384,7 +384,7 @@ function cardP(r) {
         <button class="pv-ghost deny" data-code="${escapeHtml(r.code)}">Don\u2019t allow</button></div>` +
       expiryLine(r) +
       `<p class="status" id="status-${escapeHtml(r.code)}"></p>` +
-      details(r, [['Agent', r.agent_email], ['Created', created ? created.replace(/^created /, '') : ''], ['Acts as', pinnedSelf ? r.agent_email : pinned ? pin : '']]),
+      details(r, [['Agent', r.agent_email], ['Created', created ? created.replace(/^created /, '') : ''], ['Acts as', pinnedSelf ? 'itself only' : pinned ? pin : '']]),
   };
 }
 

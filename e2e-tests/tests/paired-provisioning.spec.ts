@@ -57,7 +57,7 @@ test.describe('Paired agent provisioning (74u1)', () => {
     await expect(page.locator('#provision')).toContainText('Is this your agent?');
     await expect(page.locator('#provision')).toContainText(pairing.fingerprint);
     await page.click('#pv-match');
-    await expect(page.locator('#provision')).toContainText('Give your agent a name and an address');
+    await expect(page.locator('#provision')).toContainText('Name your agent');
     await page.click('#pv-approve'); // "Create agent"
     await expect(page.locator('#provision')).toContainText('Meet', { timeout: 20000 });
     await expect(page.locator('#provision')).toContainText('no permissions yet');
@@ -122,7 +122,7 @@ test.describe('Paired agent provisioning (74u1)', () => {
     await page.goto(pending.verificationUriComplete);
     await expect(page.locator('#provision')).toContainText('Is this your agent?');
     await page.click('#pv-match');
-    await expect(page.locator('#provision')).toContainText('Give your agent a name and an address');
+    await expect(page.locator('#provision')).toContainText('Name your agent');
     await expect(page.locator('#pv-name')).toHaveValue('Bluesky poster');
     await page.click('#pv-approve'); // "Create agent"
     await expect(page.locator('#provision')).toContainText('Meet Bluesky poster', { timeout: 20000 });
@@ -130,7 +130,7 @@ test.describe('Paired agent provisioning (74u1)', () => {
     await expect(page.locator('#provision')).toContainText('Let Bluesky poster use');
     await expect(page.locator('#provision')).toContainText('I post your daily summary thread each morning.');
     await expect(page.locator('#provision')).toContainText('notes.example.com');
-    await expect(page.locator('#provision')).toContainText('on behalf of');
+    await expect(page.locator('#provision')).toContainText('It acts as');
     await page.click('#pv-approve'); // "Allow"
     // Approval lands on the /account roster with the new agent highlighted.
     await expect(page).toHaveURL(/\/account/, { timeout: 20000 });

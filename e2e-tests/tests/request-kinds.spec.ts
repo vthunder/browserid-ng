@@ -236,7 +236,7 @@ test.describe('request(kind, args)', () => {
     const card = popup.frameLocator('#provision-frame');
     await expect(card.locator('#provision')).toContainText('Is this your agent?', { timeout: 30000 });
     await card.locator('#pv-match').click();
-    await expect(card.locator('#provision')).toContainText('Give your agent a name and an address');
+    await expect(card.locator('#provision')).toContainText('Name your agent');
     await card.locator('#pv-approve').click();
     await expect(card.locator('#provision')).toContainText('Meet', { timeout: 20000 });
     await card.locator('#pv-toperm').click();
