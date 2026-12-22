@@ -48,9 +48,9 @@ impl Mock {
             SupportDocument::new().with_discovered_key(k.clone())
         };
         if let Some(k) = self.primaries.get(domain) {
-            return Ok(FallbackResult { document: doc(k), authoritative_domain: domain.to_string(), is_primary: true, serving_host: None });
+            return Ok(FallbackResult { document: doc(k), authoritative_domain: domain.to_string(), is_primary: true, serving_host: None, expires: None });
         }
-        Ok(FallbackResult { document: doc(&self.fallback.1), authoritative_domain: self.fallback.0.clone(), is_primary: false, serving_host: None })
+        Ok(FallbackResult { document: doc(&self.fallback.1), authoritative_domain: self.fallback.0.clone(), is_primary: false, serving_host: None, expires: None })
     }
 }
 impl Discoverer for Mock {

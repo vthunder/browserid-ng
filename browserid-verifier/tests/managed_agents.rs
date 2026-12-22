@@ -85,6 +85,7 @@ impl Discoverer for Mock {
                 authoritative_domain: domain.to_string(),
                 is_primary: true,
                 serving_host: self.delegates.get(domain).cloned(),
+                expires: None,
             })
         } else {
             Ok(FallbackResult {
@@ -92,6 +93,7 @@ impl Discoverer for Mock {
                 authoritative_domain: "browserid.me".into(),
                 is_primary: false,
                 serving_host: None,
+                expires: None,
             })
         };
         async move { r }

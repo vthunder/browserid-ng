@@ -35,6 +35,7 @@ impl Discoverer for BrokerFallback {
             authoritative_domain: BROKER.to_string(),
             is_primary: false,
             serving_host: None,
+            expires: None,
         });
         async move { res }
     }

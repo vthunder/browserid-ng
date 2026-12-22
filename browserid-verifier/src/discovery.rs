@@ -50,6 +50,9 @@ pub struct FallbackResult {
     /// serving host for `.well-known` and every support-doc path (hosted
     /// primaries, bean g5qt). `None` = the domain serves its own surface.
     pub serving_host: Option<String>,
+    /// Until when (UNIX time) the DNSSEC proofs behind this are valid: the
+    /// earliest of them. `None`: not known, so it must not be kept.
+    pub expires: Option<u64>,
 }
 
 /// Resolves the authoritative BrowserID support for an email domain.
@@ -111,6 +114,7 @@ impl FallbackFetcher {
     /// path by which a key served solely via `.well-known` is trusted.
     pub async fn discover(&self, domain: &str) -> Result<FallbackResult, VerifierError> {
         let dns_result = self.dns_fetcher.lookup(domain).await;
+        let expires = dns_result.expires;
 
         match dns_result.dnssec_status {
             DnssecStatus::Secure => {
@@ -123,10 +127,14 @@ impl FallbackFetcher {
                         authoritative_domain: domain.to_string(),
                         is_primary: true,
                         serving_host,
+                        expires,
                     })
                 } else {
-                    // DNSSEC-validated NXDOMAIN - fall back to broker
-                    self.fallback_to_broker().await
+                    // DNSSEC-validated NXDOMAIN - fall back to broker. Good
+                    // while both the denial and the broker's record are.
+                    let mut found = self.fallback_to_broker().await?;
+                    found.expires = found.expires.zip(expires).map(|(a, b)| a.min(b));
+                    Ok(found)
                 }
             }
             DnssecStatus::Insecure => {
@@ -164,9 +172,11 @@ impl FallbackFetcher {
                 authoritative_domain: broker,
                 is_primary: false,
                 serving_host: None,
+                expires: None,
             });
         }
         let dns_result = self.dns_fetcher.lookup(&broker).await;
+        let expires = dns_result.expires;
 
         match dns_result.dnssec_status {
             DnssecStatus::Secure => match dns_result.record {
@@ -178,6 +188,7 @@ impl FallbackFetcher {
                         authoritative_domain: broker,
                         is_primary: false,
                         serving_host,
+                        expires,
                     })
                 }
                 None => Err(VerifierError::Discovery(format!(

@@ -218,7 +218,8 @@ impl DnsFetcher {
             Ok(resolved) => match resolved.proven.record {
                 Some(record) => DnsLookupResult::secure(record),
                 None => DnsLookupResult::secure_nxdomain(),
-            },
+            }
+            .until(resolved.proven.expires),
             Err(e) => {
                 tracing::warn!("issuer lookup for {} failed: {} - rejecting", domain, e);
                 DnsLookupResult::bogus()

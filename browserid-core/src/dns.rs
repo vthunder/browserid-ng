@@ -146,6 +146,9 @@ pub struct DnsLookupResult {
     pub record: Option<DnsRecord>,
     /// DNSSEC validation status
     pub dnssec_status: DnssecStatus,
+    /// Until when (UNIX time) the proof behind a secure answer is valid.
+    /// `None`: not known, so the answer is for now only.
+    pub expires: Option<u64>,
 }
 
 impl DnsLookupResult {
@@ -154,6 +157,7 @@ impl DnsLookupResult {
         Self {
             record: Some(record),
             dnssec_status: DnssecStatus::Secure,
+            expires: None,
         }
     }
 
@@ -162,6 +166,7 @@ impl DnsLookupResult {
         Self {
             record: None,
             dnssec_status: DnssecStatus::Secure,
+            expires: None,
         }
     }
 
@@ -170,6 +175,7 @@ impl DnsLookupResult {
         Self {
             record: None,
             dnssec_status: DnssecStatus::Insecure,
+            expires: None,
         }
     }
 
@@ -178,6 +184,13 @@ impl DnsLookupResult {
         Self {
             record: None,
             dnssec_status: DnssecStatus::Bogus,
+            expires: None,
         }
+    }
+
+    /// The same answer, from a proof valid until `expires` (UNIX time).
+    pub fn until(mut self, expires: u64) -> Self {
+        self.expires = Some(expires);
+        self
     }
 }

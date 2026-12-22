@@ -66,6 +66,7 @@ impl MockDiscoverer {
                 authoritative_domain: domain.to_string(),
                 is_primary: true,
                 serving_host: self.serving_hosts.get(domain).cloned(),
+                expires: None,
             })
         } else {
             Ok(FallbackResult {
@@ -73,6 +74,7 @@ impl MockDiscoverer {
                 authoritative_domain: BROKER.to_string(),
                 is_primary: false,
                 serving_host: None,
+                expires: None,
             })
         }
     }

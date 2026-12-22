@@ -66,6 +66,7 @@ impl Mock {
                 authoritative_domain: domain.to_string(),
                 is_primary: true,
                 serving_host: self.delegates.get(domain).cloned(),
+                expires: None,
             });
         }
         Ok(FallbackResult {
@@ -73,6 +74,7 @@ impl Mock {
             authoritative_domain: self.fallback.0.clone(),
             is_primary: false,
             serving_host: None,
+            expires: None,
         })
     }
 }

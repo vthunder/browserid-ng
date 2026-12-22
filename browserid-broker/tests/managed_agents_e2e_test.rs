@@ -299,6 +299,7 @@ impl Discoverer for Pinned {
                 authoritative_domain: self.broker.clone(),
                 is_primary: false,
                 serving_host: None,
+                expires: None,
             })
         } else {
             Err(VerifierError::Discovery(format!("unexpected discovery of '{domain}'")))
