@@ -48,8 +48,6 @@ email with per-tool permissions, revocable anytime:
 
 - [FedCM sign-in](/fedcm-demo.html) (Chrome, no wallet needed) — the browser's
   own account chooser for vanilla browserid sign-in.
-- [mingo.place](https://mingo.place) — identity on-chain: a tiny social app
-  where browserid identities sign on-chain transactions.
 
 ## More
 
