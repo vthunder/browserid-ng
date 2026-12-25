@@ -90,6 +90,9 @@ struct Record {
     // plus the identity it was prepared for (re-prepare on a different pick).
     holder: Option<String>,
     prepared_identity: Option<String>,
+    /// The account `prepare` allocated the grants' status indices for. Only
+    /// it may approve with them: a warrant's index is its owner's to revoke.
+    prepared_by: Option<u64>,
     // filled on approval (device-cert model): the IdP signs an AGENT DEVICE
     // CERT for the agent's key.
     device_cert: Option<String>,
@@ -350,6 +353,7 @@ pub async fn request(
         idp: None,
         holder: None,
         prepared_identity: None,
+        prepared_by: None,
         device_cert: None,
         agent_email: None,
         access_mint: None,
@@ -790,6 +794,7 @@ pub async fn prepare(
     }
     rec.holder = Some(holder.clone());
     rec.prepared_identity = Some(req.identity_email.clone());
+    rec.prepared_by = Some(user.user_id);
     let grants = rec.grants.clone();
     drop(m);
 
@@ -970,6 +975,17 @@ pub async fn complete(
             }
         }
         return Ok(Json(CompleteResponse { success: true }));
+    }
+
+    // Status indices belong to the account they were allocated for. Whoever
+    // approves with them can later revoke them, so nobody approves with
+    // another account's: the page calls `prepare` again after a sign-in as
+    // somebody else. Before anything below touches the indices.
+    if snapshot.prepared_by.is_some_and(|by| by != user.user_id) {
+        return Err(crate::consent::vfail(
+            "status_ref_mismatch",
+            "this request was prepared by another account; call prepare first",
+        ));
     }
 
     if stage == CompleteStage::Grants {

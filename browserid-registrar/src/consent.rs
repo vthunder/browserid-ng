@@ -855,22 +855,24 @@ pub(crate) async fn validate_grant_warrants(
         // The revocation ref must be EXACTLY the one allocated for this grant
         // (our list, this grant's index). A warrant carrying someone else's
         // index would otherwise arm our revoke lever — and any verifier — at
-        // a grant the signer doesn't own.
-        if let Some(idx) = grant.status_idx {
-            match &claims.status {
-                Some(st) if st.uri == status_uri && st.idx == idx => {}
-                Some(_) => {
-                    return Err(vfail(
-                        "status_ref_mismatch",
-                        "warrant status ref does not match the allocated one",
-                    ))
-                }
-                None => {
-                    return Err(vfail(
-                        "status_ref_missing",
-                        "warrant is missing its allocated status ref",
-                    ))
-                }
+        // a grant the signer doesn't own. A grant none was allocated for is
+        // refused: there is nothing to hold the signer's index against.
+        let idx = grant.status_idx.ok_or_else(|| {
+            vfail("status_ref_missing", "no status index is allocated for this grant; call prepare first")
+        })?;
+        match &claims.status {
+            Some(st) if st.uri == status_uri && st.idx == idx => {}
+            Some(_) => {
+                return Err(vfail(
+                    "status_ref_mismatch",
+                    "warrant status ref does not match the allocated one",
+                ))
+            }
+            None => {
+                return Err(vfail(
+                    "status_ref_missing",
+                    "warrant is missing its allocated status ref",
+                ))
             }
         }
         warrants.push(warrant);
@@ -1455,7 +1457,7 @@ fn bad(msg: impl Into<String>) -> RegistrarError {
 /// A consent-validation failure with its registry-api-v1 §7.1 machine
 /// reason. The cookie lane renders it exactly like [`bad`]; the token lane
 /// maps it to `422 invalid_warrant` + the reason.
-fn vfail(reason: &'static str, msg: impl Into<String>) -> RegistrarError {
+pub(crate) fn vfail(reason: &'static str, msg: impl Into<String>) -> RegistrarError {
     RegistrarError::WarrantValidation { reason, message: msg.into() }
 }
 
