@@ -1822,6 +1822,57 @@ mod tests {
             assert_eq!(disc.asked(), 1);
         }
 
+        /// Serves whatever text it is given last, at any path.
+        async fn served() -> (String, std::sync::Arc<std::sync::Mutex<String>>) {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let host = listener.local_addr().unwrap().to_string();
+            let text = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+            let now = text.clone();
+            tokio::spawn(async move {
+                while let Ok((mut s, _)) = listener.accept().await {
+                    let _ = s.read(&mut [0; 4096]).await;
+                    let body = now.lock().unwrap().clone();
+                    let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+                }
+            });
+            (host, text)
+        }
+
+        /// What is revoked now is told by the list as it is now, also when
+        /// its issuer has just begun to sign with another key.
+        #[tokio::test]
+        async fn revoked_now_reads_the_list_and_follows_a_new_key() {
+            let (host, text) = served().await;
+            let uri = format!("http://{host}/list");
+            let serve = |key: &KeyPair, revoked: Vec<u64>| {
+                *text.lock().unwrap() = StatusListToken::create(&host, &uri, &StatusList::from_revoked(revoked, 64), key).unwrap().encoded().to_string();
+            };
+            let disc = |key: &KeyPair| Mock { primaries: HashMap::from([(host.clone(), key.public_key())]), bogus: None, expires: Some(chrono::Utc::now().timestamp() as u64 + 3600), asked: Default::default() };
+            let refs = [StatusRef { uri: uri.clone(), idx: 3 }, StatusRef { uri: uri.clone(), idx: 4 }, StatusRef { uri: uri.clone(), idx: 4000 }];
+            let v = Verifier::new("https://rp.example").allow_private_status_hosts().keep_issuers(KEEP);
+
+            let (old, new) = (KeyPair::generate(), KeyPair::generate());
+            let first = disc(&old);
+            serve(&old, vec![]);
+            assert_eq!(v.revoked_by(&refs, &first).await, [Some(false), Some(false), None]);
+            serve(&old, vec![3]);
+            assert_eq!(v.revoked_by(&refs[..2], &first).await, [Some(true), Some(false)]);
+            assert!(first.asked() <= 2);
+
+            // The new key: the issuer is looked up again, and at once.
+            let kept = Verifier::new("https://rp.example").allow_private_status_hosts().keep_issuers(KEEP);
+            serve(&old, vec![]);
+            assert_eq!(kept.revoked_by(&refs[..1], &first).await, [Some(false)]);
+            serve(&new, vec![3]);
+            assert_eq!(kept.revoked_by(&refs[..1], &disc(&new)).await, [Some(true)]);
+            // Signed by nobody's key: that is no answer, and spoils nothing.
+            serve(&KeyPair::generate(), vec![]);
+            assert_eq!(kept.revoked_by(&refs[..1], &disc(&new)).await, [None]);
+            serve(&new, vec![3]);
+            assert_eq!(kept.revoked_by(&refs[..1], &disc(&new)).await, [Some(true)]);
+        }
+
         /// A list that does not reach the index proves nothing.
         #[tokio::test]
         async fn a_list_too_short_refuses() {
