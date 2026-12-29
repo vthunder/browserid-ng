@@ -1,5 +1,12 @@
 # @browserid-ng/agent changelog
 
+## 2.2.0
+
+- `ManagerClient` registration takes `renew: true`, for an agent the owner is
+  connecting again after it was cut off. Without it the registry now refuses
+  (`409 conflict/agent_revoked`): registering again to look no longer undoes a
+  cut-off.
+
 ## 2.1.1
 
 README only: the signing algorithm is ML-DSA-44 and Node 24.7 or later is
