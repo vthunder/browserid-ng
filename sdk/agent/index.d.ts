@@ -241,8 +241,10 @@ export class AgentManager {
   grants(): Array<{ grantor: string; audience: string; grant: string }>;
   /** POST `/api/v1/agents/register` at the owner's registry; returns the
    *  registration. `grantor` picks the owner when several owners' grants are
-   *  held for the audience. */
-  register(registryBaseUrl: string, audience: string, agentIdentity: string, opts?: { grantor?: string }): Promise<string>;
+   *  held for the audience. An agent whose registration was revoked or
+   *  retired is refused (409 agent_revoked) unless `renew` is true: set it
+   *  only when the owner is connecting that agent again. */
+  register(registryBaseUrl: string, audience: string, agentIdentity: string, opts?: { grantor?: string; renew?: boolean }): Promise<string>;
   /** POST `/api/v1/agents/retire`. Final. */
   retire(registryBaseUrl: string, opts: { grantor: string; agent: string }): Promise<void>;
   /** Sign an agent record with the config key, after checking narrowing

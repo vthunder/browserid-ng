@@ -120,7 +120,8 @@ async fn register(
     let (v, cert) = check_lane(&s, &headers, "/api/v1/agents/register", &body);
     let mut fields: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
     fields.sort_unstable();
-    assert_eq!(fields, ["agent", "device_cert", "warrant"]);
+    // `renew` is sent only when it is asked for.
+    assert!(fields == ["agent", "device_cert", "warrant"] || (fields == ["agent", "device_cert", "renew", "warrant"] && v["renew"] == true), "{fields:?}");
     let grant = Warrant::parse(v["warrant"].as_str().unwrap()).unwrap();
     let g = grant.claims();
     assert!(cert.authorizes_identity(&g.grantee), "the cert names the grant's grantee");

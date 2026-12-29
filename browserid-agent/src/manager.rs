@@ -301,7 +301,7 @@ impl Manager {
         audience: &str,
         agent_identity: &str,
     ) -> Result<AgentRegistration> {
-        self.register_inner(registry_base_url, None, audience, agent_identity).await
+        self.register_inner(registry_base_url, None, audience, agent_identity, false).await
     }
 
     /// [`Self::register`], under the grant from `grantor`.
@@ -312,7 +312,21 @@ impl Manager {
         audience: &str,
         agent_identity: &str,
     ) -> Result<AgentRegistration> {
-        self.register_inner(registry_base_url, Some(grantor), audience, agent_identity).await
+        self.register_inner(registry_base_url, Some(grantor), audience, agent_identity, false).await
+    }
+
+    /// [`Self::register_under`], for an agent the owner is connecting now:
+    /// one whose registration was revoked or retired gets a new one, which
+    /// the other calls refuse (`409 agent_revoked`). Never call it only to
+    /// look: it would undo the owner's cut-off.
+    pub async fn register_again_under(
+        &self,
+        registry_base_url: &str,
+        grantor: &str,
+        audience: &str,
+        agent_identity: &str,
+    ) -> Result<AgentRegistration> {
+        self.register_inner(registry_base_url, Some(grantor), audience, agent_identity, true).await
     }
 
     async fn register_inner(
@@ -321,15 +335,14 @@ impl Manager {
         grantor: Option<&str>,
         audience: &str,
         agent_identity: &str,
+        renew: bool,
     ) -> Result<AgentRegistration> {
         let (grant, _) = self.grant(audience, grantor)?;
-        let value = self
-            .post(
-                registry_base_url,
-                REGISTER_PATH,
-                serde_json::json!({ "warrant": grant.encoded(), "agent": agent_identity }),
-            )
-            .await?;
+        let mut payload = serde_json::json!({ "warrant": grant.encoded(), "agent": agent_identity });
+        if renew {
+            payload["renew"] = serde_json::json!(true);
+        }
+        let value = self.post(registry_base_url, REGISTER_PATH, payload).await?;
         let encoded = value["registration"].as_str().ok_or_else(|| AgentError::Registry {
             status: 200,
             reason: "the response carries no registration".into(),
@@ -339,8 +352,9 @@ impl Manager {
         Ok(registration)
     }
 
-    /// Retire a registration this manager made. Final: the agent is cut off
-    /// under this manager at every audience, and cannot be registered again.
+    /// Retire a registration this manager made. Final for that registration:
+    /// the agent is cut off under this manager at every audience, until it is
+    /// registered again ([`Self::register_again_under`]).
     pub async fn retire(&self, registry_base_url: &str, grantor: &str, agent: &str) -> Result<()> {
         self.post(
             registry_base_url,

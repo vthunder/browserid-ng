@@ -130,7 +130,8 @@ function world() {
       const { body, cert } = checkLane(url, init);
       state.calls.push({ url, body });
       if (state.refuse) return json(state.refuse.body, state.refuse.status);
-      assert.deepEqual(Object.keys(body).sort(), ["agent", "device_cert", "warrant"]);
+      // `renew` is sent only when it is asked for.
+      assert.deepEqual(Object.keys(body).sort(), ["agent", "device_cert", ...(body.renew === true ? ["renew"] : []), "warrant"]);
       const g = decodeJwtClaims(body.warrant);
       assert.ok(cert.identities.includes(g.grantee), "the cert names the grant's grantee");
       const id = `${g.grantor}|${g.grantee}|${body.agent}`;
@@ -194,6 +195,9 @@ test("register posts the grant and the agent on the device-signed lane and retur
   assert.equal(await w.manager.register(REGISTRY, AUD, AGENT), registration);
   // The origin is normalised for the proof's htu: uppercase host, default port.
   assert.equal(await w.manager.register("https://REGISTRY.example:443", AUD, AGENT), registration);
+  // Connecting a revoked agent again is asked for by name, never by default.
+  await w.manager.register(REGISTRY, AUD, AGENT, { renew: true });
+  assert.deepEqual(w.state.calls.map((c) => c.body.renew), [undefined, undefined, undefined, true]);
 });
 
 test("a registry refusal surfaces as a RequestError; a registration for another agent is not accepted", async () => {

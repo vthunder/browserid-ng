@@ -579,7 +579,11 @@ async fn a_retired_agent_is_refused_and_registered_again_starts_afresh() {
 
     // Registering it again, however the address is typed: one new
     // registration, on an index of its own. The retired one stays revoked.
-    let again = w.manager.register(&l.base, AUD, as_typed).await.unwrap();
+    assert!(matches!(
+        w.manager.register(&l.base, AUD, as_typed).await,
+        Err(browserid_agent::AgentError::Registry { status: 409, reason }) if reason.contains("agent_revoked")
+    ));
+    let again = w.manager.register_again_under(&l.base, OWNER, AUD, as_typed).await.unwrap();
     assert_eq!(w.manager.register(&l.base, AUD, &a.email).await.unwrap().encoded(), again.encoded());
     assert_eq!(again.claims().grantee, a.email);
     assert_ne!(again.claims().status.idx, registration.claims().status.idx);
@@ -594,7 +598,7 @@ async fn a_retired_agent_is_refused_and_registered_again_starts_afresh() {
     // And it can be retired and registered once more.
     w.manager.retire(&l.base, OWNER, &a.email).await.unwrap();
     assert_eq!(verify(l, &p).await.unwrap_err(), "registration revoked");
-    let third = w.manager.register(&l.base, AUD, &a.email).await.unwrap();
+    let third = w.manager.register_again_under(&l.base, OWNER, AUD, &a.email).await.unwrap();
     assert!(![registration.claims().status.idx, again.claims().status.idx].contains(&third.claims().status.idx));
     // Another agent under the same grant is unaffected.
     let mut b = agent(l, "buyer-4@example.com").await;

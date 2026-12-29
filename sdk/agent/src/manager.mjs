@@ -199,11 +199,14 @@ export class AgentManager {
    * `grantor` names the owner when grants from several owners are held for
    * the audience.
    */
-  async register(registryBaseUrl, audience, agentIdentity, { grantor } = {}) {
+  async register(registryBaseUrl, audience, agentIdentity, { grantor, renew } = {}) {
     const grant = this.#grant(audience, grantor);
     const json = await this.#post("agent register", registryBaseUrl, REGISTER_PATH, {
       warrant: grant.warrant,
       agent: agentIdentity,
+      // Only when the owner connects an agent whose registration was revoked
+      // or retired: otherwise that is refused (409 agent_revoked).
+      ...(renew ? { renew: true } : {}),
     });
     if (typeof json.registration !== "string") throw new AgentError("register response carries no registration");
     this.#checkRegistration(json.registration, grant, agentIdentity);

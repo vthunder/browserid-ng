@@ -12,8 +12,9 @@
 //!
 //! A registration names no grant, so it outlives a re-issued one. A set bit
 //! is final: nothing here ever clears one. An agent whose registration was
-//! revoked or retired can be registered again: it gets a new registration on
-//! a new index, and the old one stays revoked.
+//! revoked or retired is refused (`409 agent_revoked`), so a manager learns
+//! of it; asked with `renew: true` it is registered again, on a new index,
+//! and the old registration stays revoked.
 
 use std::sync::Arc;
 
@@ -238,6 +239,11 @@ struct RegisterRequest {
     device_cert: String,
     warrant: String,
     agent: String,
+    /// Register the agent again if its registration was revoked or retired.
+    /// Without it that is refused: a manager that only asks for what it has
+    /// must not undo the owner's cut-off.
+    #[serde(default)]
+    renew: bool,
 }
 
 /// The record of a warrant this registry holds: its status ref is on a list
@@ -378,8 +384,12 @@ pub async fn register(
 
     if let Some(rec) = existing {
         if bit_set(&state, &rec.status_uri, rec.status_idx).await? {
-            // Revoked or retired: that registration stays so. The agent gets
-            // a new one, on an index of its own, on the grant's list.
+            // Revoked or retired: that registration stays so. Asked to, the
+            // agent gets a new one, on an index of its own, on the grant's
+            // list.
+            if !req.renew {
+                return Err(agent_revoked());
+            }
             let (idx, key) = fresh_slot(&state, &st.uri, &subject).await?.ok_or_else(agent_revoked)?;
             let iss = uri_host(&st.uri).ok_or_else(|| ApiError::Internal("status uri has no host".into()))?;
             let reg = sign(&iss, &grantor, &manager, &agent, StatusRef { uri: st.uri.clone(), idx }, None, &key)?;

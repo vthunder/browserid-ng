@@ -1606,6 +1606,10 @@ pub struct RosterStateRequest {
 }
 
 /// POST /wsapi/tenant/roster/state — enable/disable a roster user.
+///
+/// Disabling a service also revokes what its keys were issued: it holds an
+/// access cert for a day and signs its own grants, so refusing it new certs
+/// alone would stop it a day late. Enabled again, it asks for its certs anew.
 pub async fn roster_state<U, S, E>(
     State(state): State<Arc<AppState<U, S, E>>>,
     cookies: Cookies,
@@ -1627,6 +1631,13 @@ where
     let local = req.local_part.trim().to_lowercase();
     if !state.user_store.set_roster_state(tenant.id, &local, new_state)? {
         return Err(BrokerError::UserNotFound);
+    }
+    if new_state == RosterState::Disabled {
+        if let Some(service) = state.user_store.get_roster_entry(tenant.id, &local)?.and_then(|e| e.service) {
+            for key in std::iter::once(service.key.as_str()).chain(service.config_key.as_deref()) {
+                revoke_service_key(state.as_ref(), &tenant, key)?;
+            }
+        }
     }
     Ok(Json(json!({"success": true})))
 }

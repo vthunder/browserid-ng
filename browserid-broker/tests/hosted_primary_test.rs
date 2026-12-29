@@ -1564,6 +1564,23 @@ async fn a_service_gets_its_certs_by_its_registered_key() {
     assert_eq!(status, 403);
     let (status, _) = mint(&server, &cert, &identity, &key, "n-svc-3").await;
     assert_ne!(status, 200);
+    // And what it holds is revoked: an access cert would last a day more.
+    let bit = |cert: &DeviceCert| cert.claims().status.clone().expect("a service's cert has a status").idx;
+    let tenant = store.get_tenant(TENANT).unwrap().unwrap();
+    assert!(store.tenant_status_is_revoked(tenant.id, bit(&cert)).unwrap());
+
+    // Enabled again it gets new certs, which are good; the old stay revoked.
+    let r = server
+        .post("/wsapi/tenant/roster/state")
+        .add_cookie(cookie::Cookie::new("browserid_session", session.clone()))
+        .json(&json!({"csrf": csrf, "domain": TENANT, "local_part": "paymaster", "state": "active"}))
+        .await;
+    assert_eq!(r.status_code(), 200);
+    let (status, body) = service_cert(&server, &identity, &service_audience(), &key).await;
+    assert_eq!(status, 200, "{body}");
+    let back = DeviceCert::parse(body["device_cert"].as_str().unwrap()).unwrap();
+    assert!(!store.tenant_status_is_revoked(tenant.id, bit(&back)).unwrap());
+    assert!(store.tenant_status_is_revoked(tenant.id, bit(&cert)).unwrap());
 }
 
 /// A second key gets the authorization cert (a manager signs with one), the
