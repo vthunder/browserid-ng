@@ -93,6 +93,21 @@ impl ExchangeError {
         }
     }
 
+    /// Whether something could not be looked up, rather than being found
+    /// false: the same presentation may pass a little later (answer 503, not
+    /// 401). The verifier gives its reasons as text; one that is not known
+    /// here counts as found false.
+    pub fn may_pass_later(&self) -> bool {
+        const LOOKUPS: [&str; 5] = [
+            "discovery failed: ",
+            "status unavailable (fail-closed): ",
+            "did not resolve: ",
+            "status issuer discovery '",
+            "(cached failure)",
+        ];
+        matches!(self, ExchangeError::InvalidAssertion(e) if LOOKUPS.iter().any(|l| e.contains(l)))
+    }
+
     /// An OAuth-shaped error body (serve with HTTP 400)
     pub fn to_response(&self) -> TokenErrorResponse {
         TokenErrorResponse {
@@ -148,6 +163,9 @@ pub struct VerifiedIdentity {
 /// revocation list is.
 pub const KEEP_ISSUERS_MAX: std::time::Duration = std::time::Duration::from_secs(300);
 
+/// How long [`Verifier::verify_dnssec`] may take, all lookups together.
+const VERIFY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// Presentation verifier for one RP audience, trusting an explicit set of
 /// issuer keys. Trust is per-domain: the core join already enforces that the
 /// access cert and config cert share one issuer, and the RP's issuer-key
@@ -182,7 +200,7 @@ pub struct Verifier {
     /// Cache of verified foreign status-list tokens for the
     /// [`Verifier::verify_dnssec`] path (same machinery as the hosted
     /// verifier's, bean kozn).
-    foreign_status_lists: std::sync::RwLock<HashMap<String, browserid_core::StatusListToken>>,
+    foreign_status_lists: browserid_verifier::StatusLists,
     /// How long [`Verifier::verify_dnssec`] uses what it found about an
     /// issuer again, and what it found ([`Verifier::keep_issuers`]).
     issuers: Option<kept::Issuers>,
@@ -204,7 +222,7 @@ impl Verifier {
             scopes: Vec::new(),
             status_cache: None,
             require_status_checks: true,
-            foreign_status_lists: std::sync::RwLock::new(HashMap::new()),
+            foreign_status_lists: browserid_verifier::StatusLists::new(),
             issuers: None,
             allow_private_status_hosts: false,
         }
@@ -224,10 +242,15 @@ impl Verifier {
     /// looking it up several times for every presentation. Off by default.
     ///
     /// At most [`KEEP_ISSUERS_MAX`], as for status lists, and never past the
-    /// validity of the proof it came from. Only what was authenticated is
-    /// kept, never a failure. A presentation that does not verify against
-    /// something kept is checked once more against fresh lookups, so new
-    /// keys work at once; keys an issuer withdrew work until `time` is up.
+    /// validity of the proof it came from. A presentation that does not
+    /// verify against something kept is checked once more against fresh
+    /// lookups, so an issuer's new keys work at once. That is done for each
+    /// issuer at most twice a minute, and if the lookup fails, what is kept
+    /// stays. Keys an issuer withdrew work until `time` is up.
+    ///
+    /// With this on, a failed lookup is remembered for some seconds, and
+    /// issuers never seen before get a limited number of lookups: beyond it
+    /// they are refused as "discovery failed", and may try again.
     pub fn keep_issuers(mut self, time: std::time::Duration) -> Self {
         self.issuers = Some(kept::Issuers::new(time.min(KEEP_ISSUERS_MAX)));
         self
@@ -399,20 +422,7 @@ impl Verifier {
         presentation: &str,
         fetcher: &browserid_dnssec::DnsFetcher,
     ) -> Result<VerifiedIdentity, ExchangeError> {
-        // The discoverer's trusted-broker default is only the discovery target
-        // for no-primary domains; whether an issuer is ACCEPTED is decided by
-        // `accepted_fallbacks` below (an empty set rejects every no-primary
-        // identity, the strictest posture).
-        let trusted_broker = self
-            .accepted_fallbacks
-            .iter()
-            .min()
-            .cloned()
-            .unwrap_or_else(|| "browserid.me".to_string());
-        let discoverer = browserid_verifier::FallbackFetcher::with_dns_fetcher(
-            fetcher.clone(),
-            trusted_broker,
-        );
+        let discoverer = self.discoverer(fetcher);
         let accepted: Vec<String> = self.accepted_fallbacks.iter().cloned().collect();
 
         // An RP has no own status list: every ref is foreign. `own_uri` is
@@ -425,7 +435,52 @@ impl Verifier {
             allow_private_hosts: self.allow_private_status_hosts,
         };
 
-        self.verify_with_discoverer(presentation, &discoverer, &accepted, status).await
+        // Each lookup has its own limit; together they get this.
+        tokio::time::timeout(VERIFY_TIMEOUT, self.verify_with_discoverer(presentation, &discoverer, &accepted, status))
+            .await
+            .unwrap_or_else(|_| Err(ExchangeError::InvalidAssertion("discovery failed: it took too long".into())))
+    }
+
+    fn discoverer(&self, fetcher: &browserid_dnssec::DnsFetcher) -> browserid_verifier::FallbackFetcher {
+        // The trusted broker is only the discovery target for no-primary
+        // domains; whether an issuer is ACCEPTED is decided by
+        // `accepted_fallbacks` (an empty set rejects every no-primary
+        // identity, the strictest posture).
+        let trusted_broker = self.accepted_fallbacks.iter().min().cloned().unwrap_or_else(|| "browserid.me".to_string());
+        browserid_verifier::FallbackFetcher::with_dns_fetcher(fetcher.clone(), trusted_broker)
+    }
+
+    /// Whether each of `refs` (a [`VerifiedIdentity`]'s, say) is revoked, by
+    /// lists read now; `None` where that cannot be told. Issuers are kept as
+    /// for [`Self::verify_dnssec`].
+    pub async fn revoked_now(&self, refs: &[StatusRef], fetcher: &browserid_dnssec::DnsFetcher) -> Vec<Option<bool>> {
+        self.revoked_by(refs, &self.discoverer(fetcher)).await
+    }
+
+    async fn revoked_by(&self, refs: &[StatusRef], discoverer: &impl browserid_verifier::Discoverer) -> Vec<Option<bool>> {
+        let accepted: Vec<String> = self.accepted_fallbacks.iter().cloned().collect();
+        // Each list once, and none from before.
+        let lists = browserid_verifier::StatusLists::new();
+        let mut out = Vec::with_capacity(refs.len());
+        for r in refs {
+            let private = self.allow_private_status_hosts;
+            let told = match &self.issuers {
+                None => browserid_verifier::check_foreign_status(r, discoverer, &lists, private).await,
+                Some(issuers) => {
+                    let kept = issuers.over(discoverer, &accepted);
+                    let mut told = browserid_verifier::check_foreign_status(r, &kept, &lists, private).await;
+                    while told.is_err() && kept.look_again() {
+                        told = browserid_verifier::check_foreign_status(r, &kept, &lists, private).await;
+                    }
+                    told
+                }
+            };
+            if let Err(e) = &told {
+                tracing::warn!("a revocation list could not be read: {e}");
+            }
+            out.push(told.ok());
+        }
+        out
     }
 
     /// [`Verifier::verify_dnssec`] over any discoverer: the hosted verifier's
@@ -433,27 +488,25 @@ impl Verifier {
     async fn verify_with_discoverer(
         &self,
         presentation: &str,
-        discoverer: &(impl browserid_verifier::Discoverer + Sync),
+        discoverer: &impl browserid_verifier::Discoverer,
         accepted: &[String],
         status: browserid_verifier::StatusCtx<'_>,
     ) -> Result<VerifiedIdentity, ExchangeError> {
-        let again = browserid_verifier::StatusCtx {
-            own_uri: status.own_uri.clone(),
-            is_own_revoked: status.is_own_revoked,
-            cache: status.cache,
-            allow_private_hosts: status.allow_private_hosts,
-        };
+        let own_uri = status.own_uri.clone();
+        let (is_own_revoked, cache, allow_private_hosts) = (status.is_own_revoked, status.cache, status.allow_private_hosts);
+        let again = || browserid_verifier::StatusCtx { own_uri: own_uri.clone(), is_own_revoked, cache, allow_private_hosts };
         let verified = match &self.issuers {
             None => browserid_verifier::verify_chain_core(presentation, &self.audience, discoverer, accepted, status).await,
             Some(issuers) => {
-                let kept = issuers.over(discoverer);
-                match browserid_verifier::verify_chain_core(presentation, &self.audience, &kept, accepted, status).await {
-                    // It may be what was kept that is out of date.
-                    Err(_) if kept.forget_used() => {
-                        browserid_verifier::verify_chain_core(presentation, &self.audience, &kept, accepted, again).await
-                    }
-                    r => r,
+                let kept = issuers.over(discoverer, accepted);
+                let mut verified = browserid_verifier::verify_chain_core(presentation, &self.audience, &kept, accepted, status).await;
+                // It may be what was kept that is out of date. Checking stops
+                // at the first issuer that does not fit, so this may take one
+                // round for each; no issuer gets two.
+                while verified.is_err() && kept.look_again() {
+                    verified = browserid_verifier::verify_chain_core(presentation, &self.audience, &kept, accepted, again()).await;
                 }
+                verified
             }
         };
         Ok(identity_of(verified.map_err(ExchangeError::InvalidAssertion)?))
@@ -919,10 +972,11 @@ impl StatusCache {
                 if c.token.is_fresh_capped(self.grace_seconds, MAX_STATUS_TTL)
                     && max_age.is_none_or(|m| c.fetched.elapsed() <= m) =>
             {
-                if c.token.is_revoked(r.idx) {
-                    StatusVerdict::Revoked
-                } else {
-                    StatusVerdict::Valid
+                match c.token.revoked(r.idx) {
+                    Some(true) => StatusVerdict::Revoked,
+                    Some(false) => StatusVerdict::Valid,
+                    // The list does not reach that far.
+                    None => StatusVerdict::Unknown,
                 }
             }
             _ => StatusVerdict::Unknown,
@@ -943,21 +997,12 @@ const MAX_STATUS_BODY: usize = 4 * 1024 * 1024;
 /// 2026-11 D15; July H1 class): the URI is attacker-reachable only via an
 /// operator's configuration here, but the same §7.5 rules apply as on the
 /// hosted path — `https` only, no redirects, no private/loopback/link-local
-/// address (`browserid_verifier::verify::validate_status_url`), bounded body
+/// address (`browserid_verifier::fetch::check_status_url`), bounded body
 /// and time — and the list's `iss` must be the URI's host (§6.3).
 async fn fetch_status_list(uri: &str, allow_private: bool) -> Result<StatusListToken, RpError> {
-    browserid_verifier::verify::validate_status_url(uri, allow_private)
-        .await
-        .map_err(RpError::WellKnown)?;
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .build()?;
-    let resp = client.get(uri).send().await?.error_for_status()?;
-    let body = browserid_verifier::verify::read_capped(resp, MAX_STATUS_BODY)
-        .await
-        .map_err(|e| RpError::WellKnown(format!("status list at {uri}: {e}")))?;
+    let failed = |e: String| RpError::WellKnown(format!("status list at {uri}: {e}"));
+    browserid_verifier::fetch::check_status_url(uri, allow_private).map_err(failed)?;
+    let body = browserid_verifier::fetch::fetch_text(uri, MAX_STATUS_BODY, allow_private).await.map_err(failed)?;
     let token = StatusListToken::parse(body.trim())
         .map_err(|e| RpError::WellKnown(format!("status list: {e}")))?;
     let host = reqwest::Url::parse(uri)
@@ -1048,6 +1093,26 @@ mod tests {
             warrant.encoded(),
             config_cert.encoded()
         )
+    }
+
+    #[test]
+    fn what_could_not_be_looked_up_is_told_from_what_is_false() {
+        let later = |e: &str| ExchangeError::InvalidAssertion(e.into()).may_pass_later();
+        for e in [
+            "discovery failed: Discovery failed for a.test: no answer",
+            "discovery failed: Discovery failed: too many new issuers are being looked up",
+            "discovery failed: it took too long",
+            "manager: discovery failed: x",
+            "fallback discovery failed: x",
+            "warrant status unavailable (fail-closed): the status list does not reach this index",
+            "access cert status unavailable (fail-closed): fetch https://a.test/s: timed out",
+            "registration: the registry at https://a.test/s did not resolve: x",
+        ] {
+            assert!(later(e), "{e}");
+        }
+        for e in ["access cert revoked", "issuer 'a.test' is not an accepted fallback", "Invalid signature", "issuer has no key", "access cert status.uri is refused: its host is not a public address"] {
+            assert!(!later(e), "{e}");
+        }
     }
 
     #[test]
@@ -1410,6 +1475,12 @@ mod tests {
         const WARRANT: (&str, u64) = (REGISTRY, 42);
         const OWNER_CERT: (&str, u64) = ("owner.example", 2);
 
+        fn keep(v: &Verifier, lists: Vec<(String, StatusListToken)>) {
+            for (uri, list) in lists {
+                v.foreign_status_lists.insert(uri, list);
+            }
+        }
+
         fn list_uri(host: &str) -> String {
             format!("https://{host}/.well-known/browserid-status")
         }
@@ -1512,7 +1583,7 @@ mod tests {
             /// one authenticated fetch of each list.
             fn dnssec(&self, revoked: Option<(&str, u64)>) -> Verifier {
                 let v = Verifier::new(AUDIENCE);
-                v.foreign_status_lists.write().unwrap().extend(self.lists(revoked));
+                keep(&v, self.lists(revoked));
                 v
             }
             fn disc(&self, bogus: Option<&'static str>) -> Mock {
@@ -1531,11 +1602,15 @@ mod tests {
             primaries: HashMap<String, PublicKey>,
             bogus: Option<&'static str>,
             expires: Option<u64>,
-            asked: std::sync::atomic::AtomicUsize,
+            asked: std::sync::Mutex<Vec<String>>,
         }
         impl Mock {
             fn asked(&self) -> usize {
-                self.asked.swap(0, std::sync::atomic::Ordering::SeqCst)
+                self.names().len()
+            }
+            /// Which domains were asked for since the last time.
+            fn names(&self) -> Vec<String> {
+                std::mem::take(&mut *self.asked.lock().unwrap())
             }
         }
         impl Discoverer for Mock {
@@ -1543,7 +1618,7 @@ mod tests {
                 &self,
                 domain: &str,
             ) -> impl std::future::Future<Output = Result<FallbackResult, VerifierError>> + Send {
-                self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                self.asked.lock().unwrap().push(domain.to_string());
                 let r = match self.primaries.get(domain) {
                     Some(k) if self.bogus != Some(domain) => Ok(FallbackResult {
                         document: SupportDocument::new().with_discovered_key(k.clone()),
@@ -1554,7 +1629,10 @@ mod tests {
                     }),
                     _ => Err(VerifierError::DnssecValidationFailed { domain: domain.to_string() }),
                 };
-                async move { r }
+                async move {
+                    tokio::task::yield_now().await;
+                    r
+                }
             }
         }
 
@@ -1628,7 +1706,7 @@ mod tests {
             let v = old.dnssec(None).keep_issuers(KEEP);
             verify_dnssec_mocked(&v, &old.chain(), &old.disc(None)).await.unwrap();
             // Every issuer has another key, and lists signed by it.
-            v.foreign_status_lists.write().unwrap().extend(new.lists(None));
+            keep(&v, new.lists(None));
             assert_managed(&verify_dnssec_mocked(&v, &new.chain(), &new.disc(None)).await.unwrap());
             // And what the old keys signed is refused from then on.
             assert!(verify_dnssec_mocked(&v, &old.chain(), &new.disc(None)).await.is_err());
@@ -1656,18 +1734,104 @@ mod tests {
             let (v, disc) = (w.dnssec(None).keep_issuers(KEEP), w.disc(None));
             let pres = w.chain();
             verify_dnssec_mocked(&v, &pres, &disc).await.unwrap();
-            v.foreign_status_lists.write().unwrap().extend(w.lists(Some(WARRANT)));
+            keep(&v, w.lists(Some(WARRANT)));
             let err = verify_dnssec_mocked(&v, &pres, &disc).await.unwrap_err();
             assert!(err.to_string().ends_with(" revoked"), "{err}");
         }
 
-        /// A lookup that fails is a refusal each time, and is not kept.
+        /// A lookup that fails is remembered for a moment, no longer.
         #[tokio::test]
-        async fn a_failed_lookup_is_not_kept() {
+        async fn a_failed_lookup_is_soon_forgotten() {
             let w = World::new();
-            let v = w.dnssec(None).keep_issuers(KEEP);
-            assert!(verify_dnssec_mocked(&v, &w.chain(), &w.disc(Some("manager.example"))).await.is_err());
-            assert_managed(&verify_dnssec_mocked(&v, &w.chain(), &w.disc(None)).await.unwrap());
+            let mut v = w.dnssec(None).keep_issuers(KEEP);
+            v.issuers.as_mut().unwrap().forget_failures_after(std::time::Duration::from_millis(300));
+            let (down, up) = (w.disc(Some("manager.example")), w.disc(None));
+            assert!(verify_dnssec_mocked(&v, &w.chain(), &down).await.is_err());
+            down.asked();
+            assert!(verify_dnssec_mocked(&v, &w.chain(), &down).await.is_err());
+            assert!(!down.names().contains(&"manager.example".into()));
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            assert_managed(&verify_dnssec_mocked(&v, &w.chain(), &up).await.unwrap());
+        }
+
+        /// A stranger's presentation naming kept issuers has them looked up
+        /// once more at most, and what is kept outlives a failed lookup.
+        #[tokio::test]
+        async fn a_strangers_presentations_do_not_undo_what_is_kept() {
+            let (w, stranger) = (World::new(), World::new());
+            let (v, disc) = (w.dnssec(None).keep_issuers(KEEP), w.disc(None));
+            verify_dnssec_mocked(&v, &w.chain(), &disc).await.unwrap();
+            disc.asked();
+            for _ in 0..20 {
+                assert!(!verify_dnssec_mocked(&v, &stranger.chain(), &disc).await.unwrap_err().may_pass_later());
+            }
+            // Found out at the first certificate, by its issuer alone.
+            assert_eq!(disc.names(), ["agents.example"]);
+            // The attester does not answer: nothing kept is lost.
+            let none = Mock { primaries: HashMap::new(), ..w.disc(None) };
+            verify_dnssec_mocked(&v, &stranger.chain(), &none).await.unwrap_err();
+            assert_managed(&verify_dnssec_mocked(&v, &w.chain(), &none).await.unwrap());
+        }
+
+        /// Something that is not even consistent in itself, or not for here,
+        /// has nobody looked up.
+        #[tokio::test]
+        async fn what_cannot_verify_has_nobody_looked_up() {
+            let w = World::new();
+            let (v, disc) = (w.dnssec(None).keep_issuers(KEEP), w.disc(None));
+            let (a, b) = (w.chain(), w.chain());
+            let (a, b): (Vec<&str>, Vec<&str>) = (a.split('~').collect(), b.split('~').collect());
+            // Another's assertion, record, grant.
+            for i in [1, 2, 5] {
+                let mut parts = a.clone();
+                parts[i] = b[i];
+                verify_dnssec_mocked(&v, &parts.join("~"), &disc).await.unwrap_err();
+            }
+            let elsewhere = Verifier { audience: "https://elsewhere.example".into(), ..w.dnssec(None) };
+            verify_dnssec_mocked(&elsewhere, &w.chain(), &disc).await.unwrap_err();
+            assert_eq!(disc.asked(), 0);
+        }
+
+        /// Issuers never seen before get so many lookups and no more; those
+        /// seen before go on.
+        #[tokio::test]
+        async fn made_up_issuers_do_not_use_up_the_lookups() {
+            let w = World::new();
+            let (v, disc) = (w.dnssec(None).keep_issuers(KEEP), w.disc(None));
+            verify_dnssec_mocked(&v, &w.chain(), &disc).await.unwrap();
+            disc.asked();
+            let kept = v.issuers.as_ref().unwrap();
+            for i in 0..100 {
+                assert!(kept.over(&disc, &[]).discover(&format!("{i}.evil.example")).await.is_err());
+            }
+            assert!(disc.asked() < 10);
+            assert_managed(&verify_dnssec_mocked(&v, &w.chain(), &disc).await.unwrap());
+            // An accepted fallback is not new.
+            assert!(kept.over(&disc, &["fallback.example".into()]).discover("fallback.example").await.is_err());
+            assert_eq!(disc.names(), ["fallback.example"]);
+        }
+
+        #[tokio::test]
+        async fn those_who_ask_at_once_share_a_lookup() {
+            let w = World::new();
+            let (v, disc) = (w.dnssec(None).keep_issuers(KEEP), w.disc(None));
+            let kept = v.issuers.as_ref().unwrap();
+            let ask = || async { kept.over(&disc, &[]).discover("owner.example").await.map(|_| ()) };
+            let (a, b, c) = tokio::join!(ask(), ask(), ask());
+            assert!(a.is_ok() && b.is_ok() && c.is_ok());
+            assert_eq!(disc.asked(), 1);
+        }
+
+        /// A list that does not reach the index proves nothing.
+        #[tokio::test]
+        async fn a_list_too_short_refuses() {
+            let w = World::new();
+            let v = w.dnssec(None);
+            let uri = list_uri(REGISTRY);
+            let short = StatusListToken::create(REGISTRY, &uri, &StatusList::from_revoked([], 8), w.key(REGISTRY)).unwrap();
+            v.foreign_status_lists.insert(uri, short);
+            let err = verify_dnssec_mocked(&v, &w.chain(), &w.disc(None)).await.unwrap_err();
+            assert!(err.to_string().contains("does not reach") && err.may_pass_later(), "{err}");
         }
 
         /// The token is the owner's, bounded by the agent record's scopes.
@@ -1720,7 +1884,7 @@ mod tests {
             let err = verify_dnssec_mocked(&w.dnssec(None), &pres, &w.disc(Some("manager.example")))
                 .await
                 .unwrap_err();
-            assert!(err.to_string().contains("manager: discovery failed"), "{err}");
+            assert!(err.to_string().contains("manager: discovery failed") && err.may_pass_later(), "{err}");
         }
 
         /// A manager's issuer must be authoritative for the manager, as the
@@ -1736,7 +1900,7 @@ mod tests {
                 "{err}"
             );
             let err = verify_dnssec_mocked(&w.dnssec(None), &pres, &w.disc(None)).await.unwrap_err();
-            assert!(err.to_string().contains("not authorized for primary domain 'manager.example'"), "{err}");
+            assert!(err.to_string().contains("issuer 'agents.example' is not an accepted fallback"), "{err}");
         }
 
         #[tokio::test]
@@ -1748,7 +1912,7 @@ mod tests {
             assert!(err.to_string().contains("registry.example"), "{err}");
 
             let err = verify_dnssec_mocked(&w.dnssec(None), &pres, &w.disc(Some(REGISTRY))).await.unwrap_err();
-            assert!(err.to_string().contains("registration: the registry at https://registry.example/.well-known/browserid-status did not resolve"), "{err}");
+            assert!(err.to_string().contains("registration: the registry at https://registry.example/.well-known/browserid-status did not resolve") && err.may_pass_later(), "{err}");
         }
 
         #[tokio::test]

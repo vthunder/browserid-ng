@@ -1352,7 +1352,7 @@
       "status": "failure"
     },
     "P-STAT-07": {
-      "reason": "access cert status.uri host is not its issuer 'browserid.me' (or the host= its _browserid record delegates to): https://10.0.0.1/.well-known/browserid-status",
+      "reason": "access cert status.uri is refused: its host is not a public address",
       "status": "failure"
     },
     "P-STAT-08": {

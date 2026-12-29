@@ -983,7 +983,7 @@ where
     }
     let keypair = tenant_keypair(state.as_ref(), &tenant)?;
     let (revoked, max) = state.user_store.tenant_status_snapshot(tenant.id)?;
-    let list = StatusList::from_revoked(revoked, max);
+    let list = StatusList::from_revoked(revoked, max.saturating_add(browserid_core::STATUS_LIST_HEADROOM));
     let token = StatusListToken::create(
         &tenant.domain,
         &tenant_status_uri(&state.idp_host, &tenant.domain),

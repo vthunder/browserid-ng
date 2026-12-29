@@ -35,16 +35,7 @@ impl browserid_registrar::AudienceProofFetcher for BrokerProofFetcher {
             let err = |e: String| {
                 RegistrarError::ValidationError(format!("audience proof fetch failed: {e}"))
             };
-            crate::verifier::validate_status_url(&url, self.allow_private)
-                .await
-                .map_err(err)?;
-            let resp = crate::verifier::status_http()
-                .get(&url)
-                .send()
-                .await
-                .and_then(|r| r.error_for_status())
-                .map_err(|e| err(e.to_string()))?;
-            crate::verifier::read_capped(resp, MAX_PROOF_BODY).await.map_err(err)
+            browserid_verifier::fetch::fetch_text(&url, MAX_PROOF_BODY, self.allow_private).await.map_err(err)
         })
     }
 }

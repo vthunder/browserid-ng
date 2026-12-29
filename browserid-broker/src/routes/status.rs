@@ -22,7 +22,7 @@ use crate::email::EmailSender;
 use crate::error::BrokerError;
 use crate::state::AppState;
 use crate::store::{SessionStore, UserStore};
-use crate::verifier::fetch_foreign_status_list;
+use crate::verifier::{check_foreign_status, fetch_foreign_status_list};
 
 /// Bound on refs per `/status/check` call: a presentation carries at most
 /// three (access cert, config cert, warrant), so a handful covers any RP
@@ -178,14 +178,7 @@ where
             state.user_store.is_status_revoked_idx(r.idx).map_err(|e| e.to_string())
         } else {
             match &fetcher {
-                Ok(f) => fetch_foreign_status_list(
-                    &r.uri,
-                    f.as_ref(),
-                    &state.foreign_status_lists,
-                    allow_private(&state),
-                )
-                .await
-                .map(|tok| tok.is_revoked(r.idx)),
+                Ok(f) => check_foreign_status(r, f.as_ref(), &state.foreign_status_lists, allow_private(&state)).await,
                 Err(e) => Err(format!("fetcher: {e}")),
             }
         };

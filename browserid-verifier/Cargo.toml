@@ -15,6 +15,13 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tracing.workspace = true
+url = "2"
+
+[features]
+# Exposes `testing`: reaching local stand-ins on the production path, for
+# other crates' tests. Never in a build that is deployed.
+test-util = ["browserid-dnssec/test-util"]
 
 [dev-dependencies]
 # Audit regression tests (tests/audit_2026_11_ws6.rs)

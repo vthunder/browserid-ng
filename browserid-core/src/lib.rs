@@ -44,6 +44,7 @@ pub use error::Error;
 pub use rp_auth::{RpChallenge, TokenRequest, TokenResponse};
 pub use scope::validate_scope_string;
 pub use status::{
+    STATUS_LIST_HEADROOM,
     StatusList, StatusListToken, StatusRef, STATUS_LIST_MAX_BYTES, STATUS_LIST_MAX_INDEX,
     TYP_STATUS_LIST,
 };

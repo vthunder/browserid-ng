@@ -9,7 +9,6 @@
 //! fetch.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::RwLock;
 
 use browserid_core::chain::{AgentRecord, AgentRegistration, MANAGE_AGENTS};
 use browserid_core::device::{AccessCert, Binding, DeviceCert, HolderMatcher, Warrant};
@@ -20,7 +19,7 @@ use browserid_core::{
 };
 use browserid_verifier::{
     verify_access_core, verify_access_with_dns, verify_chain_core, Discoverer, FallbackResult,
-    StatusCtx, VerifierError,
+    StatusCtx, StatusLists, VerifierError,
 };
 use chrono::Duration;
 use serde_json::json;
@@ -225,8 +224,8 @@ impl World {
     }
 
     /// The four foreign lists, with `revoked` = (host, idx) bits set.
-    fn lists(&self, revoked: &[(&str, u64)]) -> RwLock<HashMap<String, StatusListToken>> {
-        let mut m = HashMap::new();
+    fn lists(&self, revoked: &[(&str, u64)]) -> StatusLists {
+        let m = StatusLists::new();
         for (host, k) in [
             ("owner.example", &self.owner_idp),
             ("manager.example", &self.manager_idp),
@@ -238,11 +237,11 @@ impl World {
             let tok = StatusListToken::create(host, &uri, &StatusList::from_revoked(bits, 1024), k).unwrap();
             m.insert(uri, tok);
         }
-        RwLock::new(m)
+        m
     }
 }
 
-fn ctx(cache: &RwLock<HashMap<String, StatusListToken>>) -> StatusCtx<'_> {
+fn ctx(cache: &StatusLists) -> StatusCtx<'_> {
     StatusCtx { own_uri: OWN_LIST.into(), is_own_revoked: &|_| Ok(false), cache, allow_private_hosts: false }
 }
 
@@ -381,7 +380,7 @@ async fn an_unavailable_list_refuses_for_the_manager_and_the_registration() {
         (REGISTRY, "registration: the registry at https://registry.example/.well-known/browserid-status did not resolve"),
     ] {
         let cache = w.lists(&[]);
-        cache.write().unwrap().remove(&list_uri(missing));
+        cache.remove(&list_uri(missing));
         let r = verify_access_with_dns(&pres, AUD, &w.disc(), &[], ctx(&cache)).await;
         assert_eq!(r.status, "failure");
         let reason = r.reason.unwrap();
@@ -439,7 +438,7 @@ async fn manager_issuer_must_be_authoritative_for_the_manager() {
     let b = Build { manager_iss: "agents.example", manager_idp: &w.agent_idp, ..w.build() };
     let r = verify_access_with_dns(&w.chain(&b), AUD, &w.disc(), &[], ctx(&cache)).await;
     assert_eq!(r.status, "failure");
-    assert!(r.reason.unwrap().contains("not authorized for primary domain 'manager.example'"));
+    assert!(r.reason.unwrap().contains("is not an accepted fallback"));
 
     // The fallback vouches for a manager whose domain has a primary.
     let b = Build { manager_iss: "browserid.me", manager_idp: &w.fallback, ..w.build() };
@@ -515,7 +514,7 @@ async fn hosted_primarys_registration_verifies_under_the_key_of_its_list() {
     let cache = w.lists(&[]);
     let seed = |revoked: Option<u64>| {
         let tok = StatusListToken::create("owner.example", &uri, &StatusList::from_revoked(revoked, 1024), &w.owner_idp).unwrap();
-        cache.write().unwrap().insert(uri.clone(), tok);
+        cache.insert(uri.clone(), tok);
     };
     seed(None);
 

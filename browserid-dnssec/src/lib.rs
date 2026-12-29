@@ -10,6 +10,7 @@
 //! library, downstream consumers — roots trust the same way.
 
 pub mod dns;
+pub mod names;
 pub mod proof;
 pub mod resolver;
 #[cfg(any(test, feature = "test-util"))]

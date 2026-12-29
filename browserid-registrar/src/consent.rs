@@ -2140,7 +2140,7 @@ pub async fn status_list(
     State(state): State<Arc<RegistrarState>>,
 ) -> Result<String, RegistrarError> {
     let (revoked, max) = state.store.revoked_status_indices()?;
-    let list = StatusList::from_revoked(revoked, max);
+    let list = StatusList::from_revoked(revoked, max.saturating_add(browserid_core::STATUS_LIST_HEADROOM));
     let token = StatusListToken::create(
         &state.domain,
         &status_list_uri(&state.domain),

@@ -26,38 +26,70 @@ pub trait ProofSource: Send + Sync {
     fn txt_proof<'a>(&'a self, domain: &'a str) -> BoxFuture<'a, Result<Vec<u8>, String>>;
 }
 
+/// How long the address of a DNS server named by host is used again.
+const ADDRESS_KEPT: Duration = Duration::from_secs(60);
+
 /// A DNS server reached over TCP: a recursive resolver for the real chain,
 /// or the attester.
 pub struct TcpProofSource {
-    /// `ip:port`, or `host:port` resolved at each query.
+    /// `ip:port`, or `host:port`.
     target: String,
     timeout: Duration,
+    /// Where the host was last found.
+    last: Mutex<Option<(Instant, SocketAddr)>>,
 }
 
 impl TcpProofSource {
     pub fn new(addr: SocketAddr) -> Self {
-        Self { target: addr.to_string(), timeout: Duration::from_secs(5) }
+        Self { target: addr.to_string(), timeout: Duration::from_secs(5), last: Mutex::new(None) }
     }
 
-    /// `host:port`. The name is resolved at each query, so a process can
-    /// start without DNS and follows the host when it moves.
+    /// `host:port`. The name is resolved when a query needs it, so a process
+    /// can start without DNS and follows the host when it moves.
     pub fn from_host(addr: &str) -> Result<Self, String> {
         let (host, port) = addr.rsplit_once(':').ok_or_else(|| format!("{addr}: expected host:port"))?;
         if host.is_empty() || port.parse::<u16>().is_err() {
             return Err(format!("{addr}: expected host:port"));
         }
-        Ok(Self { target: addr.to_string(), timeout: Duration::from_secs(5) })
+        Ok(Self { target: addr.to_string(), timeout: Duration::from_secs(5), last: Mutex::new(None) })
     }
 
     async fn addr(&self) -> Result<SocketAddr, String> {
         if let Ok(a) = self.target.parse::<SocketAddr>() {
             return Ok(a);
         }
-        tokio::net::lookup_host(&self.target)
-            .await
-            .map_err(|e| format!("cannot resolve {}: {e}", self.target))?
-            .next()
-            .ok_or_else(|| format!("{} has no address", self.target))
+        let last = *self.last.lock().unwrap();
+        if let Some((at, addr)) = last {
+            if at.elapsed() < ADDRESS_KEPT {
+                return Ok(addr);
+            }
+        }
+        let (host, port) = self.target.rsplit_once(':').ok_or("expected host:port")?;
+        let port = port.parse::<u16>().map_err(|e| e.to_string())?;
+        let found = match crate::names::resolve(host).await {
+            Ok(ips) => ips,
+            // Where it was before is the best guess there is. Its answers
+            // are signed, so a wrong address only fails.
+            Err(e) => return last.map(|(_, addr)| addr).ok_or_else(|| format!("cannot resolve {}: {e}", self.target)),
+        };
+        let mut addrs = found.into_iter().map(|ip| SocketAddr::new(ip, port));
+        let mut addr = addrs.next().ok_or_else(|| format!("{} has no address", self.target))?;
+        // With several, one that takes connections.
+        for other in addrs {
+            if tokio::net::TcpStream::connect(addr).await.is_ok() {
+                break;
+            }
+            addr = other;
+        }
+        *self.last.lock().unwrap() = Some((Instant::now(), addr));
+        Ok(addr)
+    }
+
+    /// A query that failed says the host may have moved.
+    fn forget(&self) {
+        if let Some((at, _)) = self.last.lock().unwrap().as_mut() {
+            *at = at.checked_sub(ADDRESS_KEPT).unwrap_or(*at);
+        }
     }
 }
 
@@ -69,11 +101,15 @@ impl ProofSource for TcpProofSource {
                 let addr = self.addr().await?;
                 build_txt_proof_async(addr, &name).await.map_err(|e| format!("{e:?}"))
             };
-            match tokio::time::timeout(self.timeout, fetch).await {
+            let done = match tokio::time::timeout(self.timeout, fetch).await {
                 Ok(Ok((proof, _ttl))) => Ok(proof),
                 Ok(Err(e)) => Err(e),
                 Err(_) => Err("timed out".to_string()),
+            };
+            if done.is_err() {
+                self.forget();
             }
+            done
         })
     }
 }

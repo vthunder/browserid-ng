@@ -693,6 +693,40 @@ impl ChainPresentation {
         })
     }
 
+    /// [`Self::check_own_at`] at wall-clock now.
+    pub fn check_own(&self, expected_audience: &str) -> Result<()> {
+        self.check_own_at(expected_audience, Utc::now().timestamp())
+    }
+
+    /// What [`Self::verify_at`] checks that needs no issuer's key: every
+    /// signature made with a key the presentation itself carries (the
+    /// assertion, the warrant, an agent record), the audience and every time
+    /// bound. A caller that looks issuers up runs this first, so that what
+    /// cannot verify causes no lookup. Passing it proves nothing about who
+    /// presents: [`Self::verify_at`] still has to be called.
+    pub fn check_own_at(&self, expected_audience: &str, at: i64) -> Result<()> {
+        let (ac, cc, wc) = (self.access_cert.claims(), self.config_cert.claims(), self.warrant.claims());
+        check_window("access cert", ac.iat, ac.exp, at, CLOCK_SKEW_SECONDS)?;
+        check_window("config cert", cc.iat, cc.exp, at, CLOCK_SKEW_SECONDS)?;
+        self.assertion.check_window_at(at)?;
+        if self.assertion.audience() != expected_audience {
+            return Err(invalid("assertion", "audience mismatch"));
+        }
+        let grant = if self.links.is_empty() { "warrant" } else { GRANT };
+        check_window(grant, wc.iat, wc.exp, at, CLOCK_SKEW_SECONDS)?;
+        for link in &self.links {
+            let (rc, mcc) = (link.record.claims(), link.config_cert.claims());
+            check_window("manager config cert", mcc.iat, mcc.exp, at, CLOCK_SKEW_SECONDS)?;
+            check_window(RECORD, rc.iat, rc.exp, at, CLOCK_SKEW_SECONDS)?;
+        }
+        self.assertion.verify(&ac.access_key)?;
+        self.warrant.verify(&cc.public_key)?;
+        for link in &self.links {
+            link.record.verify(&link.config_cert.claims().public_key)?;
+        }
+        Ok(())
+    }
+
     /// [`Self::verify_at`] at wall-clock now.
     pub fn verify<F, K, G, R>(
         &self,

@@ -104,7 +104,7 @@ pub struct AppState<U: UserStore, S: SessionStore, E: EmailSender> {
     /// `verifier::verify_access_with_dns`; own-list refs never land here
     /// (they are checked authoritatively against the store). std RwLock:
     /// never held across an await.
-    pub foreign_status_lists: std::sync::RwLock<HashMap<String, browserid_core::StatusListToken>>,
+    pub foreign_status_lists: browserid_verifier::StatusLists,
     /// Per-client-IP password-login throttle (bean ytjn): fixed-window failed-
     /// attempt counts on `/wsapi/authenticate_user`, keyed by client IP so a
     /// brute-forcer is throttled without letting anyone lock out a victim
@@ -232,7 +232,7 @@ impl<U: UserStore, S: SessionStore, E: EmailSender> AppState<U, S, E> {
             handle_attestor_key_override: None,
             used_attestation_jtis: std::sync::RwLock::new(HashMap::new()),
             authority: crate::authority::AuthorityChecker::disabled(),
-            foreign_status_lists: std::sync::RwLock::new(HashMap::new()),
+            foreign_status_lists: browserid_verifier::StatusLists::new(),
             login_attempts: std::sync::RwLock::new(HashMap::new()),
             signin_code_attempts: std::sync::RwLock::new(HashMap::new()),
             swept_domains: std::sync::RwLock::new(HashMap::new()),
@@ -298,7 +298,7 @@ impl<U: UserStore, S: SessionStore, E: EmailSender> AppState<U, S, E> {
             handle_attestor_key_override: None,
             used_attestation_jtis: std::sync::RwLock::new(HashMap::new()),
             authority: crate::authority::AuthorityChecker::disabled(),
-            foreign_status_lists: std::sync::RwLock::new(HashMap::new()),
+            foreign_status_lists: browserid_verifier::StatusLists::new(),
             login_attempts: std::sync::RwLock::new(HashMap::new()),
             signin_code_attempts: std::sync::RwLock::new(HashMap::new()),
             swept_domains: std::sync::RwLock::new(HashMap::new()),

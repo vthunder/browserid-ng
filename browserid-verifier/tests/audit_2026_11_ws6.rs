@@ -9,7 +9,6 @@
 //! Report: docs/security-audit-2026-11-ws6-core-verifier.md.
 
 use std::collections::HashMap;
-use std::sync::RwLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use browserid_core::device::{
@@ -22,7 +21,7 @@ use browserid_core::{
     StatusListToken, StatusRef,
 };
 use browserid_verifier::{
-    validate_record_with_dns, verify_access_with_dns, Discoverer, FallbackResult, StatusCtx,
+    validate_record_with_dns, verify_access_with_dns, Discoverer, FallbackResult, StatusCtx, StatusLists,
     VerifierError,
 };
 use serde_json::json;
@@ -90,11 +89,11 @@ impl Discoverer for Mock {
 }
 
 struct Status {
-    cache: RwLock<HashMap<String, StatusListToken>>,
+    cache: StatusLists,
 }
 impl Status {
     fn new() -> Self {
-        Self { cache: RwLock::new(HashMap::new()) }
+        Self { cache: StatusLists::new() }
     }
     /// Pre-verify `iss`'s (empty) status list into the cache, as the hosted
     /// verifier would after one authenticated fetch — so a primary-issued
@@ -102,7 +101,7 @@ impl Status {
     fn seed(&self, iss: &str, key: &KeyPair) -> &Self {
         let uri = list_uri(iss);
         let tok = StatusListToken::create(iss, &uri, &StatusList::from_revoked([], 1024), key).unwrap();
-        self.cache.write().unwrap().insert(uri, tok);
+        self.cache.insert(uri, tok);
         self
     }
     fn ctx(&self) -> StatusCtx<'_> {
@@ -314,7 +313,7 @@ async fn i3_grantor_and_grantee_issuers_are_checked_independently() {
     let forged_owner = Party { email: "owner@b.example", iss: "a.example", idp: &a_idp };
     let r = verify_access_with_dns(&bundle(&agent, &forged_owner, vec![], None), AUD, &disc, &[], st.ctx()).await;
     assert_eq!(r.status, "failure");
-    assert!(r.reason.unwrap().contains("not authorized for primary domain 'b.example'"));
+    assert!(r.reason.unwrap().contains("is not an accepted fallback"));
 }
 
 // ---------------------------------------------------------------------------
@@ -328,7 +327,7 @@ async fn i9_uncheckable_own_status_rejects() {
     let fallback = key(2);
     let disc = Mock { primaries: HashMap::new(), fallback: ("browserid.me".into(), fallback.public_key()), delegates: HashMap::new() };
     let bob = Party { email: "bob@noprimary.example", iss: "browserid.me", idp: &fallback };
-    let cache = RwLock::new(HashMap::new());
+    let cache = StatusLists::new();
     let ctx = StatusCtx { own_uri: OWN_LIST.into(), is_own_revoked: &|_| Err("db down".into()), cache: &cache, allow_private_hosts: false };
     let r = verify_access_with_dns(&bundle(&bob, &bob, vec![], None), AUD, &disc, &["browserid.me".into()], ctx).await;
     assert_eq!(r.status, "failure");
@@ -345,10 +344,10 @@ async fn i9_foreign_status_on_a_private_or_plain_http_host_is_never_fetched() {
         let r = verify_access_with_dns(&bundle(&alice, &alice, vec![], Some(uri)), AUD, &disc, &[], st.ctx()).await;
         assert_eq!(r.status, "failure", "{uri}");
         let reason = r.reason.unwrap();
-        // Since W6-4 the host != iss rule rejects these before the SSRF
-        // guard is reached; either way no request may be made.
+        // By the address itself, or by the host != iss rule (W6-4): either
+        // way no request may be made.
         assert!(
-            reason.contains("status unavailable (fail-closed)") || reason.contains("status.uri host is not its issuer"),
+            reason.contains("status.uri is refused") || reason.contains("status.uri host is not its issuer"),
             "{uri}: {reason}"
         );
         assert!(!reason.contains("fetch "), "{uri}: the guard must trip before any request: {reason}");
@@ -360,7 +359,7 @@ async fn i9_foreign_status_on_a_private_or_plain_http_host_is_never_fetched() {
 #[tokio::test]
 async fn i9_status_url_guard_refuses_private_and_plain_http() {
     for uri in ["https://127.0.0.1:1/list", "http://example.com/list", "https://169.254.169.254/latest/meta-data", "https://[::1]/list", "https://10.0.0.8/list", "https://[fd00::1]/list"] {
-        assert!(browserid_verifier::verify::validate_status_url(uri, false).await.is_err(), "{uri}");
+        assert!(browserid_verifier::fetch::check_status_url(uri, false).is_err(), "{uri}");
     }
 }
 
@@ -437,18 +436,17 @@ async fn w6_4_hosted_primary_may_point_at_its_dnssec_delegate() {
 // W6-5 (WS5 W5-5) — the `.well-known` discovery fetch lacks the H1 guard.
 // ---------------------------------------------------------------------------
 
-/// `HttpFetcher` (used by `resolve_with_dnssec_key` on every verification of
+/// `fetch_support_document` (used by `resolve_with_dnssec_key` on every verification of
 /// a primary-issued bundle) is a default `reqwest::blocking` client: it
 /// follows redirects, does no post-resolution address check, and reads the
 /// body uncapped. The target host is the DNS `host=` value, which an
 /// attacker who runs a DNSSEC-signed domain chooses. Here a loopback server
 /// redirects to a second loopback server, and the fetch returns its JSON.
-/// (`allow_http()` is needed to reach loopback without TLS; the production
-/// `new()` client shares the redirect policy and address handling, so an
+/// (`allow_http` is needed to reach loopback without TLS; the production
+/// client shares the redirect policy and address handling, so an
 /// `https` first hop redirecting to `http://169.254.169.254/…` is followed.)
-#[test]
-fn w6_5_discovery_fetch_refuses_redirects_and_private_hosts() {
-    use browserid_core::discovery::SupportDocumentFetcher;
+#[tokio::test]
+async fn w6_5_discovery_fetch_refuses_redirects_and_private_hosts() {
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
@@ -476,7 +474,7 @@ fn w6_5_discovery_fetch_refuses_redirects_and_private_hosts() {
         format!("HTTP/1.1 302 Found\r\nLocation: http://{hop_addr}/internal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
     });
 
-    let r = browserid_verifier::HttpFetcher::allow_http().fetch(&front_addr.to_string());
+    let r = browserid_verifier::fetch::fetch_support_document(&front_addr.to_string(), None, true).await;
     assert!(
         r.is_err(),
         "discovery followed a redirect to another host and accepted its document: {:?}",

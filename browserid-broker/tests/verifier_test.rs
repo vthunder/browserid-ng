@@ -102,7 +102,7 @@ use browserid_core::device::{
     AccessCert as DAccessCert, DeviceCert, Holder, HolderMatcher, Purpose, Warrant as DWarrant,
 };
 use browserid_core::{StatusListToken, StatusRef};
-use std::sync::RwLock;
+use browserid_verifier::StatusLists;
 
 const OWN_STATUS_URI: &str = "https://broker.example.com/.well-known/browserid-status";
 
@@ -160,7 +160,7 @@ async fn verify_access_primary_conformance_okay() {
     let idp = KeyPair::generate();
     let disc = MockDiscoverer::new(idp.public_key()).with_primary("sandmill.org", idp.public_key());
     let pres = device_presentation("sandmill.org", "sandmill.org", "danmills@sandmill.org", "https://mingo.place", &idp);
-    let cache = RwLock::new(HashMap::new());
+    let cache = StatusLists::new();
     let r = verify_access_with_dns(&pres, "https://mingo.place", &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
     assert_eq!(r.status, "okay", "{:?}", r);
     assert_eq!(r.email.as_deref(), Some("danmills@sandmill.org"));
@@ -176,7 +176,7 @@ async fn verify_access_rejects_config_cert_from_rogue_idp() {
     let idp = KeyPair::generate();
     let disc = MockDiscoverer::new(idp.public_key()).with_primary("sandmill.org", idp.public_key());
     let pres = device_presentation("sandmill.org", "evil.example", "danmills@sandmill.org", "https://mingo.place", &idp);
-    let cache = RwLock::new(HashMap::new());
+    let cache = StatusLists::new();
     let r = verify_access_with_dns(&pres, "https://mingo.place", &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
     assert_eq!(r.status, "failure");
 }
@@ -189,7 +189,7 @@ async fn verify_access_rejects_fallback_issuer_for_primary_domain() {
     let disc = MockDiscoverer::new(fallback.public_key()).with_primary("sandmill.org", idp.public_key());
     // Present certs issued by the FALLBACK for a sandmill.org identity.
     let pres = device_presentation(BROKER, BROKER, "danmills@sandmill.org", "https://mingo.place", &fallback);
-    let cache = RwLock::new(HashMap::new());
+    let cache = StatusLists::new();
     let r = verify_access_with_dns(&pres, "https://mingo.place", &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
     assert_eq!(r.status, "failure", "fallback must not vouch for a primary domain: {:?}", r);
 }
@@ -250,7 +250,7 @@ async fn verify_access_accepts_cross_issuer_on_behalf_of() {
         "danmills.bsky.social@bsky.browserid.me", "bsky.browserid.me", &grantor_idp,
         "https://bsky.browserid.me",
     );
-    let cache = RwLock::new(HashMap::new());
+    let cache = StatusLists::new();
     let r = verify_access_with_dns(&pres, "https://bsky.browserid.me", &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
     assert_eq!(r.status, "okay", "{:?}", r);
     // The attributed identity is the GRANTOR; the acting one is the grantee.
@@ -280,7 +280,7 @@ async fn verify_access_rejects_cross_issuer_with_rogue_grantor_idp() {
         "danmills.bsky.social@bsky.browserid.me", "bsky.browserid.me", &rogue,
         "https://bsky.browserid.me",
     );
-    let cache = RwLock::new(HashMap::new());
+    let cache = StatusLists::new();
     let r = verify_access_with_dns(&pres, "https://bsky.browserid.me", &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
     assert_eq!(r.status, "failure", "a config cert not signed by the grantor's real IdP must fail: {:?}", r);
 }
@@ -307,7 +307,7 @@ async fn verify_access_rejects_revoked_own_credential() {
         "sandmill.org", "sandmill.org", "danmills@sandmill.org", "https://mingo.place", &idp,
         Some(StatusRef { uri: OWN_STATUS_URI.into(), idx: 7 }),
     );
-    let cache = RwLock::new(HashMap::new());
+    let cache = StatusLists::new();
     let revoked_7 = |idx: u64| -> Result<bool, String> { Ok(idx == 7) };
     let r = verify_access_with_dns(&pres, "https://mingo.place", &disc, &[BROKER.to_string()], status_ctx!(&cache, &revoked_7)).await;
     assert_eq!(r.status, "failure", "{:?}", r);
@@ -325,7 +325,7 @@ async fn verify_access_rejects_primary_cert_pointing_at_the_brokers_list() {
         "sandmill.org", "sandmill.org", "danmills@sandmill.org", "https://mingo.place", &idp,
         Some(StatusRef { uri: OWN_STATUS_URI.into(), idx: 7 }),
     );
-    let cache = RwLock::new(HashMap::new());
+    let cache = StatusLists::new();
     let r = verify_access_with_dns(&pres, "https://mingo.place", &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
     assert_eq!(r.status, "failure", "{:?}", r);
     assert!(r.reason.as_deref().unwrap_or("").contains("status.uri host is not its issuer 'sandmill.org'"), "{:?}", r);
@@ -338,7 +338,7 @@ async fn verify_access_own_store_error_fails_closed() {
         "sandmill.org", "sandmill.org", "danmills@sandmill.org", "https://mingo.place", &idp,
         Some(StatusRef { uri: OWN_STATUS_URI.into(), idx: 7 }),
     );
-    let cache = RwLock::new(HashMap::new());
+    let cache = StatusLists::new();
     let broken = |_: u64| -> Result<bool, String> { Err("db down".into()) };
     let r = verify_access_with_dns(&pres, "https://mingo.place", &disc, &[BROKER.to_string()], status_ctx!(&cache, &broken)).await;
     assert_eq!(r.status, "failure", "store error must fail closed: {:?}", r);
@@ -353,7 +353,7 @@ async fn verify_access_rejects_unreachable_foreign_status() {
         "sandmill.org", "sandmill.org", "danmills@sandmill.org", "https://mingo.place", &idp,
         Some(StatusRef { uri: "http://127.0.0.1:9/.well-known/browserid-status".into(), idx: 0 }),
     );
-    let cache = RwLock::new(HashMap::new());
+    let cache = StatusLists::new();
     let r = verify_access_with_dns(&pres, "https://mingo.place", &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
     assert_eq!(r.status, "failure", "{:?}", r);
     assert!(r.reason.as_deref().unwrap_or("").contains("fail-closed"), "{:?}", r);
@@ -371,7 +371,7 @@ async fn failed_foreign_status_fetch_is_negative_cached() {
         "sandmill.org", "sandmill.org", "danmills@sandmill.org", "https://mingo.place", &idp,
         Some(StatusRef { uri: "http://127.0.0.1:9/.well-known/browserid-status-negcache".into(), idx: 0 }),
     );
-    let cache = RwLock::new(HashMap::new());
+    let cache = StatusLists::new();
     let r = verify_access_with_dns(&pres, "https://mingo.place", &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
     assert_eq!(r.status, "failure", "{:?}", r);
     assert!(!r.reason.as_deref().unwrap_or("").contains("cached failure"), "first miss must be a live fetch: {:?}", r);
@@ -411,13 +411,13 @@ async fn verify_access_checks_foreign_status_list() {
         .with_serving_host("sandmill.org", &authority)
         .with_primary(&authority, authority_key.public_key());
 
-    let cache = RwLock::new(HashMap::new());
+    let cache = StatusLists::new();
     let r = verify_access_with_dns(&make_pres(3, &authority), "https://mingo.place", &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
     assert_eq!(r.status, "failure", "revoked foreign bit must reject: {:?}", r);
 
     let r = verify_access_with_dns(&make_pres(5, &authority), "https://mingo.place", &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
     assert_eq!(r.status, "okay", "clear foreign bit must pass (and cache): {:?}", r);
-    assert!(cache.read().unwrap().len() == 1, "verified foreign list is cached");
+    assert!(cache.len() == 1, "verified foreign list is cached");
 }
 
 #[tokio::test]
@@ -447,7 +447,7 @@ async fn verify_access_rejects_foreign_list_from_non_authoritative_signer() {
         "sandmill.org", "sandmill.org", "danmills@sandmill.org", "https://mingo.place", &idp,
         Some(StatusRef { uri, idx: 0 }),
     );
-    let cache = RwLock::new(HashMap::new());
+    let cache = StatusLists::new();
     let r = verify_access_with_dns(&pres, "https://mingo.place", &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
     assert_eq!(r.status, "failure", "non-authoritative signer must reject: {:?}", r);
     assert!(r.reason.as_deref().unwrap_or("").contains("non-authoritative"), "{:?}", r);
@@ -492,7 +492,7 @@ async fn validate_record_conformance_okay() {
         .with_primary("sandmill.org", idp.public_key())
         .with_serving_host("sandmill.org", "broker.example.com");
     let rec = connection_record("sandmill.org", "danmills@sandmill.org", "https://gate.dan.dev/notes", &idp, 168);
-    let cache = RwLock::new(HashMap::new());
+    let cache = StatusLists::new();
     let r = validate_record_with_dns(&rec, "https://gate.dan.dev/notes", &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
     assert_eq!(r.status, "okay", "{:?}", r);
     assert_eq!(r.grantor.as_deref(), Some("danmills@sandmill.org"));
@@ -511,7 +511,7 @@ async fn validate_record_rejects_wrong_audience() {
         .with_primary("sandmill.org", idp.public_key())
         .with_serving_host("sandmill.org", "broker.example.com");
     let rec = connection_record("sandmill.org", "danmills@sandmill.org", "https://gate.dan.dev/notes", &idp, 168);
-    let cache = RwLock::new(HashMap::new());
+    let cache = StatusLists::new();
     let r = validate_record_with_dns(&rec, "https://other.example", &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
     assert_eq!(r.status, "failure");
 }
@@ -522,7 +522,7 @@ async fn validate_record_rejects_nonauthoritative_issuer() {
     let idp = KeyPair::generate();
     let disc = MockDiscoverer::new(idp.public_key()).with_primary("sandmill.org", idp.public_key());
     let rec = connection_record("evil.example", "danmills@sandmill.org", "https://gate.dan.dev/notes", &idp, 168);
-    let cache = RwLock::new(HashMap::new());
+    let cache = StatusLists::new();
     let r = validate_record_with_dns(&rec, "https://gate.dan.dev/notes", &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
     assert_eq!(r.status, "failure", "{:?}", r);
 }
@@ -537,14 +537,14 @@ async fn validate_record_status_is_fail_closed() {
 
     // Revoked bit set → reject.
     fn revoked_168(idx: u64) -> Result<bool, String> { Ok(idx == 168) }
-    let cache = RwLock::new(HashMap::new());
+    let cache = StatusLists::new();
     let r = validate_record_with_dns(&rec, "https://gate.dan.dev/notes", &disc, &[BROKER.to_string()], status_ctx!(&cache, &revoked_168)).await;
     assert_eq!(r.status, "failure");
     assert!(r.reason.as_deref().unwrap_or("").contains("revoked"), "{:?}", r.reason);
 
     // Uncheckable status → reject (cannot prove unrevoked).
     fn broken(_idx: u64) -> Result<bool, String> { Err("store down".into()) }
-    let cache = RwLock::new(HashMap::new());
+    let cache = StatusLists::new();
     let r = validate_record_with_dns(&rec, "https://gate.dan.dev/notes", &disc, &[BROKER.to_string()], status_ctx!(&cache, &broken)).await;
     assert_eq!(r.status, "failure");
     assert!(r.reason.as_deref().unwrap_or("").contains("fail-closed"), "{:?}", r.reason);
@@ -566,7 +566,7 @@ async fn validate_record_accepts_v1_as_holder_binding() {
         "https://gate.dan.dev/notes", vec!["login".into()], Duration::days(90), &config_key, None,
     ).unwrap();
     let rec = format!("{}~{}", warrant.encoded(), config_cert.encoded());
-    let cache = RwLock::new(HashMap::new());
+    let cache = StatusLists::new();
     let r = validate_record_with_dns(&rec, "https://gate.dan.dev/notes", &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
     assert_eq!(r.status, "okay", "{:?}", r);
     assert!(matches!(r.binding.as_ref().map(|b| b.entries()), Some([Binding::Holder { .. }])), "{:?}", r.binding);
@@ -576,7 +576,7 @@ async fn validate_record_accepts_v1_as_holder_binding() {
 async fn validate_record_rejects_garbage_shapes() {
     let idp = KeyPair::generate();
     let disc = MockDiscoverer::new(idp.public_key()).with_primary("sandmill.org", idp.public_key());
-    let cache = RwLock::new(HashMap::new());
+    let cache = StatusLists::new();
     for bad in ["", "one-object", "a~b~c"] {
         let r = validate_record_with_dns(bad, "https://gate.dan.dev/notes", &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
         assert_eq!(r.status, "failure", "shape '{bad}' must reject");
@@ -655,7 +655,7 @@ mod managed_agents {
         let broker = KeyPair::generate();
         let disc = MockDiscoverer::new(broker.public_key());
         let pres = chain(&broker, BROKER, &broker, &broker);
-        let cache = RwLock::new(HashMap::new());
+        let cache = StatusLists::new();
         let r = verify_access_with_dns(&pres, RP, &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
         assert_eq!(r.status, "okay", "{:?}", r);
         // The `/verify` response body, whole.
@@ -688,7 +688,7 @@ mod managed_agents {
         let broker = KeyPair::generate();
         let disc = MockDiscoverer::new(broker.public_key());
         let pres = device_presentation_with_status(BROKER, BROKER, "alice@example.com", RP, &broker, Some(own(ACCESS_IDX)));
-        let cache = RwLock::new(HashMap::new());
+        let cache = StatusLists::new();
         let r = verify_access_with_dns(&pres, RP, &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
         assert_eq!(
             serde_json::to_value(&r).unwrap(),
@@ -710,7 +710,7 @@ mod managed_agents {
         let broker = KeyPair::generate();
         let disc = MockDiscoverer::new(broker.public_key());
         let pres = chain(&broker, BROKER, &broker, &broker);
-        let cache = RwLock::new(HashMap::new());
+        let cache = StatusLists::new();
         for (idx, reason) in [
             (ACCESS_IDX, "access cert revoked"),
             (MANAGER_CERT_IDX, "manager config cert revoked"),
@@ -734,14 +734,14 @@ mod managed_agents {
     async fn unresolvable_manager_issuer_refuses() {
         let broker = KeyPair::generate();
         let manager_idp = KeyPair::generate();
-        let cache = RwLock::new(HashMap::new());
+        let cache = StatusLists::new();
         let pres = chain(&broker, "manager.example", &manager_idp, &broker);
 
         // manager.example is the manager's own primary: in order. (Its list
         // is seeded as after one authenticated fetch.)
         let uri = "https://manager.example/.well-known/browserid-status";
         let list = browserid_core::StatusList::from_revoked([], 16);
-        cache.write().unwrap().insert(
+        cache.insert(
             uri.to_string(),
             StatusListToken::create("manager.example", uri, &list, &manager_idp).unwrap(),
         );
@@ -767,19 +767,16 @@ mod managed_agents {
     #[tokio::test]
     async fn unresolvable_registry_host_refuses() {
         let broker = KeyPair::generate();
-        let cache = RwLock::new(HashMap::new());
+        let cache = StatusLists::new();
         let pres = chain(&broker, BROKER, &broker, &broker);
 
-        // The registry host fails DNSSEC validation. (The three parties'
-        // domains have no primary and still resolve to the fallback's key,
-        // so the registry lookup is the one that fails.)
+        // The registry host fails DNSSEC validation. It is also the fallback
+        // that vouches for the three parties, so that is where it is found
+        // out. (browserid-rp's tests have a registry of its own.)
         let disc = MockDiscoverer::new(broker.public_key()).with_bogus(BROKER);
         let r = verify_access_with_dns(&pres, RP, &disc, &[BROKER.to_string()], status_ctx!(&cache, &never_revoked)).await;
         assert_eq!(r.status, "failure", "{:?}", r);
-        assert!(
-            r.reason.as_deref().unwrap().starts_with("registration: the registry at https://broker.example.com/.well-known/browserid-status did not resolve"),
-            "{:?}", r
-        );
+        assert!(r.reason.as_deref().unwrap().starts_with("fallback discovery failed"), "{:?}", r);
 
         // A registration signed by anyone but the registry refuses.
         let stranger = KeyPair::generate();

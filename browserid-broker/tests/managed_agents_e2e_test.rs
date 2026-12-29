@@ -25,8 +25,7 @@
 
 mod common;
 
-use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use browserid_agent::manager::{Manager, RecordRequest};
 use browserid_agent::{AgentError, DeviceAgent, DeviceCredential};
@@ -325,7 +324,7 @@ macro_rules! audience_ctx {
 
 async fn verify(l: &Live, presentation: &str) -> Result<VerifiedChain, String> {
     let disc = Pinned { broker: l.domain.clone(), key: l.idp.clone() };
-    let cache = RwLock::new(HashMap::new());
+    let cache = browserid_verifier::StatusLists::new();
     verify_chain_core(presentation, AUD, &disc, &[l.domain.clone()], audience_ctx!(&cache)).await
 }
 
@@ -486,7 +485,7 @@ async fn an_agent_acts_for_its_owner_until_the_owner_cuts_it_off() {
 
     // The hosted entry point reports the same.
     let disc = Pinned { broker: l.domain.clone(), key: l.idp.clone() };
-    let cache = RwLock::new(HashMap::new());
+    let cache = browserid_verifier::StatusLists::new();
     let r = verify_access_with_dns(&presentation, AUD, &disc, &[l.domain.clone()], audience_ctx!(&cache)).await;
     assert_eq!(r.status, "okay", "{:?}", r.reason);
     assert_eq!(r.email.as_deref(), Some(OWNER));
@@ -515,7 +514,7 @@ async fn an_agent_acts_for_its_owner_until_the_owner_cuts_it_off() {
     for p in [&presentation, &fresh] {
         assert_eq!(verify(l, p).await.unwrap_err(), "registration revoked");
     }
-    let r = verify_access_with_dns(&fresh, AUD, &disc, &[l.domain.clone()], audience_ctx!(&RwLock::new(HashMap::new()))).await;
+    let r = verify_access_with_dns(&fresh, AUD, &disc, &[l.domain.clone()], audience_ctx!(&browserid_verifier::StatusLists::new())).await;
     assert_eq!((r.status.as_str(), r.reason.as_deref()), ("failure", Some("registration revoked")));
     assert_eq!(w.agent_row(&a.email).await["revoked"], true);
 }

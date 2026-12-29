@@ -126,7 +126,7 @@ async fn fedcm_mints_verifiable_assertion() {
     // THE proof: the token verifies through the UNCHANGED RP verifier path
     // (verify_assertion_with_dns + accepted_fallbacks), yielding the right email.
     let disc = BrokerFallback { key: broker_pub.clone() };
-    let cache = std::sync::RwLock::new(std::collections::HashMap::new());
+    let cache = browserid_verifier::StatusLists::new();
     let ok =
         verify_access_with_dns(&token, AUDIENCE, &disc, &[BROKER.to_string()], own_status_ctx!(&cache))
             .await;

@@ -70,6 +70,12 @@ pub struct StatusRef {
     pub idx: u64,
 }
 
+/// How many indices past the highest one given out a publisher should size
+/// its list for. A verifier refuses an index its copy of the list does not
+/// reach, and that copy may be some minutes old: the headroom covers what is
+/// given out meanwhile.
+pub const STATUS_LIST_HEADROOM: u64 = 1024;
+
 /// A revocation bitmap: 1 bit per index, LSB-first within each byte.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StatusList {
@@ -116,6 +122,14 @@ impl StatusList {
         Ok(())
     }
 
+    /// Whether the list has an entry for `idx`. A list says nothing about an
+    /// index past its end: a verifier must not read that as "not revoked".
+    pub fn covers(&self, idx: u64) -> bool {
+        idx / 8 < self.bytes.len() as u64
+    }
+
+    /// Whether `idx` is marked. `false` also past the end of the list: ask
+    /// [`Self::covers`] first.
     pub fn is_revoked(&self, idx: u64) -> bool {
         let byte = (idx / 8) as usize;
         self.bytes
@@ -156,6 +170,10 @@ impl StatusList {
             .map_err(|e| invalid(format!("decompress: {e}")))?;
         if bytes.len() > STATUS_LIST_MAX_BYTES {
             return Err(invalid("status list too large"));
+        }
+        // The buffer was sized by a guess; most lists need far less.
+        if bytes.len() < bytes.capacity() / 8 {
+            bytes.shrink_to_fit();
         }
         Ok(Self { bytes })
     }
@@ -285,8 +303,21 @@ impl StatusListToken {
         }
     }
 
+    /// Whether `idx` is marked. `false` also past the end of the list: a
+    /// verifier uses [`Self::revoked`].
     pub fn is_revoked(&self, idx: u64) -> bool {
         self.list.is_revoked(idx)
+    }
+
+    /// Whether `idx` is revoked, or `None` if the list does not reach that
+    /// far, which proves nothing.
+    pub fn revoked(&self, idx: u64) -> Option<bool> {
+        self.list.covers(idx).then(|| self.list.is_revoked(idx))
+    }
+
+    /// About how many bytes of memory the token takes.
+    pub fn footprint(&self) -> usize {
+        self.encoded.capacity() + self.claims.status_list.lst.capacity() + self.list.bytes.capacity() + 512
     }
 
     pub fn claims(&self) -> &StatusListClaims {
@@ -308,8 +339,9 @@ mod tests {
         let list = StatusList::from_revoked([0, 7, 8, 300], 1000);
         assert!(list.is_revoked(0) && list.is_revoked(7) && list.is_revoked(8) && list.is_revoked(300));
         assert!(!list.is_revoked(1) && !list.is_revoked(299) && !list.is_revoked(301));
-        // Out of range reads as valid, never panics.
+        // Past the end nothing is said, and nothing panics.
         assert!(!list.is_revoked(1_000_000));
+        assert!(list.covers(1000) && !list.covers(1_000_000) && !list.covers(u64::MAX));
 
         let decoded = StatusList::decode(&list.encode().unwrap()).unwrap();
         assert_eq!(decoded, list);

@@ -1150,7 +1150,20 @@ carries:
   addresses, bounded time and size, and the list's own time bounds (§6.1:
   `iat ≤ now + skew`, `now ≤ iat + ttl`, no uncapped grace). Any failure is
   "cannot prove unrevoked" (below).
-- Verifiers SHOULD fetch and cache the list (reference cache: 5 minutes) and
+- **What a `uri` may be.** An `https` URL of at most 2048 bytes, on the
+  default port, with no user, query or fragment. A verifier rejects any other
+  without fetching it: whoever makes a presentation chooses its addresses,
+  and each one is a request from the verifier's host and a list it keeps. For
+  the same reason a verifier checks every signature it has the keys for
+  before it fetches anything, and bounds how many lists it keeps per
+  authority (reference: 4) and in all, by their size.
+- **An `idx` past the end of the list** proves nothing: reject. An authority
+  therefore publishes lists that reach well past its last allocated index
+  (reference: 1024 entries), so that what it issues now is covered by a list
+  a verifier already holds. A verifier SHOULD fetch the list again if the one
+  it holds is too short.
+- Verifiers SHOULD fetch and cache the list (reference cache: 5 minutes,
+  counted from its `iat` or from the fetch, whichever is earlier) and
   treat a set bit as **revoked → reject**. Fetching the whole list reveals
   nothing about which subject is being checked (no OCSP-style privacy leak).
 - All three checks are **fail-closed**: if a status list is unreachable the

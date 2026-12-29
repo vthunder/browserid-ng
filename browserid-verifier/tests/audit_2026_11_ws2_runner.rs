@@ -23,11 +23,10 @@
 //! Report: docs/security-audit-2026-11-ws2-conformance.md.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::RwLock;
 
 use browserid_core::discovery::SupportDocument;
 use browserid_core::{KeyPair, PublicKey, StatusList, StatusListToken};
-use browserid_verifier::{validate_record_with_dns, verify_access_with_dns, Discoverer, FallbackResult, StatusCtx, VerifierError};
+use browserid_verifier::{validate_record_with_dns, verify_access_with_dns, Discoverer, FallbackResult, StatusCtx, StatusLists, VerifierError};
 use serde_json::{json, Value};
 
 /// Vectors the hosted verifier gets wrong today, with the finding each pins.
@@ -137,7 +136,7 @@ async fn hosted_conformance_vectors() {
 
     // Pre-seed every non-own list as a verified, fresh foreign token signed by
     // its issuer's deterministic key (seed byte from the environment).
-    let cache: RwLock<HashMap<String, StatusListToken>> = RwLock::new(HashMap::new());
+    let cache: StatusLists = StatusLists::new();
     for (uri, l) in e["status_lists"].as_object().unwrap() {
         if *uri == own_uri {
             continue;
@@ -148,7 +147,7 @@ async fn hosted_conformance_vectors() {
         let key = KeyPair::from_seed(&[seed; 32]).unwrap();
         let list = StatusList::from_revoked(revoked[uri].iter().copied(), 1024);
         let tok = StatusListToken::create(issuer, uri, &list, &key).unwrap();
-        cache.write().unwrap().insert(uri.clone(), tok);
+        cache.insert(uri.clone(), tok);
     }
     let is_own_revoked = move |idx: u64| -> Result<bool, String> { Ok(own_revoked.contains(&idx)) };
     let ctx = || StatusCtx { own_uri: own_uri.clone(), is_own_revoked: &is_own_revoked, cache: &cache, allow_private_hosts: false };

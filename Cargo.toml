@@ -48,6 +48,7 @@ reqwest = { version = "0.12", features = ["json", "blocking"] }
 
 # DNS / DNSSEC
 hickory-client = { version = "0.25", features = ["tls-ring"] }
+hickory-resolver = { version = "0.26.2", default-features = false, features = ["system-config", "tokio"] }
 # TLS for DNS-over-TLS (versions must match hickory-proto 0.25's rustls dependency)
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 webpki-roots = "0.26"

@@ -2,40 +2,11 @@
 //!
 //! Tries DNS with DNSSEC first, falls back to broker if needed.
 
-use browserid_core::{
-    discovery::{SupportDocument, SupportDocumentFetcher},
-    DnssecStatus,
-};
+use browserid_core::{discovery::SupportDocument, DnssecStatus};
 
 use browserid_dnssec::DnsFetcher;
 use crate::error::VerifierError;
-use crate::verify::HttpFetcher;
-
-/// Wrapper to run sync HTTP fetch in a blocking task
-async fn fetch_blocking(host: &str, issuer: Option<&str>) -> Result<SupportDocument, VerifierError> {
-    let host = host.to_string();
-    let issuer = issuer.map(str::to_string);
-
-    // Run in blocking task since reqwest::blocking::Client isn't Send
-    let result = tokio::task::spawn_blocking(move || {
-        let fetcher = HttpFetcher::new();
-        fetcher.fetch_for(&host, issuer.as_deref())
-    })
-    .await
-    .map_err(|e| VerifierError::Discovery(format!("Blocking task failed: {}", e)))?;
-
-    result.map_err(|e| VerifierError::Discovery(format!("HTTP fetch failed: {}", e)))
-}
-
-/// Dev-only: fetch a support document allowing plain HTTP (for a localhost
-/// broker with no TLS/DNSSEC). Never used for a non-localhost domain.
-async fn fetch_blocking_http(host: &str) -> Result<SupportDocument, VerifierError> {
-    let host = host.to_string();
-    let result = tokio::task::spawn_blocking(move || HttpFetcher::allow_http().fetch(&host))
-        .await
-        .map_err(|e| VerifierError::Discovery(format!("Blocking task failed: {}", e)))?;
-    result.map_err(|e| VerifierError::Discovery(format!("HTTP fetch failed: {}", e)))
-}
+use crate::fetch::fetch_support_document;
 
 /// Discovery result including the authoritative domain
 #[derive(Clone)]
@@ -55,16 +26,38 @@ pub struct FallbackResult {
     pub expires: Option<u64>,
 }
 
+/// What a domain says about itself.
+#[derive(Clone)]
+pub struct OwnRecord {
+    /// Its own issuer, or `None` if it provably has none.
+    pub found: Option<FallbackResult>,
+    /// As [`FallbackResult::expires`].
+    pub expires: Option<u64>,
+}
+
 /// Resolves the authoritative BrowserID support for an email domain.
 ///
 /// Abstracted so the verifier can be exercised with a mock in tests without a
 /// live DNS/HTTP round-trip. Production uses [`FallbackFetcher`].
-pub trait Discoverer {
+pub trait Discoverer: Sync {
     /// Discover the authoritative support document for `domain`.
     fn discover(
         &self,
         domain: &str,
     ) -> impl std::future::Future<Output = Result<FallbackResult, VerifierError>> + Send;
+
+    /// Whether `domain` has an issuer of its own, and which. Cheaper than
+    /// [`Self::discover`] where that would go on to look the fallback up.
+    fn discover_own(
+        &self,
+        domain: &str,
+    ) -> impl std::future::Future<Output = Result<OwnRecord, VerifierError>> + Send {
+        async move {
+            let found = self.discover(domain).await?;
+            let expires = found.expires;
+            Ok(OwnRecord { found: found.is_primary.then_some(found), expires })
+        }
+    }
 }
 
 /// Fetcher that tries DNS first, falls back to broker
@@ -113,41 +106,41 @@ impl FallbackFetcher {
     /// paths); the trusted key is always the DNSSEC-validated one. There is no
     /// path by which a key served solely via `.well-known` is trusted.
     pub async fn discover(&self, domain: &str) -> Result<FallbackResult, VerifierError> {
-        let dns_result = self.dns_fetcher.lookup(domain).await;
-        let expires = dns_result.expires;
-
-        match dns_result.dnssec_status {
-            DnssecStatus::Secure => {
-                if let Some(record) = dns_result.record {
-                    // Primary IdP: identity key comes from the DNSSEC record.
-                    let serving_host = record.host.clone();
-                    let doc = resolve_with_dnssec_key(domain, record).await?;
-                    Ok(FallbackResult {
-                        document: doc,
-                        authoritative_domain: domain.to_string(),
-                        is_primary: true,
-                        serving_host,
-                        expires,
-                    })
-                } else {
-                    // DNSSEC-validated NXDOMAIN - fall back to broker. Good
-                    // while both the denial and the broker's record are.
-                    let mut found = self.fallback_to_broker().await?;
-                    found.expires = found.expires.zip(expires).map(|(a, b)| a.min(b));
-                    Ok(found)
-                }
-            }
-            DnssecStatus::Insecure => {
-                // No DNSSEC - fall back to broker
-                self.fallback_to_broker().await
-            }
-            DnssecStatus::Bogus => {
-                // DNSSEC validation failed - reject
-                Err(VerifierError::DnssecValidationFailed {
-                    domain: domain.to_string(),
-                })
+        if self.dev_local_broker && domain == self.trusted_broker {
+            return self.fallback_to_broker().await;
+        }
+        let own = self.discover_own(domain).await?;
+        match own.found {
+            Some(found) => Ok(found),
+            None => {
+                let mut found = self.fallback_to_broker().await?;
+                // Good while both the denial and the broker's record are.
+                found.expires = found.expires.zip(own.expires).map(|(a, b)| a.min(b));
+                Ok(found)
             }
         }
+    }
+
+    /// `domain`'s own record, without asking about the broker.
+    pub async fn discover_own(&self, domain: &str) -> Result<OwnRecord, VerifierError> {
+        let dns_result = self.dns_fetcher.lookup(domain).await;
+        let expires = dns_result.expires;
+        let found = match dns_result.dnssec_status {
+            DnssecStatus::Secure => match dns_result.record {
+                Some(record) => {
+                    // Primary IdP: identity key comes from the DNSSEC record.
+                    let serving_host = record.host.clone();
+                    let document = resolve_with_dnssec_key(domain, record).await?;
+                    Some(FallbackResult { document, authoritative_domain: domain.to_string(), is_primary: true, serving_host, expires })
+                }
+                // DNSSEC-validated NXDOMAIN.
+                None => None,
+            },
+            DnssecStatus::Insecure => None,
+            // DNSSEC validation failed - reject
+            DnssecStatus::Bogus => return Err(VerifierError::DnssecValidationFailed { domain: domain.to_string() }),
+        };
+        Ok(OwnRecord { found, expires })
     }
 
     /// Fall back to the trusted broker. The broker's identity key is resolved
@@ -162,7 +155,7 @@ impl FallbackFetcher {
             // offline dev box must not depend on reaching the resolver at all.
             // Trust the key the local broker serves at `.well-known/browserid`.
             // Scoped to localhost/127.*, never a real domain.
-            let doc = fetch_blocking_http(&broker).await?;
+            let doc = document(&broker, None, true).await?;
             let keys = browserid_core::IssuerKeys::new(doc.keys.clone()).map_err(|e| {
                 VerifierError::Discovery(format!("local dev broker '{broker}' serves no usable key: {e}"))
             })?;
@@ -205,6 +198,11 @@ impl FallbackFetcher {
     }
 }
 
+/// `allow_http`: dev only, for a localhost broker with no TLS or DNSSEC.
+async fn document(host: &str, issuer: Option<&str>, allow_http: bool) -> Result<SupportDocument, VerifierError> {
+    fetch_support_document(host, issuer, allow_http).await.map_err(|e| VerifierError::Discovery(format!("support document of {host}: {e}")))
+}
+
 /// Fetch `.well-known/browserid` from the record's host and keep the keys
 /// the authenticated record vouches for (§3.2 step 5). No key kept is an
 /// error: trust is rooted in the record, never in what the host serves.
@@ -215,7 +213,7 @@ async fn resolve_with_dnssec_key(
     let host = record.well_known_host(domain);
     // A `host=` may serve many issuers: say which one this fetch is for.
     let issuer = record.host.as_ref().map(|_| domain);
-    let doc = fetch_blocking(host, issuer).await?;
+    let doc = document(host, issuer, false).await?;
     let keys = browserid_dnssec::issuer_keys(&record, &doc.keys).map_err(|e| {
         VerifierError::Discovery(format!("{host} serves no key that {domain}'s _browserid record vouches for: {e}"))
     })?;
@@ -228,5 +226,11 @@ impl Discoverer for FallbackFetcher {
         domain: &str,
     ) -> impl std::future::Future<Output = Result<FallbackResult, VerifierError>> + Send {
         FallbackFetcher::discover(self, domain)
+    }
+    fn discover_own(
+        &self,
+        domain: &str,
+    ) -> impl std::future::Future<Output = Result<OwnRecord, VerifierError>> + Send {
+        FallbackFetcher::discover_own(self, domain)
     }
 }

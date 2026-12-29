@@ -8,179 +8,14 @@
 
 use browserid_core::{
     chain::{StatusSubject, VerifiedChain},
-    discovery::{SupportDocument, SupportDocumentFetcher},
-    BindingSet, ChainPresentation, Error as CoreError, RecordBundle, Result as CoreResult, ScopeEntry,
-    StatusListToken, StatusRef,
+    BindingSet, ChainPresentation, IssuerKeys, RecordBundle, ScopeEntry, StatusListToken, StatusRef,
 };
-use reqwest::blocking::Client;
 use std::collections::HashMap;
-use std::sync::{OnceLock, RwLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
-
-/// HTTP-based support document fetcher.
-///
-/// The target host is the DNS record's `host=` value — chosen by whoever
-/// signs the domain — and the fetch runs on every verification of a
-/// primary-issued bundle, so it follows the SSRF rules of spec §6.3 (audit
-/// 2026-11 W6-5): no redirects, only globally routable addresses (checked
-/// after resolution, production client), a connect/read timeout and a
-/// capped body. `allow_http()` (localhost dev and tests) keeps the
-/// redirect and size rules but admits loopback.
-pub struct HttpFetcher {
-    client: Client,
-    require_https: bool,
-}
-
-/// Largest support document the fetcher reads.
-pub const SUPPORT_DOCUMENT_MAX_BYTES: usize = 64 * 1024;
-
-impl HttpFetcher {
-    fn client() -> Client {
-        Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(10))
-            .build()
-            .expect("Failed to create HTTP client")
-    }
-
-    /// Create a new HTTP fetcher
-    pub fn new() -> Self {
-        Self {
-            client: Self::client(),
-            require_https: true,
-        }
-    }
-
-    /// Create a fetcher that allows HTTP (for testing/local development)
-    pub fn allow_http() -> Self {
-        Self {
-            client: Self::client(),
-            require_https: false,
-        }
-    }
-
-    /// Production rule: every address the host resolves to is globally
-    /// routable. (Resolution happens again inside reqwest; pinning the
-    /// checked address into the connection is a future hardening, as for
-    /// `validate_status_url`.)
-    fn check_public(&self, domain: &str) -> CoreResult<()> {
-        if !self.require_https {
-            return Ok(());
-        }
-        let url = reqwest::Url::parse(&format!("https://{domain}/")).map_err(|e| CoreError::DiscoveryFailed {
-            domain: domain.to_string(),
-            reason: format!("bad host: {e}"),
-        })?;
-        let host = url.host_str().ok_or_else(|| CoreError::DiscoveryFailed {
-            domain: domain.to_string(),
-            reason: "no host".into(),
-        })?;
-        let port = url.port_or_known_default().unwrap_or(443);
-        let addrs: Vec<std::net::SocketAddr> = std::net::ToSocketAddrs::to_socket_addrs(&(host, port))
-            .map_err(|e| CoreError::DiscoveryFailed {
-                domain: domain.to_string(),
-                reason: format!("resolve: {e}"),
-            })?
-            .collect();
-        if addrs.is_empty() {
-            return Err(CoreError::DiscoveryFailed { domain: domain.to_string(), reason: "did not resolve".into() });
-        }
-        if addrs.iter().any(|a| !is_global_ip(a.ip())) {
-            return Err(CoreError::DiscoveryFailed {
-                domain: domain.to_string(),
-                reason: "host resolves to a non-global address".into(),
-            });
-        }
-        Ok(())
-    }
-}
-
-/// Read at most `SUPPORT_DOCUMENT_MAX_BYTES` of a response body.
-fn read_capped_blocking(mut response: reqwest::blocking::Response) -> std::io::Result<Vec<u8>> {
-    use std::io::Read;
-    let mut buf = Vec::new();
-    let mut limited = (&mut response).take(SUPPORT_DOCUMENT_MAX_BYTES as u64 + 1);
-    limited.read_to_end(&mut buf)?;
-    if buf.len() > SUPPORT_DOCUMENT_MAX_BYTES {
-        return Err(std::io::Error::other(format!("support document exceeds {SUPPORT_DOCUMENT_MAX_BYTES} bytes")));
-    }
-    Ok(buf)
-}
-
-impl SupportDocumentFetcher for HttpFetcher {
-    fn fetch(&self, domain: &str) -> CoreResult<SupportDocument> {
-        self.fetch_for(domain, None)
-    }
-}
-
-impl HttpFetcher {
-    /// Fetch the support document served at `domain`. When the document is
-    /// being fetched from a `host=` on behalf of another issuer, `issuer`
-    /// names that issuer (`?domain=<issuer>`), so a host that serves many
-    /// issuers can answer with that issuer's keys.
-    pub fn fetch_for(&self, domain: &str, issuer: Option<&str>) -> CoreResult<SupportDocument> {
-        self.check_public(domain)?;
-        let query = match issuer {
-            None => String::new(),
-            Some(i) if !i.is_empty() && i.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') => {
-                format!("?domain={}", i.to_ascii_lowercase())
-            }
-            Some(i) => {
-                return Err(CoreError::DiscoveryFailed { domain: domain.to_string(), reason: format!("bad issuer name {i:?}") })
-            }
-        };
-        // Try HTTPS first, then HTTP if allowed
-        let https_url = format!("https://{}/.well-known/browserid{}", domain, query);
-        let http_url = format!("http://{}/.well-known/browserid{}", domain, query);
-
-        let response = self.client.get(&https_url).send();
-
-        let response = match response {
-            Ok(r) if r.status().is_success() => r,
-            _ if !self.require_https => {
-                // Try HTTP as fallback
-                self.client.get(&http_url).send().map_err(|e| {
-                    CoreError::DiscoveryFailed {
-                        domain: domain.to_string(),
-                        reason: format!("HTTP request failed: {}", e),
-                    }
-                })?
-            }
-            Ok(r) => {
-                return Err(CoreError::DiscoveryFailed {
-                    domain: domain.to_string(),
-                    reason: format!("HTTP error: {}", r.status()),
-                });
-            }
-            Err(e) => {
-                return Err(CoreError::DiscoveryFailed {
-                    domain: domain.to_string(),
-                    reason: format!("HTTPS request failed: {}", e),
-                });
-            }
-        };
-
-        if !response.status().is_success() {
-            return Err(CoreError::DiscoveryFailed {
-                domain: domain.to_string(),
-                reason: format!("HTTP error: {}", response.status()),
-            });
-        }
-
-        let bytes = read_capped_blocking(response).map_err(|e| CoreError::DiscoveryFailed {
-            domain: domain.to_string(),
-            reason: format!("read failed: {}", e),
-        })?;
-        let doc: SupportDocument = serde_json::from_slice(&bytes).map_err(|e| CoreError::DiscoveryFailed {
-            domain: domain.to_string(),
-            reason: format!("Invalid JSON: {}", e),
-        })?;
-
-        Ok(doc)
-    }
-}
+use crate::fetch::{self, check_status_url, Failed};
+use crate::lists::{StatusLists, MAX_TTL_SECONDS};
 
 // ===========================================================================
 // Device-cert model verification (DC Phase 6) — the 4-object presentation
@@ -260,41 +95,14 @@ pub struct StatusCtx<'a> {
     pub own_uri: String,
     /// Authoritative local check: is `idx` revoked on our own list?
     pub is_own_revoked: &'a (dyn Fn(u64) -> Result<bool, String> + Send + Sync),
-    /// Cache of verified foreign list tokens, keyed by URI (see
-    /// `AppState::status_lists`)
-    pub cache: &'a RwLock<HashMap<String, StatusListToken>>,
+    /// Verified foreign lists, by address
+    pub cache: &'a StatusLists,
     /// Relax the SSRF guard on foreign status fetches (audit H1) to permit
     /// `http` and private/loopback hosts. MUST be `false` in production; set
     /// `true` only for localhost dev and tests, where status authorities are
     /// served on `127.0.0.1`.
     pub allow_private_hosts: bool,
 }
-
-pub fn status_http() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .timeout(Duration::from_secs(5))
-            // Do not follow redirects: a status URI is validated (below) before
-            // the request, and a redirect would let the target re-point the
-            // fetch at an internal host after the check (SSRF, audit H1).
-            .redirect(reqwest::redirect::Policy::none())
-            // Skip platform proxy detection — ~11s stall on macOS (bean 7g2q).
-            .no_proxy()
-            .build()
-            .expect("failed to build status HTTP client")
-    })
-}
-
-/// Ceiling on how long we honor a foreign issuer's status list, regardless of
-/// the `ttl` it declares (audit M3). Matches the reference 5-minute cache window.
-const MAX_FOREIGN_STATUS_TTL: i64 = 300;
-
-/// Cap on the number of foreign status lists cached at once (audit M4). The
-/// cache is keyed by an attacker-authored URI, so it must be bounded; at the cap
-/// we drop stale entries and, failing that, skip caching rather than grow without
-/// limit.
-const MAX_STATUS_CACHE_ENTRIES: usize = 1024;
 
 /// Max bytes read from a foreign status list before rejecting (audit H1/M4).
 /// A status list is a zlib-compressed, base64url bitstring; the decompressor is
@@ -303,101 +111,31 @@ const MAX_STATUS_CACHE_ENTRIES: usize = 1024;
 const MAX_STATUS_BODY: usize = 4 * 1024 * 1024;
 
 /// How long a FAILED foreign status fetch is remembered (audit M4 follow-up).
-/// Without this, a blackholed URI stalls every request for the full client
-/// timeout (5s) — unauthenticated amplification via `/verify` and
-/// `/guestbook`. Remembering the failure briefly turns repeats into instant
+/// Without this, an address that does not answer stalls every request for the
+/// full timeout. Remembering the failure briefly turns repeats into instant
 /// rejects; correctness is unchanged (fail-closed either way), only the stall
 /// goes. Short, so a recovering authority is retried quickly.
-const NEGATIVE_STATUS_TTL: Duration = Duration::from_secs(30);
+const FAILED_FOR: Duration = Duration::from_secs(30);
+/// The most of them. Each is an address of at most
+/// [`fetch::STATUS_URL_MAX`] bytes.
+const MOST_FAILED: usize = 1024;
 
-/// The negative cache itself: uri → (failed_at, reason). Process-wide (the
-/// failure of a URI is not per-AppState) and bounded like the positive cache —
-/// the key is attacker-authored.
-fn negative_status_cache() -> &'static RwLock<HashMap<String, (std::time::Instant, String)>> {
-    static CACHE: OnceLock<RwLock<HashMap<String, (std::time::Instant, String)>>> =
-        OnceLock::new();
-    CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+/// An address whose index lies past the end of the kept copy is read again
+/// at once, unless the copy is younger than this.
+const READ_AGAIN_AFTER: Duration = Duration::from_secs(2);
+
+/// Addresses that did not give a list a moment ago, for the whole process
+/// (whether an address answers does not depend on who asks).
+fn failed() -> &'static Mutex<HashMap<String, Instant>> {
+    static FAILED: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    FAILED.get_or_init(Mutex::default)
 }
 
-fn negative_status_record(uri: &str, reason: &str) {
-    let mut neg = negative_status_cache().write().unwrap();
-    if neg.len() >= MAX_STATUS_CACHE_ENTRIES && !neg.contains_key(uri) {
-        neg.retain(|_, (at, _)| at.elapsed() < NEGATIVE_STATUS_TTL);
-    }
-    if neg.len() < MAX_STATUS_CACHE_ENTRIES || neg.contains_key(uri) {
-        neg.insert(uri.to_string(), (std::time::Instant::now(), reason.to_string()));
-    }
-}
-
-/// SSRF guard (audit H1): a foreign status-list URI is attacker-authored (it
-/// rides in the certs of a self-minted bundle), so before fetching it we require
-/// `https` and reject any host that resolves to a non-global address
-/// (loopback / private / link-local / ULA / unspecified / multicast). Combined
-/// with the no-redirect client this stops a presentation from steering the
-/// verifier at cloud metadata endpoints or internal services.
-///
-/// Residual: resolution here and the client's own resolution are distinct
-/// lookups (a TOCTOU rebinding window). The no-redirect policy and the
-/// authenticated-issuer binding downstream bound the impact; pinning the checked
-/// IP into the connection would close it fully and is a future hardening.
-pub async fn validate_status_url(uri: &str, allow_private: bool) -> Result<(), String> {
-    if allow_private {
-        // Localhost dev / tests: status authorities run on 127.0.0.1 over http.
-        return Ok(());
-    }
-    let url = reqwest::Url::parse(uri).map_err(|e| format!("bad status uri '{uri}': {e}"))?;
-    if url.scheme() != "https" {
-        return Err(format!("status uri '{uri}' is not https"));
-    }
-    let host = url.host_str().ok_or_else(|| format!("status uri '{uri}' has no host"))?;
-    let port = url.port_or_known_default().unwrap_or(443);
-
-    // Resolve and require every resolved address to be globally routable.
-    let addrs = tokio::net::lookup_host((host, port))
-        .await
-        .map_err(|e| format!("resolve '{host}': {e}"))?;
-    let mut any = false;
-    for addr in addrs {
-        any = true;
-        if !is_global_ip(addr.ip()) {
-            return Err(format!("status host '{host}' resolves to non-global address {}", addr.ip()));
-        }
-    }
-    if !any {
-        return Err(format!("status host '{host}' did not resolve"));
-    }
-    Ok(())
-}
-
-/// Whether an IP is safe to fetch from — i.e. not loopback, private, link-local,
-/// unique-local, unspecified, or multicast. `std`'s `is_global` is unstable, so
-/// we enumerate the non-global ranges explicitly.
-fn is_global_ip(ip: std::net::IpAddr) -> bool {
-    match ip {
-        std::net::IpAddr::V4(v4) => {
-            !(v4.is_private()
-                || v4.is_loopback()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_broadcast()
-                || v4.is_documentation()
-                || v4.is_multicast()
-                // 100.64.0.0/10 carrier-grade NAT
-                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 0x40))
-        }
-        std::net::IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return is_global_ip(std::net::IpAddr::V4(v4));
-            }
-            let seg0 = v6.segments()[0];
-            !(v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_multicast()
-                // fc00::/7 unique-local
-                || (seg0 & 0xfe00) == 0xfc00
-                // fe80::/10 link-local
-                || (seg0 & 0xffc0) == 0xfe80)
-        }
+fn remember_failed(uri: &str) {
+    let mut failed = failed().lock().unwrap();
+    failed.retain(|_, at| at.elapsed() < FAILED_FOR);
+    if failed.len() < MOST_FAILED {
+        failed.insert(uri.to_string(), Instant::now());
     }
 }
 
@@ -485,19 +223,6 @@ async fn registry_keys(
     Ok(keys)
 }
 
-/// Read a response body into a String, rejecting once more than `max` bytes
-/// have arrived (streaming-safe — does not trust `Content-Length`).
-pub async fn read_capped(mut resp: reqwest::Response, max: usize) -> Result<String, String> {
-    let mut buf: Vec<u8> = Vec::new();
-    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
-        if buf.len() + chunk.len() > max {
-            return Err(format!("response exceeds {max} bytes"));
-        }
-        buf.extend_from_slice(&chunk);
-    }
-    String::from_utf8(buf).map_err(|e| e.to_string())
-}
-
 /// Fresh (cache-busting) foreign-status check, for the post-revocation
 /// confirmation path (browserid-ng-ft55): evict any cached list for the
 /// ref's uri first, so a just-flipped bit is never masked by a younger-
@@ -505,29 +230,36 @@ pub async fn read_capped(mut resp: reqwest::Response, max: usize) -> Result<Stri
 pub async fn check_foreign_status_fresh(
     r: &StatusRef,
     discoverer: &impl crate::discovery::Discoverer,
-    cache: &RwLock<HashMap<String, StatusListToken>>,
+    cache: &StatusLists,
     allow_private: bool,
 ) -> Result<bool, String> {
-    cache.write().unwrap().remove(&r.uri);
-    negative_status_cache().write().unwrap().remove(&r.uri);
+    cache.remove(&r.uri);
+    failed().lock().unwrap().remove(&r.uri);
     check_foreign_status(r, discoverer, cache, allow_private).await
 }
 
 /// Check a foreign status ref fail-closed: `Ok(revoked)`, or `Err` when the
 /// check cannot be made (which the caller MUST treat as a rejection).
-async fn check_foreign_status(
+///
+/// A list that does not reach the index proves nothing. The kept copy may
+/// just be older than the index, so it is read again first.
+pub async fn check_foreign_status(
     r: &StatusRef,
     discoverer: &impl crate::discovery::Discoverer,
-    cache: &RwLock<HashMap<String, StatusListToken>>,
+    cache: &StatusLists,
     allow_private: bool,
 ) -> Result<bool, String> {
-    let token = fetch_foreign_status_list(&r.uri, discoverer, cache, allow_private).await?;
-    Ok(token.is_revoked(r.idx))
+    let mut list = fetch_foreign_status_list(&r.uri, discoverer, cache, allow_private).await?;
+    if list.revoked(r.idx).is_none() && cache.get(&r.uri).is_some_and(|(_, fetched)| fetched.elapsed() >= READ_AGAIN_AFTER) {
+        cache.remove(&r.uri);
+        list = fetch_foreign_status_list(&r.uri, discoverer, cache, allow_private).await?;
+    }
+    list.revoked(r.idx).ok_or_else(|| "the status list does not reach this index".to_string())
 }
 
 /// Fetch the VERIFIED status list published at `uri`, serving from the cache
 /// while fresh. Every returned token has passed the full authority chain:
-/// SSRF-guarded fetch, issuer == URI host, signature under the issuer's
+/// guarded fetch, issuer == URI host, signature under the issuer's
 /// discovered key, freshness cap. Shared by the in-process revocation checks
 /// above and by `GET /status/proxy` (bean 6u70), which re-serves the token to
 /// RP pages — the verification is what keeps that endpoint from being an open
@@ -535,90 +267,55 @@ async fn check_foreign_status(
 pub async fn fetch_foreign_status_list(
     uri: &str,
     discoverer: &impl crate::discovery::Discoverer,
-    cache: &RwLock<HashMap<String, StatusListToken>>,
+    cache: &StatusLists,
     allow_private: bool,
-) -> Result<StatusListToken, String> {
-    // Fresh cached list → answer without network. (Scoped: the guard must not
-    // live across an await.)
-    {
-        let lists = cache.read().unwrap();
-        if let Some(tok) = lists.get(uri) {
-            if tok.is_fresh_capped(0, MAX_FOREIGN_STATUS_TTL) {
-                return Ok(tok.clone());
-            }
-        }
+) -> Result<Arc<StatusListToken>, String> {
+    let url = check_status_url(uri, allow_private).map_err(|e| format!("the status list's address is refused: {e}"))?;
+    if let Some((list, _)) = cache.get(uri) {
+        return Ok(list);
     }
-
     // Recently failed → refuse instantly instead of stalling on the network
     // again (audit M4 follow-up; still fail-closed).
-    {
-        let neg = negative_status_cache().read().unwrap();
-        if let Some((at, reason)) = neg.get(uri) {
-            if at.elapsed() < NEGATIVE_STATUS_TTL {
-                return Err(format!("{reason} (cached failure)"));
-            }
-        }
+    if failed().lock().unwrap().get(uri).is_some_and(|at| at.elapsed() < FAILED_FOR) {
+        return Err("the status list could not be read a moment ago (cached failure)".into());
     }
 
-    match fetch_foreign_status_list_uncached(uri, discoverer, cache, allow_private).await {
-        Ok(tok) => {
-            negative_status_cache().write().unwrap().remove(uri);
-            Ok(tok)
+    let refused = |e: Failed| {
+        if matches!(e, Failed::NoAnswer(_)) {
+            remember_failed(uri);
         }
-        Err(e) => {
-            negative_status_record(uri, &e);
-            Err(e)
-        }
-    }
-}
+        format!("the status list: {e}")
+    };
+    let body = fetch::get(url, MAX_STATUS_BODY, allow_private).await.map_err(refused)?;
+    let token = std::str::from_utf8(&body.bytes)
+        .map_err(|e| e.to_string())
+        .and_then(|text| StatusListToken::parse(text.trim()).map_err(|e| e.to_string()))
+        .map_err(|_| refused(Failed::NoAnswer("what is served there is not one".into())))?;
+    // It counts as being read while its issuer is looked up.
+    let _unpacked = fetch::take_room(token.footprint()).map_err(refused)?;
 
-/// The un-negative-cached fetch path — every `Err` from here is recorded by
-/// the wrapper above.
-async fn fetch_foreign_status_list_uncached(
-    uri: &str,
-    discoverer: &impl crate::discovery::Discoverer,
-    cache: &RwLock<HashMap<String, StatusListToken>>,
-    allow_private: bool,
-) -> Result<StatusListToken, String> {
-
-    // SSRF guard: validate the attacker-authored URI before touching the network.
-    validate_status_url(uri, allow_private).await?;
-
-    let resp = status_http()
-        .get(uri)
-        .send()
-        .await
-        .and_then(|resp| resp.error_for_status())
-        .map_err(|e| format!("fetch {uri}: {e}"))?;
-
-    // Read the body with a hard cap so a malicious server can't stream unbounded
-    // data into the verifier (audit H1/M4).
-    let body = read_capped(resp, MAX_STATUS_BODY)
-        .await
-        .map_err(|e| format!("read {uri}: {e}"))?;
-    let token = StatusListToken::parse(body.trim()).map_err(|e| e.to_string())?;
-
+    // From here on a failure is not remembered: it may come from what is
+    // known about the issuer, which may be out of date.
     let iss = token.claims().iss.clone();
     let (keys, _) = status_authority_keys(uri, &iss, discoverer).await?;
     token.verify_issuer(&keys, uri).map_err(|e| e.to_string())?;
-    if !token.is_fresh_capped(0, MAX_FOREIGN_STATUS_TTL) {
-        return Err(format!("status list {uri} is stale"));
+    if !token.is_fresh_capped(0, MAX_TTL_SECONDS) {
+        return Err("the status list is out of date".into());
     }
-
-    {
-        // Bounded insert (audit M4): keep the cache from growing without limit
-        // under attacker-supplied URIs. Evict stale entries first; if still at
-        // the cap, skip caching this one (correctness is unaffected — the next
-        // request just re-fetches).
-        let mut lists = cache.write().unwrap();
-        if lists.len() >= MAX_STATUS_CACHE_ENTRIES && !lists.contains_key(uri) {
-            lists.retain(|_, t| t.is_fresh_capped(0, MAX_FOREIGN_STATUS_TTL));
-        }
-        if lists.len() < MAX_STATUS_CACHE_ENTRIES || lists.contains_key(uri) {
-            lists.insert(uri.to_string(), token.clone());
-        }
-    }
+    let token = Arc::new(token);
+    cache.insert(uri, token.clone());
     Ok(token)
+}
+
+/// Refuses status addresses that would never be read, before anything is
+/// looked up. This deployment's own list is not fetched, so its address is
+/// not judged.
+fn check_status_urls<'a>(refs: impl IntoIterator<Item = (&'static str, Option<&'a StatusRef>)>, status: &StatusCtx<'_>) -> Result<(), String> {
+    for (label, r) in refs {
+        let Some(r) = r.filter(|r| r.uri != status.own_uri) else { continue };
+        check_status_url(&r.uri, status.allow_private_hosts).map_err(|e| format!("{label} status.uri is refused: {e}"))?;
+    }
+    Ok(())
 }
 
 /// Result of validating a held record (`warrant ~ config_cert`, spec §6.4
@@ -704,14 +401,18 @@ pub async fn validate_record_with_dns(
     };
     let cc_iss = bundle.config_cert.claims().iss.clone();
 
+    // What needs no lookup comes first.
+    let own = check_status_urls([("config cert", bundle.config_cert.claims().status.as_ref()), ("warrant", bundle.warrant.claims().status.as_ref())], &status)
+        .and_then(|()| bundle.warrant.verify(&bundle.config_cert.claims().public_key).map_err(|e| e.to_string()));
+    if let Err(e) = own {
+        return RecordValidationResult::fail(e);
+    }
+
     // §6.4 step 1b: the config cert's issuer, DNSSEC-resolved and required
     // authoritative for the grantor's domain.
-    let (config_key, config_host) = match resolve_conformant(
-        discoverer,
-        accepted_fallbacks,
-        &grantor_domain,
-        &cc_iss,
-    )
+    let (config_key, config_host) = match resolve_conformant(discoverer, accepted_fallbacks, &grantor_domain, &cc_iss, |k| {
+        bundle.config_cert.verify_issuer(k)
+    })
     .await
     {
         Ok(k) => k,
@@ -782,44 +483,55 @@ pub async fn resolve_conformant_key(
     accepted_fallbacks: &[String],
     domain: &str,
     iss: &str,
-) -> Result<browserid_core::IssuerKeys, String> {
-    resolve_conformant(discoverer, accepted_fallbacks, domain, iss).await.map(|(k, _)| k)
+) -> Result<IssuerKeys, String> {
+    resolve_conformant(discoverer, accepted_fallbacks, domain, iss, |_| Ok(())).await.map(|(k, _)| k)
 }
 
 /// [`resolve_conformant_key`] plus the ISSUER's DNSSEC-declared `host=`
 /// serving host (`None` when the issuer serves its own surface) — the second
 /// host a cert's `status.uri` may name (§6.3, [`uri_matches_issuer`]).
+///
+/// `check` says whether what `iss` is said to have signed verifies under its
+/// keys. It runs as soon as they are known, before anything else is looked
+/// up: whoever makes certificates up can name any domain in them, and each
+/// lookup costs.
 async fn resolve_conformant(
     discoverer: &impl crate::discovery::Discoverer,
     accepted_fallbacks: &[String],
     domain: &str,
     iss: &str,
-) -> Result<(browserid_core::IssuerKeys, Option<String>), String> {
-    let disc = discoverer
-        .discover(domain)
-        .await
-        .map_err(|e| format!("discovery failed: {e}"))?;
-    let (key_doc, serving_host) = if disc.is_primary {
-        if iss != domain {
-            return Err(format!("issuer '{iss}' is not authorized for primary domain '{domain}'"));
-        }
-        (disc.document, disc.serving_host)
-    } else {
-        if !accepted_fallbacks.iter().any(|f| f == iss) {
+    check: impl Fn(&IssuerKeys) -> browserid_core::Result<()>,
+) -> Result<(IssuerKeys, Option<String>), String> {
+    let accepted = accepted_fallbacks.iter().any(|f| f == iss);
+    let checked = |found: crate::FallbackResult| {
+        let keys = found.document.issuer_keys.ok_or_else(|| "issuer has no key".to_string())?;
+        check(&keys).map_err(|e| e.to_string())?;
+        Ok::<_, String>((keys, found.serving_host))
+    };
+    if iss == domain {
+        let found = discoverer.discover(domain).await.map_err(|e| format!("discovery failed: {e}"))?;
+        // (A fallback may speak for its own domain without a record of it.)
+        if !found.is_primary && !(accepted && found.authoritative_domain == iss) {
             return Err(format!("issuer '{iss}' is not an accepted fallback"));
         }
-        if iss == disc.authoritative_domain {
-            (disc.document, disc.serving_host)
-        } else {
-            let fb = discoverer
-                .discover(iss)
-                .await
-                .map_err(|e| format!("fallback discovery failed: {e}"))?;
-            (fb.document, fb.serving_host)
-        }
-    };
-    let key = key_doc.issuer_keys.ok_or_else(|| "issuer has no key".to_string())?;
-    Ok((key, serving_host))
+        return checked(found);
+    }
+    if !accepted {
+        // Whether or not `domain` has an issuer of its own, it is not this one,
+        // so there is nothing to look up.
+        return Err(format!("issuer '{iss}' is not an accepted fallback"));
+    }
+    let fallback = discoverer.discover(iss).await.map_err(|e| format!("fallback discovery failed: {e}"))?;
+    if !fallback.is_primary && fallback.authoritative_domain != iss {
+        return Err(format!("fallback discovery failed: '{iss}' publishes no key of its own"));
+    }
+    let keys = checked(fallback)?;
+    // The fallback may speak only for a domain with no issuer of its own.
+    let own = discoverer.discover_own(domain).await.map_err(|e| format!("discovery failed: {e}"))?;
+    if own.found.is_some() {
+        return Err(format!("issuer '{iss}' is not authorized for primary domain '{domain}'"));
+    }
+    Ok(keys)
 }
 
 /// §6.3 (2026-11 text), the cert-side clause of threat-model I9: a CERT's
@@ -1006,25 +718,45 @@ pub async fn verify_chain_core(
         .ok_or("warrant grantor is not an email")?
         .to_string();
 
+    // What needs no lookup comes first: the presentation's own signatures,
+    // its audience and times, and whether its status lists may be read. Then
+    // each issuer in turn, and its certificate as soon as its keys are known:
+    // what a stranger makes up is found out by the first lookup.
+    pres.check_own(audience).map_err(|e| e.to_string())?;
+    check_status_urls(
+        [("access cert", ac.status.as_ref()), ("config cert", pres.config_cert.claims().status.as_ref()), ("warrant", pres.warrant.claims().status.as_ref())]
+            .into_iter()
+            .chain(pres.links.iter().flat_map(|l| {
+                [("manager config cert", l.config_cert.claims().status.as_ref()), ("registration", Some(&l.registration.claims().status))]
+            })),
+        &status,
+    )?;
+
     let (access_key, access_host) =
-        resolve_conformant(discoverer, accepted_fallbacks, &email_domain, &iss).await?;
+        resolve_conformant(discoverer, accepted_fallbacks, &email_domain, &iss, |k| pres.access_cert.verify_issuer(k)).await?;
     // Reuse only when the grantor is the SAME identity domain under the SAME
     // issuer; otherwise resolve the grantor's IdP with the same conformance
     // rule applied to the grantor's domain.
     let (config_key, config_host) = if cc_iss == iss && grantor_domain == email_domain {
+        pres.config_cert.verify_issuer(&access_key).map_err(|e| e.to_string())?;
         (access_key.clone(), access_host.clone())
     } else {
-        resolve_conformant(discoverer, accepted_fallbacks, &grantor_domain, &cc_iss).await?
+        resolve_conformant(discoverer, accepted_fallbacks, &grantor_domain, &cc_iss, |k| pres.config_cert.verify_issuer(k)).await?
     };
+
+    // §6.3: each CERT's status authority must be its own issuer (W6-4); the
+    // warrant's is signer-chosen and bound by the list-signer rule below, and
+    // the registration's is the warrant's (core, §6.1 step 6e).
+    check_cert_status_host("access cert", &ac.status, &iss, access_host.as_deref())?;
+    check_cert_status_host("config cert", &pres.config_cert.claims().status, &cc_iss, config_host.as_deref())?;
 
     // Each link: the manager's issuer, authoritative for the manager's
     // domain, and the registry's keys for the registration.
     struct LinkKeys {
         manager_iss: String,
-        manager_key: browserid_core::IssuerKeys,
-        manager_host: Option<String>,
+        manager_key: IssuerKeys,
         registry_uri: String,
-        registry_key: browserid_core::IssuerKeys,
+        registry_key: IssuerKeys,
     }
     let mut links: Vec<LinkKeys> = Vec::with_capacity(pres.links.len());
     for link in &pres.links {
@@ -1033,18 +765,23 @@ pub async fn verify_chain_core(
             .to_string();
         let manager_iss = link.config_cert.claims().iss.clone();
         let (manager_key, manager_host) =
-            resolve_conformant(discoverer, accepted_fallbacks, &manager_domain, &manager_iss)
+            resolve_conformant(discoverer, accepted_fallbacks, &manager_domain, &manager_iss, |k| link.config_cert.verify_issuer(k))
                 .await
                 .map_err(|e| format!("manager: {e}"))?;
+        check_cert_status_host("manager config cert", &link.config_cert.claims().status, &manager_iss, manager_host.as_deref())?;
         // §6.3: the registration is signed by whatever signs the status
         // list at its `status.uri`, and verifies under the keys that list
         // verifies under. (Core checks that the URI is the root warrant's
-        // and that the registration's `iss` is its host.)
+        // and that the registration's `iss` is its host.) The list is
+        // fetched: by now everything that names it has been checked.
         let registry_uri = link.registration.claims().status.uri.clone();
+        if pres.warrant.claims().status.as_ref().is_none_or(|s| s.uri != registry_uri) {
+            return Err("registration: its status list is not the manager grant's".into());
+        }
         let registry_key = registry_keys(&registry_uri, discoverer, &status)
             .await
             .map_err(|e| format!("registration: the registry at {registry_uri} did not resolve: {e}"))?;
-        links.push(LinkKeys { manager_iss, manager_key, manager_host, registry_uri, registry_key });
+        links.push(LinkKeys { manager_iss, manager_key, registry_uri, registry_key });
     }
 
     let v = pres
@@ -1074,20 +811,6 @@ pub async fn verify_chain_core(
             },
         )
         .map_err(|e| e.to_string())?;
-
-    // §6.3: each CERT's status authority must be its own issuer (W6-4); the
-    // warrant's is signer-chosen and bound by the list-signer rule below, and
-    // the registration's is the warrant's (core, §6.1 step 6e).
-    check_cert_status_host("access cert", &v.access.access_status, &iss, access_host.as_deref())?;
-    check_cert_status_host("config cert", &v.access.config_status, &cc_iss, config_host.as_deref())?;
-    for (verified, keys) in v.links.iter().zip(&links) {
-        check_cert_status_host(
-            "manager config cert",
-            &verified.config_status,
-            &keys.manager_iss,
-            keys.manager_host.as_deref(),
-        )?;
-    }
 
     // Every status authority, fail-closed (§6.3, §6.1 step 8): three with no
     // link, five with one.
