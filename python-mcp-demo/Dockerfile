@@ -4,7 +4,7 @@
 # Base image pinned by digest (audit 2026-11 W7-7): the tag names the
 # version a human chose, the digest makes the build reproducible. Bump by
 # re-resolving the tag (multi-arch manifest list, 2026-11-03).
-FROM python:3.12-slim@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
 WORKDIR /app
 
