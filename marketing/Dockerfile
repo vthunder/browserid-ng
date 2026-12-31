@@ -4,7 +4,7 @@
 # Base image pinned by digest (audit 2026-11 W7-7): the tag names the
 # version a human chose, the digest makes the build reproducible. Bump by
 # re-resolving the tag (multi-arch manifest list, 2026-11-19).
-FROM nginx:1.30.7-alpine@sha256:bef154735288bc38d99fac41ae63730684bcc661503673a04a0f9bc526ba8598
+FROM nginx:1.30.7-alpine@sha256:caf4e1e032a20f9c3c5e28fc7f25ffd768ad8677b4975c54193075997b3a97e3
 
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY index.html developers.html domains.html demos.html gate.html mcp-demo.html about.html contact.html privacy.html principles.html config.js analytics.js fedcm-demo.html llms.txt site.css site.js /usr/share/nginx/html/
