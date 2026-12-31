@@ -248,6 +248,11 @@ async fn world() -> World {
         manager.add_grant(grant.encoded(), owner_cert.encoded()).unwrap(),
         (OWNER.to_string(), AUD.to_string())
     );
+    // The owner writes where the registry is: by itself the manager asks
+    // public hosts only, and this one is not.
+    assert!(matches!(manager.register(&base, AUD, AGENT).await, Err(AgentError::RegistryUnreachable(_))));
+    assert!(srv.calls.lock().unwrap().is_empty());
+    let manager = manager.allow_private_hosts();
 
     let agent = DeviceAgent::new(DeviceCredential {
         device_key: browserid_agent::stored_key(&agent_device),

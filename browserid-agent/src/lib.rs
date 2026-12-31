@@ -79,6 +79,9 @@ pub enum AgentError {
     #[error("the registry rejected the request ({status}): {reason}")]
     Registry { status: u16, reason: String },
 
+    #[error("the registry could not be asked: {0}")]
+    RegistryUnreachable(String),
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 

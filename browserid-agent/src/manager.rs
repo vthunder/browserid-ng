@@ -33,6 +33,8 @@ use crate::{AgentError, Result};
 
 const REGISTER_PATH: &str = "/api/v1/agents/register";
 const RETIRE_PATH: &str = "/api/v1/agents/retire";
+/// Largest answer of a registry that is read.
+const ANSWER_MAX: usize = 64 * 1024;
 const REQUEST_PROOF_TYP: &str = "browserid-registry-proof-v1";
 
 /// A registry-api-v1 §4.4 request proof, signed by `key`: a compact JWS
@@ -95,7 +97,7 @@ pub struct RecordRequest<'a> {
 /// gave it, registers agents at the owners' registries, and signs their
 /// agent records.
 pub struct Manager {
-    http: reqwest::Client,
+    allow_private_hosts: bool,
     identity: String,
     auth_key: KeyPair,
     auth_cert: DeviceCert,
@@ -182,7 +184,7 @@ impl Manager {
             return Err(bad(format!("the config cert does not authorize '{identity}'")));
         }
         Ok(Self {
-            http: crate::no_proxy_client(),
+            allow_private_hosts: false,
             identity,
             auth_key,
             auth_cert,
@@ -249,6 +251,15 @@ impl Manager {
         Ok(first)
     }
 
+    /// For local development and tests: registries at private addresses and
+    /// over plain HTTP too. Without it the manager asks public `https` hosts
+    /// only, and follows no redirect: owners write the registry's address.
+    #[must_use]
+    pub fn allow_private_hosts(mut self) -> Self {
+        self.allow_private_hosts = true;
+        self
+    }
+
     /// POST on the manager's lane (registry-api-v1 §5.7): no session; the
     /// body carries the auth cert as `device_cert`, and the `Proof` header
     /// (§4.4, with `bh` over these exact body bytes) is signed by that cert's
@@ -263,24 +274,18 @@ impl Manager {
         payload["device_cert"] = serde_json::json!(self.auth_cert.encoded());
         let body = payload.to_string();
         let proof = request_proof(&self.auth_key, "POST", &url, Some(&body));
-        let response = self
-            .http
-            .post(&url)
-            .header("content-type", "application/json")
-            .header("proof", proof)
-            .body(body)
-            .send()
-            .await?;
-        let status = response.status();
-        let value: serde_json::Value = response.json().await.unwrap_or_default();
-        if !status.is_success() {
+        let (status, answer) = browserid_verifier::fetch::post_json(&url, &[("proof", &proof)], body, ANSWER_MAX, self.allow_private_hosts)
+            .await
+            .map_err(AgentError::RegistryUnreachable)?;
+        let value: serde_json::Value = serde_json::from_slice(&answer).unwrap_or_default();
+        if !(200..300).contains(&status) {
             let reason = ["error", "reason", "error_description"]
                 .iter()
                 .filter_map(|k| value[*k].as_str())
                 .collect::<Vec<_>>()
                 .join(": ");
             return Err(AgentError::Registry {
-                status: status.as_u16(),
+                status,
                 reason: if reason.is_empty() { "no reason given".into() } else { reason },
             });
         }

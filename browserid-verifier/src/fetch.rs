@@ -21,6 +21,8 @@ pub const SUPPORT_DOCUMENT_MAX_BYTES: usize = 64 * 1024;
 
 /// How long one fetch may take, all in all.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
+/// And one that asks for something to be done.
+const POST_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long a fetch waits for its turn.
 const TURN_TIMEOUT: Duration = Duration::from_secs(2);
 /// Fetches at once.
@@ -209,6 +211,18 @@ async fn turn(host: &str) -> Result<(OwnedSemaphorePermit, SemaphorePermit<'stat
 
 /// GETs `url`, already checked, up to `max` bytes.
 pub(crate) async fn get(url: Url, max: usize, allow_private: bool) -> Result<Body, Failed> {
+    let (status, body) = ask(client(allow_private).get(url.clone()), &url, max).await?;
+    // (A redirect is not followed, and is no answer.)
+    if !status.is_success() {
+        tracing::debug!("fetch of {}: {status}", url.host_str().unwrap_or_default());
+        return Err(Failed::NoAnswer("it could not be fetched".into()));
+    }
+    Ok(body)
+}
+
+/// Sends `request`, which one of the clients here made for `url`, already
+/// checked, and reads what comes back, whatever its status.
+async fn ask(request: reqwest::RequestBuilder, url: &Url, max: usize) -> Result<(reqwest::StatusCode, Body), Failed> {
     let _turn = turn(url.host_str().unwrap_or_default()).await?;
     // Why exactly goes to the log: the caller may be a stranger who chose
     // the address, and learns only that it did not work.
@@ -216,16 +230,7 @@ pub(crate) async fn get(url: Url, max: usize, allow_private: bool) -> Result<Bod
         tracing::debug!("fetch of {}: {e}", url.host_str().unwrap_or_default());
         Failed::NoAnswer("it could not be fetched".into())
     };
-    let mut resp = client(allow_private)
-        .get(url.clone())
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|e| failed(&e.without_url()))?;
-    // (A redirect is not followed, and is no answer.)
-    if !resp.status().is_success() {
-        return Err(failed(&resp.status()));
-    }
+    let mut resp = request.send().await.map_err(|e| failed(&e.without_url()))?;
     let (mut bytes, mut room) = (Vec::new(), Vec::new());
     // The length a server gives is not believed: what counts is what comes.
     while let Some(chunk) = resp.chunk().await.map_err(|e| failed(&e.without_url()))? {
@@ -236,7 +241,21 @@ pub(crate) async fn get(url: Url, max: usize, allow_private: bool) -> Result<Bod
         room.push(take_room(3 * chunk.len())?);
         bytes.extend_from_slice(&chunk);
     }
-    Ok(Body { bytes, _room: room })
+    Ok((resp.status(), Body { bytes, _room: room }))
+}
+
+/// POSTs JSON to an address somebody else wrote, under the same rules, and
+/// gives the status and what came back, up to `max` bytes. For a service
+/// that acts at a host a stranger named (a registry in a grant): it has
+/// longer to answer than a lookup, since it may have some of its own to do.
+pub async fn post_json(uri: &str, headers: &[(&str, &str)], json: String, max: usize, allow_private: bool) -> Result<(u16, Vec<u8>), String> {
+    let url = check_url(uri, allow_private)?;
+    let mut request = client(allow_private).post(url.clone()).timeout(POST_TIMEOUT).header("content-type", "application/json");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let (status, body) = ask(request.body(json), &url, max).await.map_err(|e| e.to_string())?;
+    Ok((status.as_u16(), body.bytes))
 }
 
 /// GETs a small text under the same rules, from an address somebody else
@@ -325,6 +344,9 @@ mod tests {
     #[tokio::test]
     async fn names_with_private_addresses_are_not_connected_to() {
         assert!(fetch_text("https://localhost/x", 10, false).await.is_err());
+        for uri in ["https://localhost/x", "https://10.0.0.1/x", "http://idp.example/x"] {
+            assert!(post_json(uri, &[], "{}".into(), 10, false).await.is_err(), "{uri}");
+        }
         use reqwest::dns::Resolve;
         assert!(PublicOnly.resolve("localhost".parse().unwrap()).await.is_err());
     }

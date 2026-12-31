@@ -295,6 +295,7 @@ dependencies = [
  "browserid-broker",
  "browserid-core",
  "browserid-rp",
+ "browserid-verifier",
  "chrono",
  "rand 0.8.8",
  "reqwest",

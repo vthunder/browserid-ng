@@ -377,7 +377,7 @@ async fn world() -> World {
 
     // The manager: its own two certs and keys, and the grant as it arrives
     // (`warrant~owner_config_cert`).
-    let mut manager = Manager::new(mgr.device_kp.clone(), &mgr.device_cert, mgr.config_kp.clone(), &mgr.config_cert).unwrap();
+    let mut manager = Manager::new(mgr.device_kp.clone(), &mgr.device_cert, mgr.config_kp.clone(), &mgr.config_cert).unwrap().allow_private_hosts();
     assert_eq!(manager.identity(), MANAGER);
     assert_eq!(manager.add_grant(&grant, &owner_device.config_cert).unwrap(), (OWNER.to_string(), AUD.to_string()));
 
